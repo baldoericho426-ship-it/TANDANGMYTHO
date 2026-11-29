@@ -1,6 +1,5 @@
 {
-  "name": "Tandang Mythos: San Pedro Edition",
-  "description": "Interactive 3D Filipino Mythology Theme Park featuring the Sunrise Hub-and-Spoke layout, 5 mythical rides with Ride POV, Free Scroll Tour, Free Explore 3D, and an Interactive Park Guide & Map.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "Starter Application",
+  "description": "A clean React, TypeScript, and Tailwind CSS web application starter.",
+  "requestFramePermissions": []
 }
