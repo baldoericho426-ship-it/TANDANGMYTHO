@@ -251,11 +251,22 @@ const RIDE_QUEUES: RideQueueDef[] = [
 
 // Purpose-built doorway & infrastructure waypoint routines (strictly on cobblestone)
 const BUILDING_ROUTINES: RoutineDef[] = [
-  // 0: West Takilya Side Window Pay -> Lane 0 Brass Turnstile -> Welcome Arch -> Main Promenade
+  // 0: West Parking Lot A -> Main Security Bag-Check -> West Takilya Pay -> Lane 0 Turnstile -> Main Promenade
   {
     initialProp: 'none',
     loopBackJump: true,
     points: [
+      { x: -16.5, z: 67.2, grantProp: 'none' },
+      { x: -3.0, z: 67.0, grantProp: 'none' },
+      {
+        x: -3.0,
+        z: 65.8,
+        action: 'ticket',
+        faceX: -4.2,
+        faceZ: 66.2,
+        duration: 1.4,
+        grantProp: 'none',
+      },
       { x: -3.15, z: 63.4, grantProp: 'none' },
       { x: -3.45, z: 57.6 },
       {
@@ -285,11 +296,22 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: -1.8, z: 14.4 },
     ],
   },
-  // 1: East Takilya Side Window Pay -> Lane 3 Brass Turnstile -> Welcome Arch -> Main Promenade
+  // 1: East Parking Lot B -> Main Security Bag-Check -> East Takilya Pay -> Lane 3 Turnstile -> Main Promenade
   {
     initialProp: 'none',
     loopBackJump: true,
     points: [
+      { x: 16.5, z: 67.2, grantProp: 'none' },
+      { x: 3.0, z: 67.0, grantProp: 'none' },
+      {
+        x: 3.0,
+        z: 65.8,
+        action: 'ticket',
+        faceX: 4.2,
+        faceZ: 66.2,
+        duration: 1.4,
+        grantProp: 'none',
+      },
       { x: 3.15, z: 63.4, grantProp: 'none' },
       { x: 3.45, z: 57.6 },
       {
@@ -319,7 +341,7 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: 1.8, z: 14.4 },
     ],
   },
-  // 2: Tindahan ng Agimat Browsing (Window 1) -> Pick Up Bag -> South Exit Gate
+  // 2: Tindahan ng Agimat Browsing (Window 1) -> Pick Up Bag -> South Exit Gate -> West Parking Lot A
   {
     initialProp: 'none',
     loopBackJump: true,
@@ -339,9 +361,10 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: -23.1, z: 36.2, grantProp: 'agimatBag' },
       { x: -22.0, z: 42.0, grantProp: 'agimatBag' },
       { x: -20.6, z: 49.6, grantProp: 'agimatBag' },
+      { x: -20.4, z: 55.0, grantProp: 'agimatBag' },
     ],
   },
-  // 3: Tindahan ng Agimat Browsing (Window 2) -> South Exit Gate
+  // 3: Tindahan ng Agimat Browsing (Window 2) -> South Exit Gate -> West Parking Lot A
   {
     initialProp: 'none',
     loopBackJump: true,
@@ -361,6 +384,7 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: -23.0, z: 36.8, grantProp: 'agimatBag' },
       { x: -22.0, z: 42.0, grantProp: 'agimatBag' },
       { x: -20.5, z: 49.8, grantProp: 'agimatBag' },
+      { x: -20.4, z: 55.0, grantProp: 'agimatBag' },
     ],
   },
   // 4: Dap-ay Feast Hall Order -> Carry Food Tray to West Courtyard
@@ -494,8 +518,36 @@ const WALK_PATHS: PathDef[] = [
     zone: 'entrance',
   },
   {
-    // South Exit Walkway (Agimat Forecourt through South Exit Gate)
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-23.0, -20.6, t), 0, THREE.MathUtils.lerp(36.4, 49.4, t)),
+    // South Exit Walkway (Agimat Forecourt through South Exit Gate to West Parking Lot A)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-23.0, -20.4, t), 0, THREE.MathUtils.lerp(36.4, 54.4, t)),
+    closed: false,
+    zone: 'agimat',
+  },
+  {
+    // New Southeast Garden Promenade Loop (Klinika Forecourt <-> Grand Carousel Plaza)
+    fn: (t, o) => {
+      if (t < 0.5) {
+        const u = t * 2;
+        o.set(THREE.MathUtils.lerp(23.2, 19.2, u), 0, THREE.MathUtils.lerp(35.6, 24.8, u));
+      } else {
+        const u = (t - 0.5) * 2;
+        o.set(THREE.MathUtils.lerp(19.2, 23.6, u), 0, THREE.MathUtils.lerp(24.8, 16.8, u));
+      }
+    },
+    closed: false,
+    zone: 'carousel',
+  },
+  {
+    // New Southwest Lakeside Promenade Loop (Agimat Forecourt <-> Lakeside Boardwalk Pier)
+    fn: (t, o) => {
+      if (t < 0.65) {
+        const u = t / 0.65;
+        o.set(THREE.MathUtils.lerp(-23.2, -20.5, u), 0, THREE.MathUtils.lerp(35.6, 24.2, u));
+      } else {
+        const u = (t - 0.65) / 0.35;
+        o.set(THREE.MathUtils.lerp(-20.5, -21.2, u), 0, THREE.MathUtils.lerp(24.2, 18.2, u));
+      }
+    },
     closed: false,
     zone: 'agimat',
   },

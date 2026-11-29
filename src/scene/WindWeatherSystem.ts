@@ -46,7 +46,7 @@ const WEATHER_PRESETS: Record<WeatherState, WeatherPreset> = {
     strength: 0.34,
     speed: 1.0,
     gust: 0.24,
-    fogDensity: 0.0042,
+    fogDensity: 0.0032,
     fogColor: 0x09132b,
     keyIntensity: 1.65,
     mistSpeedMul: 1.0,
@@ -56,7 +56,7 @@ const WEATHER_PRESETS: Record<WeatherState, WeatherPreset> = {
     strength: 0.92,
     speed: 1.68,
     gust: 0.65,
-    fogDensity: 0.0048,
+    fogDensity: 0.0038,
     fogColor: 0x0a1632,
     keyIntensity: 1.52,
     mistSpeedMul: 1.85,
@@ -66,7 +66,7 @@ const WEATHER_PRESETS: Record<WeatherState, WeatherPreset> = {
     strength: 1.72,
     speed: 2.55,
     gust: 1.22,
-    fogDensity: 0.0068,
+    fogDensity: 0.0058,
     fogColor: 0x060c1f,
     keyIntensity: 1.18,
     mistSpeedMul: 3.1,
@@ -314,11 +314,23 @@ export class WindWeatherController {
     out.set(hx, liftArc, hz);
   }
 
+  private fogDensitySmoothed = WEATHER_PRESETS.calm.fogDensity;
+  private keyScaleSmoothed = 1.0;
+
+  public getAtmosphereState() {
+    return {
+      fogDensity: this.fogDensitySmoothed,
+      fogColor: this.fogColorCurrent,
+      keyScale: this.keyScaleSmoothed,
+    };
+  }
+
   public update(
     t: number,
     dt: number,
     scene: THREE.Scene,
-    duskKey: THREE.DirectionalLight
+    duskKey: THREE.DirectionalLight,
+    externalLighting = false
   ) {
     const target = WEATHER_PRESETS[this.state];
     const k = Math.min(1, dt * 1.8);
@@ -345,13 +357,19 @@ export class WindWeatherController {
     const windAng = 0.54 + Math.sin(t * 0.14) * 0.22 + Math.cos(t * 0.07) * 0.12;
     this.uniforms.uWindDir.value.set(Math.cos(windAng), Math.sin(windAng));
 
-    // Weather-reactive Twilight Fog & Dusk Key Light mood
-    if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, target.fogDensity, k);
-      this.fogColorCurrent.lerp(this.fogColorTarget, k);
-      scene.fog.color.copy(this.fogColorCurrent);
+    this.fogDensitySmoothed = THREE.MathUtils.lerp(this.fogDensitySmoothed, target.fogDensity, k);
+    this.fogColorCurrent.lerp(this.fogColorTarget, k);
+    const targetKeyScale = target.keyIntensity / WEATHER_PRESETS.calm.keyIntensity;
+    this.keyScaleSmoothed = THREE.MathUtils.lerp(this.keyScaleSmoothed, targetKeyScale, k);
+
+    // Weather-reactive Twilight Fog & Dusk Key Light mood (when not blended by CinematicLightingController)
+    if (!externalLighting) {
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = this.fogDensitySmoothed;
+        scene.fog.color.copy(this.fogColorCurrent);
+      }
+      duskKey.intensity = THREE.MathUtils.lerp(duskKey.intensity, target.keyIntensity, k);
     }
-    duskKey.intensity = THREE.MathUtils.lerp(duskKey.intensity, target.keyIntensity, k);
 
     // Slanted Twilight Monsoon Rain Streaks during Storm weather
     const targetRain = this.eco ? 0 : target.rainOpacity;

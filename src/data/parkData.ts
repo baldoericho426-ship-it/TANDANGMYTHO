@@ -2,7 +2,7 @@ export type Vec3Tuple = [number, number, number];
 
 export type RideId = 'sarimanok' | 'bakunawa' | 'gintongsusi' | 'diwata' | 'carousel';
 
-export type NavMode = 'scroll' | 'explore' | 'pov';
+export type NavMode = 'scroll' | 'explore' | 'walk' | 'pov';
 
 export type GuideTab = 'map' | 'concept' | 'rides' | 'facilities';
 
@@ -137,10 +137,10 @@ export const ATTRACTIONS: AttractionData[] = [
     color: '#F5CB5C',
     sx: 174,
     sy: 126,
-    world: [-24, 15, -26],
-    pin: [-24, 21.5, -26],
-    viewPos: [-6, 23, -6],
-    viewTgt: [-24, 15, -26],
+    world: [-24, 20, -28],
+    pin: [-24, 26.5, -28],
+    viewPos: [-8, 26.5, -8],
+    viewTgt: [-24, 20, -28],
     descTL:
       'Sasakay ang mga bisita sa nakabiting upuan na nagbibigay ng pakiramdam na parang lumilipad sa likod ng mahiwagang Tandang at Sarimanok. Dumadaan ang riles sa ibabaw ng mga makukulay na puno at palamuti sa itaas ng Sunrise Hub.',
     descEN:
@@ -498,8 +498,8 @@ export const TOUR_STOPS: TourStop[] = [
     tag: 'Ride 1 · High Thrill',
     title: 'Lipad ng Sarimanok',
     pov: 'sarimanok',
-    pos: [-6, 23, -6],
-    tgt: [-24, 15, -26],
+    pos: [-8, 26.5, -8],
+    tgt: [-24, 20, -28],
     tl: ATTRACTIONS[0].descTL,
     en: ATTRACTIONS[0].descEN,
   },

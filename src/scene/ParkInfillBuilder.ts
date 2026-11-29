@@ -3,6 +3,11 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { createTextures, createWaterShader, makeRooster, mkTex } from './texturesAndShaders';
 import { applyLanternWindShader, applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
 import { markDynamicSubtree } from './SceneOptimizer';
+import {
+  createRealisticPalmGeometries,
+  getTreeBarkTextures,
+  getTreeFoliageTextures,
+} from './RealisticTreeBuilder';
 
 export interface ParkInfillContext {
   scene: THREE.Scene;
@@ -1456,59 +1461,38 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
 
   const validPalms = palmCandidates.filter(([x, z]) => isPalmClear(x, z));
 
-  // Build Merged Curved Tropical Palm Trunk + Frond Crown Geometries
-  const trunkParts: THREE.BufferGeometry[] = [];
-  const segs = 6;
-  for (let i = 0; i < segs; i++) {
-    const t0 = i / segs;
-    const t1 = (i + 1) / segs;
-    const rBot = THREE.MathUtils.lerp(0.24, 0.11, t0);
-    const rTop = THREE.MathUtils.lerp(0.24, 0.11, t1);
-    const seg = new THREE.CylinderGeometry(rTop, rBot, 0.92, 7);
-    const lean = t0 * t0 * 0.85;
-    seg.rotateZ(-t0 * 0.24);
-    seg.translate(lean, i * 0.84 + 0.42, 0);
-    trunkParts.push(seg);
-  }
-  const palmTrunkGeo = mergeGeometries(trunkParts, false) || trunkParts[0];
-  trunkParts.forEach((g) => g.dispose());
+  // Build Realistic Ringed Curved Tropical Coconut Palm Trunk + Feathered Arching Fronds
+  const infillBarkTex = getTreeBarkTextures(4);
+  const infillFoliageTex = getTreeFoliageTextures(4);
+  const { trunkGeo: palmTrunkGeo, crownGeo: palmCrownGeo } = createRealisticPalmGeometries(5.6, 0.82);
 
-  const frondParts: THREE.BufferGeometry[] = [];
-  const crownX = 0.88;
-  const crownY = 5.15;
-  for (let f = 0; f < 9; f++) {
-    const ang = (f / 9) * Math.PI * 2;
-    const tier = f % 2 === 0 ? 0 : 1;
-    const fLen = tier === 0 ? 2.65 : 2.15;
-    const arch = new THREE.ConeGeometry(0.46, fLen, 4);
-    arch.scale(1.0, 1.0, 0.24);
-    arch.translate(0, fLen * 0.5, 0);
-    arch.rotateZ(-(tier === 0 ? 1.18 : 0.78));
-    arch.rotateY(ang);
-    arch.translate(crownX, crownY, 0);
-    frondParts.push(arch);
-  }
-  const palmCrownGeo = mergeGeometries(frondParts, false) || frondParts[0];
-  frondParts.forEach((g) => g.dispose());
-
-  const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.9 });
+  const palmTrunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: infillBarkTex.palmMap,
+    bumpMap: infillBarkTex.palmBump,
+    bumpScale: 0.16,
+    roughness: 0.9,
+  });
   applyTreeWindShader(palmTrunkMat, windUniforms, {
     baseY: 0,
-    heightSpan: 5.2,
-    swayAmp: 0.36,
+    heightSpan: 5.6,
+    swayAmp: 0.34,
     flutterAmp: 0.018,
     tag: 'infill-palm-trunk',
   });
   const palmCrownMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.82,
-    flatShading: true,
+    map: infillFoliageTex.palmFrondMap,
+    alphaTest: 0.38,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    roughness: 0.72,
   });
   applyTreeWindShader(palmCrownMat, windUniforms, {
-    baseY: 2.2,
-    heightSpan: 3.4,
-    swayAmp: 0.62,
-    flutterAmp: 0.14,
+    baseY: 0,
+    heightSpan: 5.6,
+    swayAmp: 0.38,
+    flutterAmp: 0.15,
     tag: 'infill-palm-crown',
   });
 
@@ -1530,13 +1514,15 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     _d.updateMatrix();
     palmTrunkI.setMatrixAt(idx, _d.matrix);
     palmCrownI.setMatrixAt(idx, _d.matrix);
-    const shade = 0.84 + (idx % 4) * 0.08;
-    tmpCol.setRGB(0.11 * shade, 0.38 * shade, 0.17 * shade);
+    const shade = 0.84 + (idx % 4) * 0.075;
+    tmpCol.setRGB(0.2 * shade, 0.54 * shade, 0.23 * shade);
     palmCrownI.setColorAt(idx, tmpCol);
   });
   palmTrunkI.instanceMatrix.needsUpdate = true;
+  palmTrunkI.computeBoundingSphere();
   palmCrownI.instanceMatrix.needsUpdate = true;
   if (palmCrownI.instanceColor) palmCrownI.instanceColor.needsUpdate = true;
+  palmCrownI.computeBoundingSphere();
   root.add(palmTrunkI, palmCrownI);
 
   // Additional Decorative Plaza Rim Hedges & Tropical Flowerbeds framing open edges

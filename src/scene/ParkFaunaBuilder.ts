@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
 import { markDynamicSubtree } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
+import { getTreeBarkTextures, getTreeFoliageTextures } from './RealisticTreeBuilder';
 
 export interface ParkFaunaContext {
   scene: THREE.Scene;
@@ -284,70 +285,137 @@ function buildHighPerchTree(
   tree.position.set(x, y, z);
   tree.rotation.y = faceYaw;
 
+  const barkTex = getTreeBarkTextures(4);
+  const folTex = getTreeFoliageTextures(4);
+
   const barkM = new THREE.MeshStandardMaterial({
-    color: 0x3c271b,
+    color: 0xd8c8ba,
+    map: barkTex.broadleafMap,
+    bumpMap: barkTex.broadleafBump,
+    bumpScale: 0.16,
     roughness: 0.92,
-    flatShading: true,
   });
   const leafM = new THREE.MeshStandardMaterial({
-    color: 0x1a4d2c,
-    roughness: 0.85,
-    flatShading: true,
+    color: 0x2a6638,
+    map: folTex.leafVolumeMap,
+    bumpMap: folTex.leafVolumeBump,
+    bumpScale: 0.18,
+    roughness: 0.78,
   });
   applyTreeWindShader(leafM, windUniforms, {
     baseY: -2.4,
-    heightSpan: 4.8,
-    swayAmp: 0.42,
-    flutterAmp: 0.095,
+    heightSpan: 5.2,
+    swayAmp: 0.34,
+    flutterAmp: 0.085,
     tag: 'fauna-perch-leaf-dark',
   });
   const leafBrightM = new THREE.MeshStandardMaterial({
-    color: 0x266638,
-    roughness: 0.84,
-    flatShading: true,
+    color: 0x3a8046,
+    map: folTex.leafVolumeMap,
+    bumpMap: folTex.leafVolumeBump,
+    bumpScale: 0.18,
+    roughness: 0.76,
   });
   applyTreeWindShader(leafBrightM, windUniforms, {
     baseY: -2.4,
-    heightSpan: 4.8,
-    swayAmp: 0.44,
-    flutterAmp: 0.105,
+    heightSpan: 5.2,
+    swayAmp: 0.36,
+    flutterAmp: 0.095,
     tag: 'fauna-perch-leaf-bright',
   });
+  const sprigM = new THREE.MeshStandardMaterial({
+    color: 0x3a8046,
+    map: folTex.leafSprigMap,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.74,
+  });
+  applyTreeWindShader(sprigM, windUniforms, {
+    baseY: -2.4,
+    heightSpan: 5.2,
+    swayAmp: 0.38,
+    flutterAmp: 0.125,
+    tag: 'fauna-perch-sprig',
+  });
 
-  // Tall gnarled Narra heritage trunk rising above surrounding park trees
-  const trunkLow = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.78, 5.2, 7), barkM);
-  trunkLow.position.y = 2.6;
+  // Tall gnarled Narra heritage trunk with flared buttress roots rising above surrounding park trees
+  const trunkLow = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.86, 5.3, 10), barkM);
+  trunkLow.position.y = 2.55;
   trunkLow.castShadow = true;
   tree.add(trunkLow);
 
-  const trunkMid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.46, 4.4, 7), barkM);
+  for (let r = 0; r < 4; r++) {
+    const ra = (r / 4) * Math.PI * 2 + 0.35;
+    const rootButt = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 1.55, 6), barkM);
+    rootButt.position.set(Math.cos(ra) * 0.65, 0.55, Math.sin(ra) * 0.65);
+    rootButt.rotation.z = -Math.cos(ra) * 0.52;
+    rootButt.rotation.x = Math.sin(ra) * 0.52;
+    tree.add(rootButt);
+  }
+
+  const trunkMid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.48, 4.5, 9), barkM);
   trunkMid.position.set(0.15, 7.1, 0.1);
   trunkMid.rotation.z = -0.06;
   trunkMid.castShadow = true;
   tree.add(trunkMid);
 
+  // Spreading secondary crown boughs supporting the foliage canopy
+  const supportBoughs: [number, number, number, number, number][] = [
+    [-0.55, 8.2, -0.5, 0.48, -0.45],
+    [0.85, 8.1, -0.4, -0.44, -0.4],
+    [0.0, 8.9, -0.75, 0.05, -0.58],
+  ];
+  supportBoughs.forEach(([bx, by, bz, rz, rx]) => {
+    const bough = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.24, 2.4, 7), barkM);
+    bough.position.set(bx, by, bz);
+    bough.rotation.set(rx, 0, rz);
+    bough.castShadow = true;
+    tree.add(bough);
+  });
+
   // Prominent protruding Lookout Bough facing the park (+Z in local space)
-  const perchBranch = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, 2.8, 6), barkM);
+  const perchBranch = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, 2.8, 8), barkM);
   perchBranch.position.set(0.15, 9.25, 1.15);
   perchBranch.rotation.x = Math.PI * 0.42;
   perchBranch.castShadow = true;
   tree.add(perchBranch);
 
-  // Layered lush canopy crown slightly behind the lookout branch so the eagle silhouette pops cleanly
+  // Sculpted organic lush canopy crown slightly behind the lookout branch so the eagle silhouette pops cleanly
   const canopySpecs: [number, number, number, number, boolean][] = [
-    [-0.8, 9.1, -0.9, 2.7, false],
-    [1.3, 8.8, -0.7, 2.4, true],
-    [0.2, 10.6, -1.2, 2.3, true],
-    [-1.4, 7.8, 0.4, 1.9, false],
-    [1.6, 7.6, 0.5, 1.85, false],
+    [-0.8, 9.1, -0.9, 2.75, false],
+    [1.3, 8.8, -0.7, 2.45, true],
+    [0.2, 10.6, -1.2, 2.35, true],
+    [-1.4, 7.8, 0.4, 1.95, false],
+    [1.6, 7.6, 0.5, 1.9, false],
+    [-0.1, 9.7, -2.0, 2.1, false],
   ];
-  canopySpecs.forEach(([cx, cy, cz, cr, bright]) => {
-    const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(cr, 1), bright ? leafBrightM : leafM);
+  canopySpecs.forEach(([cx, cy, cz, cr, bright], idx) => {
+    const puffGeo = new THREE.IcosahedronGeometry(cr, 2);
+    const pPos = puffGeo.attributes.position;
+    for (let vi = 0; vi < pPos.count; vi++) {
+      const vx = pPos.getX(vi);
+      const vy = pPos.getY(vi);
+      const vz = pPos.getZ(vi);
+      const wave = 1 + Math.sin(vx * 1.4 + idx) * Math.cos(vy * 1.6 - idx) * Math.sin(vz * 1.4) * 0.16;
+      pPos.setXYZ(vi, vx * wave, vy * wave, vz * wave);
+    }
+    puffGeo.computeVertexNormals();
+    const puff = new THREE.Mesh(puffGeo, bright ? leafBrightM : leafM);
     puff.position.set(cx, cy, cz);
-    puff.scale.set(1.15, 0.78, 1.12);
+    puff.scale.set(1.16, 0.78, 1.12);
     puff.castShadow = true;
     tree.add(puff);
   });
+
+  // Outer leafy alpha-tested sprig cards around the heritage crown perimeter
+  const sprigCardGeo = new THREE.PlaneGeometry(2.8, 2.8);
+  for (let si = 0; si < 8; si++) {
+    const sa = (si / 8) * Math.PI * 2;
+    const card = new THREE.Mesh(sprigCardGeo, sprigM);
+    card.position.set(Math.cos(sa) * 3.1, 8.9 + (si % 2) * 1.1, -0.7 + Math.sin(sa) * 2.5);
+    card.rotation.set(-0.25, -sa + Math.PI * 0.5, (si % 2 ? 0.15 : -0.15));
+    tree.add(card);
+  }
 
   // Compute exact world-space perch point on top of the protruding branch tip
   const localPerch = new THREE.Vector3(0.15, 9.65, 2.05);

@@ -48,13 +48,38 @@ import {
   WindWeatherController,
 } from './WindWeatherSystem';
 import {
+  DynamicPointLightPool,
   DynamicResolutionController,
+  InstancedGlowBatch,
   markDynamicSubtree,
   optimizeStaticScene,
 } from './SceneOptimizer';
+import { CinematicLightingController, SkyMoodUniforms } from './CinematicLighting';
+import { LightingMood } from '../utils/uiState';
+import {
+  NearbyInteractable,
+  PlayerHudSnapshot,
+  PlayerWalkController,
+} from './PlayerController';
+import {
+  createAcaciaTreeGeometries,
+  createMahoganyTreeGeometries,
+  getTreeBarkTextures,
+  getTreeFoliageTextures,
+} from './RealisticTreeBuilder';
 import { ParkCollisionWorld } from './CollisionSystem';
 import { RidePhysicsSystem } from './RidePhysicsSystem';
 import { buildTicketBoothPlaza, TicketBoothRuntime } from './TicketBoothBuilder';
+import {
+  buildSuburbanHorizon,
+  computeUrbanTerrainFactor,
+  isUrbanFootprintClear,
+  SuburbanHorizonRuntime,
+} from './SuburbanHorizonBuilder';
+import {
+  buildParkGatesAndParking,
+  ParkGatesParkingRuntime,
+} from './ParkGatesParkingBuilder';
 
 export interface EngineCallbacks {
   onReady: () => void;
@@ -63,6 +88,8 @@ export interface EngineCallbacks {
   onNearestChange: (nodeId: string) => void;
   onPinClick: (node: MapNode) => void;
   onTicketBoothClick?: () => void;
+  onPlayerHud?: (hud: PlayerHudSnapshot) => void;
+  onPlayerInteract?: (target: NearbyInteractable) => void;
 }
 
 export interface EngineDomRefs {
@@ -97,6 +124,7 @@ export class TandangMythosEngine {
   private renderer!: THREE.WebGLRenderer;
   private controls!: OrbitControls;
   private duskKey!: THREE.DirectionalLight;
+  private cinematicLighting!: CinematicLightingController;
 
   private gGold!: THREE.SpriteMaterial;
   private gFire!: THREE.SpriteMaterial;
@@ -143,7 +171,8 @@ export class TandangMythosEngine {
   private pointerDownPos = { x: 0, y: 0 };
   private lastHoverCheck = 0;
 
-  private clock = new THREE.Clock();
+  private lastFrameMs = performance.now();
+  private elapsedSec = 0;
   private uTimes: { value: number }[] = [];
   private mist: { m: THREE.Mesh; bx: number; sp: number; ph: number }[] = [];
   private sprays: { sp: THREE.Sprite; by: number; ph: number }[] = [];
@@ -156,11 +185,17 @@ export class TandangMythosEngine {
   private curbMat!: THREE.MeshStandardMaterial;
   private infill: ParkInfillRuntime | null = null;
   private fauna: ParkFaunaRuntime | null = null;
+  private suburbanHorizon: SuburbanHorizonRuntime | null = null;
+  private gatesParking: ParkGatesParkingRuntime | null = null;
   private ridePassengers: RidePassengersSystem | null = null;
   private collisionWorld!: ParkCollisionWorld;
   private ridePhysics!: RidePhysicsSystem;
   private windWeather!: WindWeatherController;
   private drs!: DynamicResolutionController;
+  private lightPool: DynamicPointLightPool | null = null;
+  private player: PlayerWalkController | null = null;
+  private frameTick = 0;
+  private lightFocusPos = new THREE.Vector3();
   private ambientAudio = new ParkAmbientAudio();
   private pins: {
     w: THREE.Vector3;
@@ -176,6 +211,7 @@ export class TandangMythosEngine {
   private spokes: [number, number, number, number, number][] = [];
   private capizShellMesh: THREE.InstancedMesh | null = null;
   private capizFrameMesh: THREE.InstancedMesh | null = null;
+  private capizHaloBatch: InstancedGlowBatch | null = null;
   private capizLanterns: {
     x: number;
     y: number;
@@ -186,16 +222,15 @@ export class TandangMythosEngine {
     r: number;
     g: number;
     b: number;
-    halo: THREE.Sprite | null;
-    haloMat: THREE.SpriteMaterial | null;
+    opt: boolean;
   }[] = [];
   private lampBulbMesh: THREE.InstancedMesh | null = null;
+  private queueHaloBatch: InstancedGlowBatch | null = null;
+  private queuePoolMesh: THREE.InstancedMesh | null = null;
   private queueLamps: {
     idx: number;
-    halo: THREE.Sprite;
-    haloMat: THREE.SpriteMaterial;
-    pool: THREE.Mesh;
-    poolMat: THREE.MeshBasicMaterial;
+    x: number;
+    z: number;
     baseScale: number;
     ph: number;
     r: number;
@@ -279,8 +314,24 @@ export class TandangMythosEngine {
       this.buildLightsFoliageGuests();
       this.markDynamicObjects();
       optimizeStaticScene(this.scene);
+      // Collapse 18+ static PointLights into 6 dynamic camera-tracked GPU light slots (~3x faster PBR shading)
+      this.lightPool = new DynamicPointLightPool(this.scene, 6);
+      this.player = new PlayerWalkController(
+        this.scene,
+        this.renderer.domElement,
+        (x, z) => this.groundY(x, z),
+        this.collisionWorld,
+        {
+          onHudUpdate: (hud) => this.cb.onPlayerHud?.(hud),
+          onInteract: (target) => this.cb.onPlayerInteract?.(target),
+          onFootstep: (sprinting) => this.ambientAudio.playFootstep(sprinting),
+          onJump: () => this.ambientAudio.playJumpCue(false),
+          onLand: () => this.ambientAudio.playJumpCue(true),
+        }
+      );
       this.setupSplinesAndPins();
       this.bindEvents();
+      this.lightPool.update(this.camera.position);
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
       }
@@ -297,13 +348,15 @@ export class TandangMythosEngine {
 
   private setupScene() {
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x09132b, 0.0042);
+    this.scene.fog = new THREE.FogExp2(0x0b1632, 0.0026);
     this.collisionWorld = new ParkCollisionWorld();
     this.windWeather = new WindWeatherController(this.scene);
 
     const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.4, 460);
+    const h = Math.max(1, window.innerHeight);
+    const aspect = w / h;
+    const fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : 46;
+    this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.4, 660);
     this.camera.position.set(...TOUR_STOPS[0].pos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -313,19 +366,21 @@ export class TandangMythosEngine {
     this.renderer.setSize(w, h);
     this.drs = new DynamicResolutionController(this.renderer, this.isSoftwareGl);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.22;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.dom.viewport.appendChild(this.renderer.domElement);
 
-    // Subtle procedural studio environment for metallic gold specular highlights
+    // Procedural studio environment for crisp metallic gold, brass & water specular highlights
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.24;
+    this.scene.environmentIntensity = 0.38;
     pmremGenerator.dispose();
 
-    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = this.isSoftwareGl
+      ? 1
+      : Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     this.tex = createTextures(maxAniso);
 
     // Zero-lag Additive Glow Sprite Materials
@@ -353,37 +408,22 @@ export class TandangMythosEngine {
     this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
     this.controls.minPolarAngle = 0.12;
     this.controls.minDistance = 8;
-    this.controls.maxDistance = 148;
+    this.controls.maxDistance = 176;
     this.controls.autoRotateSpeed = 0.65;
     this.controls.enabled = false;
     this.controls.addEventListener('start', () => {
       this.fly = null;
     });
 
-    // Twilight Lighting Rig (calibrated for modern Three.js physical units to match r128 mood)
-    this.scene.add(new THREE.HemisphereLight(0x4c6bb0, 0x153a26, 2.0));
+    // Cinema-Grade Lighting Rig (3-point + hemisphere + 1-draw-call volumetric shafts + mood transitions)
+    this.cinematicLighting = new CinematicLightingController(
+      this.renderer,
+      this.scene,
+      this.isSoftwareGl
+    );
+    this.duskKey = this.cinematicLighting.getKeyLight();
 
-    this.duskKey = new THREE.DirectionalLight(0x7b99dc, 1.65);
-    this.duskKey.position.set(-46, 70, 56);
-    this.duskKey.castShadow = !this.isSoftwareGl;
-    this.duskKey.shadow.mapSize.set(1024, 1024);
-    Object.assign(this.duskKey.shadow.camera, {
-      near: 14,
-      far: 195,
-      left: -62,
-      right: 62,
-      top: 62,
-      bottom: -62,
-    });
-    this.duskKey.shadow.bias = -0.0005;
-    this.duskKey.shadow.normalBias = 0.02;
-    this.scene.add(this.duskKey);
-
-    const rim = new THREE.DirectionalLight(0xff9662, 1.3);
-    rim.position.set(36, 26, -110);
-    this.scene.add(rim);
-
-    const hubL = new THREE.PointLight(0xffd275, 18.5, 56, 0.55);
+    const hubL = new THREE.PointLight(0xffd275, 20.5, 58, 0.55);
     hubL.position.set(0, 12, 2);
     this.scene.add(hubL);
   }
@@ -422,14 +462,17 @@ export class TandangMythosEngine {
     let y = 0;
     if (d > 0.92) {
       const b = THREE.MathUtils.smoothstep(d, 0.92, 1.85);
-      y = Math.max(
-        0,
-        b *
-          ((d - 0.92) * 23 +
-            Math.sin(x * 0.042) * Math.cos(z * 0.039) * 14 +
-            Math.cos((x + z) * 0.025) * 10 +
-            6)
-      );
+      const urbanHillFactor = computeUrbanTerrainFactor(x, z);
+      y =
+        urbanHillFactor *
+        Math.max(
+          0,
+          b *
+            ((d - 0.92) * 18 +
+              Math.sin(x * 0.036) * Math.cos(z * 0.034) * 10 +
+              Math.cos((x + z) * 0.022) * 8 +
+              5)
+        );
       if (z > 48 && Math.abs(x) < 38) y *= 0.15;
     }
     // Keep the Takilya ng San Pedro Ticket Booth Forecourt & South Approach dead-flat at y = 0
@@ -465,7 +508,8 @@ export class TandangMythosEngine {
     // Twilight Sky Dome + Drifting Valley Mist
     const skyMat = createSkyShader();
     this.uTimes.push(skyMat.uniforms.uTime);
-    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(310, 32, 20), skyMat));
+    this.cinematicLighting.attachSkyUniforms(skyMat.uniforms as unknown as SkyMoodUniforms);
+    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(420, 32, 20), skyMat));
 
     const mTex = this.tex.mist();
     const mistSpecs: [number, number, number, number][] = [
@@ -493,8 +537,8 @@ export class TandangMythosEngine {
       this.mist.push({ m: p, bx: x, sp: 0.15 + (i % 3) * 0.05, ph: i * 1.4 });
     });
 
-    // Mountain Valley Terrain
-    const geo = new THREE.PlaneGeometry(360, 360, 88, 88);
+    // Graded Laguna Valley & Suburban Horizon Terrain
+    const geo = new THREE.PlaneGeometry(520, 520, 112, 112);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -505,8 +549,8 @@ export class TandangMythosEngine {
       geo,
       new THREE.MeshStandardMaterial({
         map: this.tex.lawn(),
-        color: 0x1a422b,
-        roughness: 0.92,
+        color: 0xffffff,
+        roughness: 0.91,
       })
     );
     ter.receiveShadow = true;
@@ -534,15 +578,16 @@ export class TandangMythosEngine {
       this.scene.add(r);
     }
 
-    // Sunrise Hub-and-Spoke Cobblestone Plaza & Pathways
+    // Sunrise Hub-and-Spoke Cobblestone Plaza & Pathways (with PBR roughness relief for twilight lamp sheen)
     const pM = this.regBump(
       new THREE.MeshStandardMaterial({
         map: this.tex.cobble(),
         bumpMap: this.tex.cobbleBump(),
+        roughnessMap: this.tex.cobbleRoughness(),
         color: 0xe6d2ae,
-        roughness: 0.74,
+        roughness: 0.88,
       }),
-      0.085
+      0.092
     );
     const cM = this.regBump(
       new THREE.MeshStandardMaterial({
@@ -558,54 +603,27 @@ export class TandangMythosEngine {
     this.cobbleMat = pM;
     this.curbMat = cM;
 
-    const addPath = (x1: number, z1: number, x2: number, z2: number, w = 3.8) => {
-      const dx = x2 - x1;
-      const dz = z2 - z1;
-      const len = Math.hypot(dx, dz);
-      const g = new THREE.Group();
-      const d = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, len), pM);
-      d.receiveShadow = true;
-      g.add(d);
-      for (const s of [-1, 1]) {
-        const cb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, len), cM);
-        cb.position.set(s * (w * 0.5 + 0.1), 0.03, 0);
-        g.add(cb);
-      }
-      g.position.set((x1 + x2) * 0.5, 0.05, (z1 + z2) * 0.5);
-      g.rotation.y = Math.atan2(dx, dz);
-      this.scene.add(g);
-    };
-
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 14.8, 0.16, 36), pM);
     hub.position.y = 0.06;
     hub.receiveShadow = true;
     this.scene.add(hub);
 
-    const curb = new THREE.Mesh(new THREE.RingGeometry(14.4, 15.0, 36), cM);
-    curb.rotation.x = -Math.PI / 2;
-    curb.position.y = 0.16;
-    this.scene.add(curb);
-
     const court = new THREE.Mesh(new THREE.CylinderGeometry(9.4, 9.8, 0.14, 24), pM);
-    court.position.set(0, 0.05, 44);
+    court.position.set(0, 0.054, 44);
     court.receiveShadow = true;
     this.scene.add(court);
 
     const cPl = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 9.5, 0.14, 26), pM);
-    cPl.position.set(26, 0.05, 14);
+    cPl.position.set(26, 0.054, 14);
     cPl.receiveShadow = true;
     this.scene.add(cPl);
 
     // Front-door cobblestone forecourts for Tindahan ng Agimat and Klinika & Info Hub
     for (const fx of [-23.2, 23.2]) {
       const fc = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.05, 0.14, 22), pM);
-      fc.position.set(fx, 0.05, 35.6);
+      fc.position.set(fx, 0.054, 35.6);
       fc.receiveShadow = true;
       this.scene.add(fc);
-      const fcCurb = new THREE.Mesh(new THREE.RingGeometry(4.72, 5.05, 22), cM);
-      fcCurb.rotation.x = -Math.PI / 2;
-      fcCurb.position.set(fx, 0.14, 35.6);
-      this.scene.add(fcCurb);
     }
 
     this.spokes = [
@@ -624,8 +642,163 @@ export class TandangMythosEngine {
       [32.6, 18.05, 35.4, 19.75, 2.4], // Right Wing Restroom Spur
       [4.2, 36.2, 22.6, 35.6, 2.8], // Southeast Cross-Connector -> Klinika Forecourt
       [-4.2, 36.2, -22.6, 35.6, 2.8], // Southwest Cross-Connector -> Agimat Forecourt
+      [23.2, 35.6, 19.2, 24.8, 3.2], // Southeast Garden Promenade Loop (Klinika -> Mid-Garden)
+      [19.2, 24.8, 23.6, 16.8, 3.2], // Southeast Garden Promenade Loop (Mid-Garden -> Carousel Plaza)
+      [-23.2, 35.6, -20.5, 24.2, 3.2], // Southwest Lakeside Promenade Loop (Agimat -> Lakeside)
+      [-20.5, 24.2, -21.2, 18.2, 3.2], // Southwest Lakeside Promenade Loop (-> Lakeside Boardwalk Pier)
     ];
-    this.spokes.forEach((p) => addPath(...p));
+
+    const plazaCircles: [number, number, number][] = [
+      [0, 0, 14.55], // Central Sunrise Plaza
+      [0, 44, 9.25], // Entrance Arch Court
+      [26, 14, 9.05], // Grand Carousel Plaza
+      [-23.2, 35.6, 4.75], // Agimat Forecourt
+      [23.2, 35.6, 4.75], // Klinika Forecourt
+    ];
+
+    const ptDistToSeg = (
+      px: number,
+      pz: number,
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number
+    ) => {
+      const sdx = bx - ax;
+      const sdz = bz - az;
+      const l2 = sdx * sdx + sdz * sdz;
+      const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * sdx + (pz - az) * sdz) / l2)) : 0;
+      return Math.hypot(px - (ax + sdx * t), pz - (az + sdz * t));
+    };
+
+    const isPointInsideOtherRoadOrPlaza = (px: number, pz: number, skipIdx: number): boolean => {
+      for (let c = 0; c < plazaCircles.length; c++) {
+        const [cx, cz, cr] = plazaCircles[c];
+        if (Math.hypot(px - cx, pz - cz) < cr) return true;
+      }
+      // Takilya Ticket Forecourt & Security Apron widening zone
+      if (Math.abs(px) < 11.4 && pz > 50.0 && pz < 69.5) return true;
+      for (let j = 0; j < this.spokes.length; j++) {
+        if (j === skipIdx) continue;
+        const [ox1, oz1, ox2, oz2, ow] = this.spokes[j];
+        if (ptDistToSeg(px, pz, ox1, oz1, ox2, oz2) < ow * 0.5 + 0.04) return true;
+      }
+      return false;
+    };
+
+    // Build spoke cobblestone decks + cleanly clipped outer curbstones (zero white curbs cutting across plazas or junctions!)
+    this.spokes.forEach(([x1, z1, x2, z2, w], idx) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) return;
+      const yaw = Math.atan2(dx, dz);
+      const ux = dx / len;
+      const uz = dz / len;
+      const nx = -uz;
+      const nz = ux;
+
+      // Subtle deterministic micro-step avoids coplanar cobblestone flicker at road crossings
+      const deckY = 0.046 + (idx % 5) * 0.0008;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, len), pM);
+      deck.position.set((x1 + x2) * 0.5, deckY, (z1 + z2) * 0.5);
+      deck.rotation.y = yaw;
+      deck.receiveShadow = true;
+      this.scene.add(deck);
+
+      const step = 0.35;
+      const samples = Math.max(4, Math.ceil(len / step));
+      const curbOff = w * 0.5 + 0.1;
+
+      for (const side of [-1, 1]) {
+        let runStart = -1;
+        const emitCurbRun = (tStart: number, tEnd: number) => {
+          const segLen = tEnd - tStart;
+          if (segLen < 0.55) return;
+          const tMid = (tStart + tEnd) * 0.5;
+          const cb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, segLen), cM);
+          cb.position.set(
+            x1 + ux * tMid + nx * side * curbOff,
+            0.08,
+            z1 + uz * tMid + nz * side * curbOff
+          );
+          cb.rotation.y = yaw;
+          this.scene.add(cb);
+        };
+
+        for (let k = 0; k <= samples; k++) {
+          const dist = Math.min(len, k * step);
+          const px = x1 + ux * dist + nx * side * curbOff;
+          const pz = z1 + uz * dist + nz * side * curbOff;
+          const blocked = isPointInsideOtherRoadOrPlaza(px, pz, idx);
+          if (!blocked && runStart < 0) {
+            runStart = dist;
+          } else if (blocked && runStart >= 0) {
+            emitCurbRun(runStart, dist);
+            runStart = -1;
+          }
+        }
+        if (runStart >= 0) {
+          emitCurbRun(runStart, len);
+        }
+      }
+    });
+
+    // Build clean arc curbstones around circular plazas that automatically open cleanly at every joining road mouth
+    const addClippedPlazaRingCurb = (
+      cx: number,
+      cz: number,
+      rInner: number,
+      rOuter: number,
+      yPos: number,
+      segs: number
+    ) => {
+      const rMid = (rInner + rOuter) * 0.5;
+      const isOpenAt = (a: number) => {
+        const px = cx + Math.cos(a) * rMid;
+        const pz = cz + Math.sin(a) * rMid;
+        for (let j = 0; j < this.spokes.length; j++) {
+          const [ox1, oz1, ox2, oz2, ow] = this.spokes[j];
+          if (ptDistToSeg(px, pz, ox1, oz1, ox2, oz2) < ow * 0.5 + 0.12) return true;
+        }
+        return false;
+      };
+
+      const dA = (Math.PI * 2) / segs;
+      const flags = Array.from({ length: segs }, (_, i) => !isOpenAt((i + 0.5) * dA));
+      let i = 0;
+      while (i < segs) {
+        if (!flags[i]) {
+          i++;
+          continue;
+        }
+        const start = i;
+        while (i < segs && flags[i]) i++;
+        const count = i - start;
+        if (count >= 1) {
+          const thetaStart = start * dA;
+          const thetaLen = count * dA;
+          // Note: RingGeometry rotated -PI/2 around X maps angle theta to (cos(theta), -sin(theta)) in XZ!
+          // Using -thetaStart - thetaLen maps cleanly into standard world XZ (cos(a), sin(a)).
+          const arcGeo = new THREE.RingGeometry(
+            rInner,
+            rOuter,
+            Math.max(3, count * 2),
+            1,
+            -thetaStart - thetaLen,
+            thetaLen
+          );
+          const arcMesh = new THREE.Mesh(arcGeo, cM);
+          arcMesh.rotation.x = -Math.PI / 2;
+          arcMesh.position.set(cx, yPos, cz);
+          this.scene.add(arcMesh);
+        }
+      }
+    };
+
+    addClippedPlazaRingCurb(0, 0, 14.4, 15.0, 0.16, 72);
+    addClippedPlazaRingCurb(-23.2, 35.6, 4.72, 5.05, 0.145, 44);
+    addClippedPlazaRingCurb(23.2, 35.6, 4.72, 5.05, 0.145, 44);
   }
 
   private buildArchitecture() {
@@ -688,19 +861,21 @@ export class TandangMythosEngine {
       new THREE.MeshStandardMaterial({
         map: this.tex.roofTile(),
         bumpMap: this.tex.roofTileBump(),
+        roughnessMap: this.tex.roofTileRoughness(),
         color: 0xffffff,
-        roughness: 0.58,
+        roughness: 0.72,
       }),
-      0.095
+      0.105
     );
     const wdM = this.regBump(
       new THREE.MeshStandardMaterial({
         map: narraTex,
         bumpMap: narraBump,
+        roughnessMap: this.tex.narraWoodRoughness(),
         color: 0xf2cfb2,
-        roughness: 0.66,
+        roughness: 0.76,
       }),
-      0.06
+      0.068
     );
     const marM = this.regBump(
       new THREE.MeshStandardMaterial({
@@ -994,7 +1169,7 @@ export class TandangMythosEngine {
 
       const r = makeRooster(1.36, false);
       r.position.set(s * 7.5, 2.48, pedZ);
-      r.rotation.y = s === -1 ? 0 : Math.PI;
+      r.rotation.y = s === -1 ? Math.PI : 0;
       arch.add(r);
     }
 
@@ -1119,7 +1294,7 @@ export class TandangMythosEngine {
       },
       this.collisionWorld
     );
-    markDynamicSubtree(this.ticketBooth.group);
+    // TicketBoothBuilder already marks only its animated cashiers, turnstile rotors, lamps & hitbox dynamic
     this.scene.add(this.ticketBooth.group);
 
     // 2. Dap-ay Feast Hall (Center Hub — Bahay-na-Bato Grand Pavilion) + Umbrella Dining Tables
@@ -1208,152 +1383,349 @@ export class TandangMythosEngine {
       }
     }
 
-    // Overhanging tiled hip roof, carved eaves brackets, fascia ring, ridge beam & twin finials
-    addEavesBrackets(hall, 13.6, 6.4, 3.88, 7, 3);
-    const hrf = new THREE.Mesh(new THREE.ConeGeometry(11.6, 3.4, 4), rfM);
-    hrf.rotation.y = Math.PI / 4;
-    hrf.scale.set(1.16, 1, 0.66);
-    hrf.position.y = 5.95;
-    hrf.castShadow = true;
-    hall.add(hrf);
-    // Gold eaves fascia rim
-    for (const sz of [-1, 1]) {
-      const fBar = new THREE.Mesh(new THREE.BoxGeometry(15.3, 0.14, 0.16), gdM);
-      fBar.position.set(0, 4.24, sz * 4.35);
-      hall.add(fBar);
-    }
-    for (const sx of [-1, 1]) {
-      const sBar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 8.7), gdM);
-      sBar.position.set(sx * 7.65, 4.24, 0);
-      hall.add(sBar);
-    }
-    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 0.26), timberM);
-    ridgeBeam.position.set(0, 7.56, 0);
-    hall.add(ridgeBeam);
-    addRoofFinial(hall, -1.75, 7.62, 0, 1.05);
-    addRoofFinial(hall, 1.75, 7.62, 0, 1.05);
+    // Sculpted Canted / Tilted Swept Pagoda-Hip Pavilion Roof (Unified assembly: zero protruding inner wood)
+    // Helper builds a smooth multi-ring concave tiled hip roof with gently upturned corner eaves
+    const buildSweptHipRoof = (
+      baseHx: number,
+      baseHz: number,
+      topHx: number,
+      topHz: number,
+      height: number,
+      cornerLift: number,
+      rings = 8,
+      uSegs = 8
+    ): THREE.BufferGeometry => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
 
-    // 4 Angled Hip Roof Ridge Beams & Upturned Corner Eaves Finials
-    const hipUp = new THREE.Vector3(0, 1, 0);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const pBot = new THREE.Vector3(sx * 7.62, 4.28, sz * 4.32);
-        const pTop = new THREE.Vector3(sx * 1.4, 7.54, 0);
-        const dir = pTop.clone().sub(pBot);
-        const hipLen = dir.length();
-        const hipBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, hipLen, 6), gdM);
-        hipBeam.position.copy(pBot).addScaledVector(dir, 0.5);
-        hipBeam.quaternion.setFromUnitVectors(hipUp, dir.normalize());
-        hall.add(hipBeam);
-        addRoofFinial(hall, sx * 7.64, 4.26, sz * 4.34, 0.52);
+      const evalCorner = (s: number, sx: number, sz: number, out: THREE.Vector3) => {
+        const shrink = Math.pow(s, 0.86);
+        const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
+        const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
+        const y = height * Math.pow(s, 1.22) + cornerLift * Math.pow(1 - s, 2.2);
+        out.set(sx * hx, y, sz * hz);
+      };
+
+      const evalSidePoint = (
+        side: number,
+        s: number,
+        u: number, // [-1, 1]
+        out: THREE.Vector3
+      ) => {
+        const shrink = Math.pow(s, 0.86);
+        const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
+        const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
+        const lift = cornerLift * Math.pow(1 - s, 2.2) * (u * u);
+        const y = height * Math.pow(s, 1.22) + lift;
+        if (side === 0) out.set(u * hx, y, hz); // +Z front
+        else if (side === 1) out.set(hx, y, -u * hz); // +X right
+        else if (side === 2) out.set(-u * hx, y, -hz); // -Z back
+        else out.set(-hx, y, u * hz); // -X left
+      };
+
+      const p = new THREE.Vector3();
+      const sideWidths = [baseHx * 2, baseHz * 2, baseHx * 2, baseHz * 2];
+      let vertOffset = 0;
+
+      for (let side = 0; side < 4; side++) {
+        const uRepeat = Math.max(1.2, sideWidths[side] / 4.8);
+        const vRepeat = Math.max(0.85, height / 2.4);
+        for (let r = 0; r <= rings; r++) {
+          const s = r / rings;
+          for (let c = 0; c <= uSegs; c++) {
+            const frac = c / uSegs;
+            const u = frac * 2 - 1;
+            evalSidePoint(side, s, u, p);
+            positions.push(p.x, p.y, p.z);
+            uvs.push(frac * uRepeat, s * vRepeat);
+          }
+        }
+        const stride = uSegs + 1;
+        for (let r = 0; r < rings; r++) {
+          for (let c = 0; c < uSegs; c++) {
+            const i00 = vertOffset + r * stride + c;
+            const i10 = i00 + 1;
+            const i01 = i00 + stride;
+            const i11 = i01 + 1;
+            indices.push(i00, i10, i11, i00, i11, i01);
+          }
+        }
+        vertOffset += (rings + 1) * stride;
       }
-    }
 
-    // Grand Front & Rear Triangular Bahay-na-Bato Gable Pediments (Frontón) with Capiz Sunburst Fanlights
-    const gabShape = new THREE.Shape();
-    gabShape.moveTo(-2.95, 0);
-    gabShape.lineTo(0, 2.02);
-    gabShape.lineTo(2.95, 0);
-    gabShape.closePath();
-    const gabGeo = new THREE.ExtrudeGeometry(gabShape, {
-      depth: 1.55,
-      bevelEnabled: false,
-    });
-    for (const sz of [1, -1]) {
-      const gab = new THREE.Group();
-      gab.position.set(0, 4.24, sz * 3.55);
-      if (sz < 0) gab.rotation.y = Math.PI;
+      // Keep evalCorner referenced for identical profile symmetry
+      void evalCorner;
 
-      const tymp = new THREE.Mesh(gabGeo, marM);
-      tymp.position.z = -1.55;
-      tymp.castShadow = true;
-      gab.add(tymp);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
 
-      // Sloping timber & hammered-gold raking bargeboards
-      const slopeLen = Math.hypot(3.18, 2.18);
-      const slopeAng = Math.atan2(2.18, 3.18);
+    // Matching curved underside soffit geometry (y = cornerLift * u^2 * v^2) hugs the upturned eaves seamlessly
+    const buildSweptSoffit = (
+      baseHx: number,
+      baseHz: number,
+      cornerLift: number,
+      segs = 8
+    ): THREE.BufferGeometry => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let iz = 0; iz <= segs; iz++) {
+        const fv = iz / segs;
+        const v = fv * 2 - 1;
+        for (let ix = 0; ix <= segs; ix++) {
+          const fu = ix / segs;
+          const u = fu * 2 - 1;
+          const y = cornerLift * (u * u) * (v * v) - 0.02;
+          positions.push(u * baseHx, y, v * baseHz);
+          uvs.push(fu * 3, fv * 2);
+        }
+      }
+      const stride = segs + 1;
+      for (let iz = 0; iz < segs; iz++) {
+        for (let ix = 0; ix < segs; ix++) {
+          const i00 = iz * stride + ix;
+          const i10 = i00 + 1;
+          const i01 = i00 + stride;
+          const i11 = i01 + 1;
+          // Winding faces -Y (downward, visible from below in Walk Mode)
+          indices.push(i00, i10, i11, i00, i11, i01);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const addSweptRoofTrim = (
+      parent: THREE.Group,
+      baseHx: number,
+      baseHz: number,
+      topHx: number,
+      topHz: number,
+      height: number,
+      cornerLift: number,
+      hipRadius: number,
+      eaveRadius: number,
+      finialScale: number
+    ) => {
+      // 4 Curved Antique-Gold Hip Ridge Ribs hugging the exact roof corner sweeps
       for (const sx of [-1, 1]) {
-        const barge = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.22, 0.32), timberM);
-        barge.position.set(sx * 1.56, 1.08, 0.04);
-        barge.rotation.z = -sx * slopeAng;
-        gab.add(barge);
-        const bargeGold = new THREE.Mesh(new THREE.BoxGeometry(slopeLen + 0.08, 0.09, 0.36), gdM);
-        bargeGold.position.set(sx * 1.56, 1.2, 0.05);
-        bargeGold.rotation.z = -sx * slopeAng;
-        gab.add(bargeGold);
+        for (const sz of [-1, 1]) {
+          const pts: THREE.Vector3[] = [];
+          for (let k = 0; k <= 8; k++) {
+            const s = k / 8;
+            const shrink = Math.pow(s, 0.86);
+            const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
+            const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
+            const y = height * Math.pow(s, 1.22) + cornerLift * Math.pow(1 - s, 2.2) + hipRadius * 0.6;
+            pts.push(new THREE.Vector3(sx * hx, y, sz * hz));
+          }
+          const hipCurve = new THREE.CatmullRomCurve3(pts);
+          const hipMesh = new THREE.Mesh(
+            new THREE.TubeGeometry(hipCurve, 12, hipRadius, 6, false),
+            gdM
+          );
+          parent.add(hipMesh);
+
+          // Upturned gilded eaves corner finial
+          addRoofFinial(parent, sx * baseHx, cornerLift + 0.04, sz * baseHz, finialScale);
+        }
       }
 
-      // Backlit Semicircular Capiz Sunburst Fanlight inside Gable Tympanum
-      const fanPane = new THREE.Mesh(new THREE.CircleGeometry(1.06, 18, 0, Math.PI), capizWinMat);
-      fanPane.position.set(0, 0.34, 0.03);
-      gab.add(fanPane);
-      const fanRing = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.08, 6, 18, Math.PI), gdM);
-      fanRing.position.set(0, 0.34, 0.05);
-      gab.add(fanRing);
-      const fanSill = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.12, 0.16), gdM);
-      fanSill.position.set(0, 0.32, 0.06);
-      gab.add(fanSill);
-      for (let ri = 1; ri <= 5; ri++) {
-        const ra = (ri / 6) * Math.PI;
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.02, 0.06), gdM);
-        spoke.position.set(Math.cos(ra) * 0.51, 0.34 + Math.sin(ra) * 0.51, 0.06);
-        spoke.rotation.z = ra - Math.PI / 2;
-        gab.add(spoke);
+      // 4 Swept Curved Perimeter Eaves Fascia Rails (Gold outer + Dark Narra underside bead)
+      for (let side = 0; side < 4; side++) {
+        const edgePts: THREE.Vector3[] = [];
+        for (let c = 0; c <= 8; c++) {
+          const u = (c / 8) * 2 - 1;
+          const y = cornerLift * (u * u);
+          if (side === 0) edgePts.push(new THREE.Vector3(u * baseHx, y, baseHz));
+          else if (side === 1) edgePts.push(new THREE.Vector3(baseHx, y, -u * baseHz));
+          else if (side === 2) edgePts.push(new THREE.Vector3(-u * baseHx, y, -baseHz));
+          else edgePts.push(new THREE.Vector3(-baseHx, y, u * baseHz));
+        }
+        const edgeCurve = new THREE.CatmullRomCurve3(edgePts);
+        const goldEdge = new THREE.Mesh(
+          new THREE.TubeGeometry(edgeCurve, 12, eaveRadius, 6, false),
+          gdM
+        );
+        parent.add(goldEdge);
       }
-      addRoofFinial(gab, 0, 2.08, 0.05, 0.84);
-      hall.add(gab);
-    }
+    };
 
-    // Elevated Bahay-na-Bato Ventilated Roof Cupola (Clerestory Capiz Dormer)
+    // Clean recessed shadow-reveal collar bridging rectangular hall walls to the tilted canopy (sealed all around, never pokes outside)
+    const hallRoofCollar = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.62, 6.0), timberM);
+    hallRoofCollar.position.y = 4.4;
+    hall.add(hallRoofCollar);
+    addEavesBrackets(hall, 13.6, 6.4, 3.88, 7, 3);
+
+    // Unified Tilted & Canted Canopy Group (Preserves signature angled roof silhouette with 100% flush geometry)
+    const roofGroup = new THREE.Group();
+    roofGroup.position.set(0, 4.44, 0);
+    roofGroup.rotation.y = 0.24; // Deliberate artistic cant harmonized with circular plaza
+    roofGroup.rotation.z = 0.024; // Graceful subtle pavilion tilt (clears all wall corners cleanly)
+
+    const mainBaseHx = 9.05;
+    const mainBaseHz = 5.95;
+    const mainTopHx = 2.05;
+    const mainTopHz = 1.05;
+    const mainRoofH = 3.15;
+    const mainLift = 0.34;
+
+    const mainRoofMesh = new THREE.Mesh(
+      buildSweptHipRoof(mainBaseHx, mainBaseHz, mainTopHx, mainTopHz, mainRoofH, mainLift, 8, 8),
+      rfM
+    );
+    mainRoofMesh.castShadow = true;
+    mainRoofMesh.receiveShadow = true;
+    roofGroup.add(mainRoofMesh);
+
+    // Finished curved warm-wood underside soffit ceiling hugging the upturned eaves seamlessly
+    const soffitPlane = new THREE.Mesh(
+      buildSweptSoffit(mainBaseHx * 0.995, mainBaseHz * 0.995, mainLift, 8),
+      wdM
+    );
+    roofGroup.add(soffitPlane);
+
+    addSweptRoofTrim(
+      roofGroup,
+      mainBaseHx,
+      mainBaseHz,
+      mainTopHx,
+      mainTopHz,
+      mainRoofH,
+      mainLift,
+      0.11,
+      0.1,
+      0.56
+    );
+
+    // Elevated Bahay-na-Bato Ventilated Capiz Clerestory Cupola seated flush on top of the tilted roof ridge
     const cupola = new THREE.Group();
-    cupola.position.set(0, 7.42, 0);
-    const cupBase = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.26, 2.2), timberM);
-    cupola.add(cupBase);
-    for (const cx of [-1.35, 0, 1.35]) {
-      for (const cz of [-0.96, 0.96]) {
-        const cPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.12, 0.18), timberM);
-        cPost.position.set(cx, 0.65, cz);
+    cupola.position.set(0, mainRoofH - 0.02, 0);
+
+    // Flared gold & terracotta saddle base seals seamlessly against the upper roof opening
+    const cupCollar = new THREE.Mesh(
+      new THREE.BoxGeometry(mainTopHx * 2.08, 0.2, mainTopHz * 2.12),
+      gdM
+    );
+    cupCollar.position.y = 0.06;
+    cupola.add(cupCollar);
+
+    const hallCupPlinth = new THREE.Mesh(
+      new THREE.BoxGeometry(mainTopHx * 1.94, 0.16, mainTopHz * 1.96),
+      marM
+    );
+    hallCupPlinth.position.y = 0.22;
+    cupola.add(hallCupPlinth);
+
+    const cupW = mainTopHx * 1.8;
+    const cupD = mainTopHz * 1.76;
+    const cupH = 1.05;
+    for (const cx of [-cupW * 0.48, 0, cupW * 0.48]) {
+      for (const cz of [-cupD * 0.48, cupD * 0.48]) {
+        const cPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, cupH, 0.16), timberM);
+        cPost.position.set(cx, 0.3 + cupH * 0.5, cz);
         cupola.add(cPost);
+        const cCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.22), gdM);
+        cCap.position.set(cx, 0.3 + cupH, cz);
+        cupola.add(cCap);
       }
     }
-    for (const cz of [-0.98, 0.98]) {
-      const cWin = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 0.84), capizWinMat);
-      cWin.position.set(0, 0.64, cz);
-      if (cz < 0) cWin.rotation.y = Math.PI;
+    // Glowing backlit Capiz clerestory panes on all 4 cupola faces
+    for (const sz of [-1, 1]) {
+      const cWin = new THREE.Mesh(new THREE.PlaneGeometry(cupW * 0.9, cupH * 0.78), capizWinMat);
+      cWin.position.set(0, 0.3 + cupH * 0.5, sz * (cupD * 0.49));
+      if (sz < 0) cWin.rotation.y = Math.PI;
       cupola.add(cWin);
     }
-    for (const cx of [-1.42, 1.42]) {
-      const cSide = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.84), capizWinMat);
-      cSide.position.set(cx, 0.64, 0);
-      cSide.rotation.y = cx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    for (const sx of [-1, 1]) {
+      const cSide = new THREE.Mesh(new THREE.PlaneGeometry(cupD * 0.86, cupH * 0.78), capizWinMat);
+      cSide.position.set(sx * (cupW * 0.49), 0.3 + cupH * 0.5, 0);
+      cSide.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
       cupola.add(cSide);
     }
-    const cupRim = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.14, 2.52), gdM);
-    cupRim.position.y = 1.22;
-    cupola.add(cupRim);
-    const cupRoof = new THREE.Mesh(new THREE.ConeGeometry(2.65, 1.28, 4), rfM);
-    cupRoof.rotation.y = Math.PI / 4;
-    cupRoof.scale.set(1.14, 1, 0.86);
-    cupRoof.position.y = 1.88;
-    cupola.add(cupRoof);
-    addRoofFinial(cupola, 0, 2.48, 0, 0.88);
-    hall.add(cupola);
 
-    // Sculpted entrance porch hood, terrace balustrade with urn lanterns, hanging eaves lamps & calado fretwork (Eco LOD)
-    const hallDetail = new THREE.Group();
-    const porchHood = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.14, 0.96), marM);
-    porchHood.position.set(0, 3.22, 3.66);
-    porchHood.rotation.x = 0.24;
-    hallDetail.add(porchHood);
-    const porchTrim = new THREE.Mesh(new THREE.BoxGeometry(2.94, 0.08, 0.1), gdM);
-    porchTrim.position.set(0, 3.1, 4.12);
-    hallDetail.add(porchTrim);
-    for (const sx of [-1.18, 1.18]) {
-      const pBrk = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.14), timberM);
-      pBrk.position.set(sx, 2.94, 3.52);
-      pBrk.rotation.x = -0.58;
-      hallDetail.add(pBrk);
+    // Upper cupola gilded cornice & matching mini swept concave terracotta roof
+    const cupRim = new THREE.Mesh(new THREE.BoxGeometry(cupW + 0.48, 0.14, cupD + 0.48), gdM);
+    cupRim.position.y = 0.3 + cupH + 0.06;
+    cupola.add(cupRim);
+
+    const cupRoofGroup = new THREE.Group();
+    cupRoofGroup.position.y = 0.3 + cupH + 0.12;
+    const cupBaseHx = cupW * 0.68;
+    const cupBaseHz = cupD * 0.78;
+    const cupRoofH = 1.24;
+    const cupLift = 0.16;
+    const cupRoofMesh = new THREE.Mesh(
+      buildSweptHipRoof(cupBaseHx, cupBaseHz, 0.42, 0.16, cupRoofH, cupLift, 6, 6),
+      rfM
+    );
+    cupRoofMesh.castShadow = true;
+    cupRoofGroup.add(cupRoofMesh);
+
+    const cupSoffit = new THREE.Mesh(
+      buildSweptSoffit(cupBaseHx * 0.99, cupBaseHz * 0.99, cupLift, 6),
+      wdM
+    );
+    cupRoofGroup.add(cupSoffit);
+
+    addSweptRoofTrim(
+      cupRoofGroup,
+      cupBaseHx,
+      cupBaseHz,
+      0.42,
+      0.16,
+      cupRoofH,
+      cupLift,
+      0.06,
+      0.065,
+      0.34
+    );
+
+    // Gilded crest bar & twin + center lotus spires crowning the cupola
+    const cupCrest = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.22), gdM);
+    cupCrest.position.y = cupRoofH + 0.04;
+    cupRoofGroup.add(cupCrest);
+    addRoofFinial(cupRoofGroup, 0, cupRoofH + 0.12, 0, 1.05);
+    addRoofFinial(cupRoofGroup, -0.44, cupRoofH + 0.08, 0, 0.56);
+    addRoofFinial(cupRoofGroup, 0.44, cupRoofH + 0.08, 0, 0.56);
+
+    cupola.add(cupRoofGroup);
+    roofGroup.add(cupola);
+
+    // Warm hanging eaves pendant lanterns suspended cleanly from the tilted overhanging roof soffit
+    const roofDetail = new THREE.Group();
+    const lanternZ = mainBaseHz - 0.65;
+    const vLantern = lanternZ / mainBaseHz;
+    for (const sz of [-1, 1]) {
+      for (const lx of [-6.4, -2.8, 2.8, 6.4]) {
+        const uLantern = lx / mainBaseHx;
+        const soffitY = mainLift * (uLantern * uLantern) * (vLantern * vLantern) - 0.01;
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 5), gdM);
+        rod.position.set(lx, soffitY - 0.21, sz * lanternZ);
+        roofDetail.add(rod);
+        const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 6), timberM);
+        lCap.position.set(lx, soffitY - 0.43, sz * lanternZ);
+        roofDetail.add(lCap);
+        const lOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), obM);
+        lOrb.position.set(lx, soffitY - 0.59, sz * lanternZ);
+        roofDetail.add(lOrb);
+      }
     }
+    this.addDetail(roofGroup, roofDetail);
+    hall.add(roofGroup);
+
+    // Front plinth heritage balustrade rails, illuminated pier urns & calado fretwork (Eco LOD)
+    const hallDetail = new THREE.Group();
     // Front plinth heritage balustrade rails & 4 illuminated stone corner/entrance pier urns (clears guest waypoints at z=3.9)
     for (const side of [-1, 1]) {
       const railLen = 4.95;
@@ -1382,21 +1754,6 @@ export class TandangMythosEngine {
         hallDetail.add(urnGlow);
       }
     }
-    // Hanging warm eaves pendant lanterns along front & rear overhangs
-    for (const sz of [-1, 1]) {
-      const xs = sz > 0 ? [-5.4, -2.6, 2.6, 5.4] : [-5.4, 0, 5.4];
-      for (const lx of xs) {
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 5), gdM);
-        rod.position.set(lx, 4.02, sz * 3.84);
-        hallDetail.add(rod);
-        const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 6), timberM);
-        lCap.position.set(lx, 3.82, sz * 3.84);
-        hallDetail.add(lCap);
-        const lOrb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), obM);
-        lOrb.position.set(lx, 3.66, sz * 3.84);
-        hallDetail.add(lOrb);
-      }
-    }
     for (let fi = -5; fi <= 5; fi++) {
       for (const sz of [-1, 1]) {
         const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), gdM);
@@ -1407,12 +1764,16 @@ export class TandangMythosEngine {
     }
     this.addDetail(hall, hallDetail);
 
-    const dpBack = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.14, 0.18), timberM);
-    dpBack.position.set(0, 4.18, 3.58);
+    // Ornate Illuminated Heritage Marquee Sign tucked cleanly beneath the overhanging tilted eaves
+    const dpFrame = new THREE.Mesh(new THREE.BoxGeometry(5.54, 0.98, 0.16), gdM);
+    dpFrame.position.set(0, 3.66, 3.38);
+    hall.add(dpFrame);
+    const dpBack = new THREE.Mesh(new THREE.BoxGeometry(5.38, 0.88, 0.18), timberM);
+    dpBack.position.set(0, 3.66, 3.4);
     hall.add(dpBack);
     const dpT = this.tex.sign('DAP-AY FEAST HALL');
     const dpS = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.26, 0.94),
+      new THREE.PlaneGeometry(5.16, 0.78),
       new THREE.MeshStandardMaterial({
         map: dpT,
         emissiveMap: dpT,
@@ -1420,7 +1781,7 @@ export class TandangMythosEngine {
         emissiveIntensity: 0.82,
       })
     );
-    dpS.position.set(0, 4.18, 3.69);
+    dpS.position.set(0, 3.66, 3.5);
     hall.add(dpS);
     this.glow(hall, 0, 2.8, 4.2, 8.6);
 
@@ -3767,17 +4128,19 @@ export class TandangMythosEngine {
 
     /* --- RIDE 1: LIPAD NG SARIMANOK (Top-Left Wing — Mythical Suspended Sky-Glider) --- */
     const sg = new THREE.Group();
+    // Elevated sky-arc flight track soaring cleanly ABOVE the Bakunawa Dragon's North Horn
+    // (horn tips peak at Y~14.5m near X=-38.5, Z=-21.2; lowest banked Sarimanok wingtip clears >3.4m above!)
     const sCurve = new THREE.CatmullRomCurve3(
       (
         [
-          [-40, 14.5, -24],
-          [-43, 17, -32],
-          [-33, 19.5, -39],
-          [-19, 18.8, -39],
-          [-6, 16.5, -34],
-          [-5, 14.5, -27],
-          [-15, 14.0, -23],
-          [-28, 15.2, -22],
+          [-40.5, 22.4, -25.2],
+          [-43.2, 23.4, -33.2],
+          [-33.0, 22.6, -40.0],
+          [-19.0, 21.0, -39.5],
+          [-6.5, 18.2, -34.2],
+          [-5.5, 16.4, -27.2],
+          [-15.2, 17.2, -24.0],
+          [-28.2, 20.6, -23.8],
         ] as [number, number, number][]
       ).map(([x, y, z]) => new THREE.Vector3(x, y, z)),
       true,
@@ -3858,13 +4221,13 @@ export class TandangMythosEngine {
       roughness: 0.72,
     });
     const sGlass = new THREE.MeshStandardMaterial({
-      color: 0xaef8ff,
-      emissive: 0x2df3ff,
-      emissiveIntensity: 0.38,
+      color: 0xfff5dc,
+      emissive: 0xd4af37,
+      emissiveIntensity: 0.22,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.44,
       roughness: 0.12,
-      metalness: 0.2,
+      metalness: 0.25,
     });
     const sOrbM = new THREE.MeshStandardMaterial({
       color: 0xfff8dc,
@@ -4089,43 +4452,27 @@ export class TandangMythosEngine {
         strut.rotation.x = -0.24;
         sw.add(strut);
       }
-      const pearlHullM = getPearlWhitePlumageMaterial();
-      const champagneGoldM = getChampagneGoldMaterial();
-      const yokeFairing = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.24, 0.62), pearlHullM);
-      yokeFairing.position.set(0, -1.4, -0.44);
+      const sariBodyM = getPearlWhitePlumageMaterial();
+      const sariGoldM = getChampagneGoldMaterial();
+      // Sleek sculpted teardrop yoke fairing matching the Royal Maroon rooster torso (zero boxy edges)
+      const yokeFairing = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), sariBodyM);
+      yokeFairing.scale.set(1.05, 0.56, 1.38);
+      yokeFairing.position.set(0, -1.42, -0.44);
       sw.add(yokeFairing);
-      const yokeCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), champagneGoldM);
+      const yokeCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), sariGoldM);
       yokeCrest.position.set(0, -1.36, -0.14);
       sw.add(yokeCrest);
 
-      // Sculpted Tapered Pearl-White Sarimanok Bird-Chariot Fuselage Hull & Rider Cockpit
-      const hullCore = new THREE.Mesh(new THREE.SphereGeometry(0.58, 16, 12), pearlHullM);
-      hullCore.scale.set(0.95, 0.72, 2.05);
-      hullCore.position.set(0, -1.86, 0.02);
-      sw.add(hullCore);
-
-      // Subtle champagne-gold keel rib & side filigree trim strips (zero red/neon below head)
-      const keel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 1.95), champagneGoldM);
-      keel.position.set(0, -2.24, 0.06);
-      sw.add(keel);
-      for (const sx of [-1, 1]) {
-        const trimBand = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 1.65), champagneGoldM);
-        trimBand.position.set(sx * 0.54, -1.78, 0.06);
-        sw.add(trimBand);
-        const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 1.38), sOrbM);
-        glowStrip.position.set(sx * 0.56, -1.9, 0.08);
-        sw.add(glowStrip);
-      }
-
-      // Open 2-Rider Cockpit with Leather Bucket Seats, Translucent Windscreen & Gilded Shoulder Restraints
+      // Open 2-Rider Cockpit with Leather Bucket Seats, Champagne Windscreen & Gilded Shoulder Restraints
+      // (Curved avian belly, keel filigree & side accent ribbons are seamlessly sculpted in attachSarimanokHeadAndTalons)
       const cockpitRim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.075, 6, 16), cG);
       cockpitRim.rotation.x = Math.PI / 2;
-      cockpitRim.scale.set(1.02, 1.48, 1);
-      cockpitRim.position.set(0, -1.5, 0.1);
+      cockpitRim.scale.set(1.02, 1.36, 1);
+      cockpitRim.position.set(0, -1.5, 0.02);
       sw.add(cockpitRim);
 
-      const windShield = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.48, 0.26, 12, 1, true, -0.9, 1.8), sGlass);
-      windShield.position.set(0, -1.4, 0.52);
+      const windShield = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.48, 0.24, 12, 1, true, -0.9, 1.8), sGlass);
+      windShield.position.set(0, -1.4, 0.42);
       windShield.rotation.x = -0.35;
       sw.add(windShield);
 
@@ -4140,8 +4487,8 @@ export class TandangMythosEngine {
         sw.add(harness);
       }
 
-      // Sculpted Mythical Sarimanok Neck, Layered Hackle Ruff, Fierce Brow-Ridged Head, Curved Hooked Beak,
-      // Detailed Golden Fish (Isda), 5-Plume Curved Okir Crest & Articulated Ventral Gilded Talons
+      // Continuous Curved Rooster Belly-to-Breast-to-Neck Hull, Hackle Cape, Hooked Gold Beak,
+      // Tall 7-Point Serrated Crimson Comb, Twin Crimson Wattles & Ventral Gilded Talons
       const sarimanokMats = {
         gold: cG,
         crimson: sCrim,
@@ -4153,17 +4500,17 @@ export class TandangMythosEngine {
       };
       attachSarimanokHeadAndTalons(sw, sarimanokMats);
 
-      // Articulated Multi-Tiered Curved Tapered Feather Wings (Left & Right Pivoting Wing Groups)
+      // Articulated Multi-Tiered Royal-Maroon, Gold & Celestial-Jewel Feather Wings
       const lWing = buildSarimanokWing(-1, sarimanokMats, (parent, obj) => this.addDetail(parent, obj));
       const rWing = buildSarimanokWing(1, sarimanokMats, (parent, obj) => this.addDetail(parent, obj));
       sw.add(lWing);
       sw.add(rWing);
 
-      // Flowing Iridescent 9-Plume Two-Tier Curved Sickle Sarimanok Tail Fan with Framed Jewel Ocelli
+      // Proud High-Arching 9-Plume Sun-Gold & Royal-Maroon Rooster Sickle Tail Fan
       const tail = buildSarimanokTail(sarimanokMats);
       sw.add(tail);
 
-      this.glow(sw, 0, -1.72, 0.2, 4.2, gMat);
+      this.glow(sw, 0, -1.76, 0.2, 4.4, gMat);
       sg.add(mt);
       sCarriages.push({ mt, sw, lWing, rWing, tail, off: i * 0.25 });
     }
@@ -4322,6 +4669,64 @@ export class TandangMythosEngine {
       twDetail.add(rZ);
     }
     this.addDetail(tw, twDetail);
+
+    // Monumental Octagonal Stone & Gold Support Pillar + Saddle Cradle grounding the Gintong Susi Key onto the Summit Deck
+    const keyPillar = new THREE.Group();
+    // Stepped octagonal base plinth anchored flush into crownTop (y = 35.94)
+    const kpPlinth = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.56, 0.42, 8), tSt);
+    kpPlinth.position.y = 36.11;
+    kpPlinth.castShadow = true;
+    keyPillar.add(kpPlinth);
+    const kpGoldStep = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.46, 0.12, 8), bGd);
+    kpGoldStep.position.y = 36.34;
+    keyPillar.add(kpGoldStep);
+    const kpMaroonCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 1.18, 0.34, 8), sMar);
+    kpMaroonCollar.position.y = 36.52;
+    keyPillar.add(kpMaroonCollar);
+
+    // Fluted octagonal main column rising cleanly to the underside of the Golden Key shaft (y = 38.24)
+    const kpColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, 1.56, 8), tSt);
+    kpColumn.position.y = 37.38;
+    kpColumn.castShadow = true;
+    keyPillar.add(kpColumn);
+    for (let fi = 0; fi < 4; fi++) {
+      const fa = (fi / 4) * Math.PI * 2;
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.52, 0.16), bGd);
+      rib.position.set(Math.cos(fa) * 0.68, 37.38, Math.sin(fa) * 0.68);
+      keyPillar.add(rib);
+    }
+    const kpCapital = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.64, 0.3, 8), bGd);
+    kpCapital.position.y = 38.12;
+    keyPillar.add(kpCapital);
+
+    // Sculpted Royal Maroon & Gold Saddle Cradle + Twin Clamping Rings locking the Golden Key barrel
+    const kpCradle = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.52, 0.96), sMar);
+    kpCradle.position.y = 38.32;
+    kpCradle.castShadow = true;
+    keyPillar.add(kpCradle);
+    const kpCradleTrim = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.2, 1.06), bGd);
+    kpCradleTrim.position.y = 38.16;
+    keyPillar.add(kpCradleTrim);
+    for (const cx of [-0.54, 0.54]) {
+      const clampRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.085, 8, 18), bGd);
+      clampRing.rotation.y = Math.PI / 2;
+      clampRing.position.set(cx, 38.6, 0);
+      keyPillar.add(clampRing);
+    }
+
+    // Twin Angled Golden Cantilever Struts bracing the horizontal key shaft outward toward the bow & teeth
+    for (const side of [-1, 1]) {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.78, 8), bGd);
+      strut.position.set(side * 1.12, 37.76, 0);
+      strut.rotation.z = -side * 0.84;
+      strut.castShadow = true;
+      keyPillar.add(strut);
+      const outerCollar = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.07, 6, 16), bGd);
+      outerCollar.rotation.y = Math.PI / 2;
+      outerCollar.position.set(side * 1.78, 38.6, 0);
+      keyPillar.add(outerCollar);
+    }
+    tw.add(keyPillar);
 
     // Massive Glowing Horizontal 3D Golden Key Pinnacle
     const key = new THREE.Group();
@@ -4746,30 +5151,10 @@ export class TandangMythosEngine {
       if (p.halo) {
         const baseScale = p.isQueue ? 3.7 : 2.7;
         if (p.isQueue) {
-          const haloMat = this.gGold.clone();
-          haloMat.color.setHex(0xffc966);
-          haloMat.opacity = 0.78;
-          const sp = this.glow(this.scene, p.x, 3.88, p.z, baseScale, haloMat, false);
-
-          // Soft warm ground-level ambient light pool breathing gently beneath each queue lamp
-          const poolMat = new THREE.MeshBasicMaterial({
-            map: this.gGold.map,
-            color: 0xffb84d,
-            transparent: true,
-            opacity: 0.22,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          });
-          const pool = new THREE.Mesh(poolGeo, poolMat);
-          pool.position.set(p.x, 0.16, p.z);
-          this.scene.add(pool);
-
           this.queueLamps.push({
             idx: i,
-            halo: sp,
-            haloMat,
-            pool,
-            poolMat,
+            x: p.x,
+            z: p.z,
             baseScale,
             ph: i * 1.13,
             r: bulbColor.r,
@@ -4788,7 +5173,34 @@ export class TandangMythosEngine {
     bulbI.computeBoundingSphere();
     this.scene.add(poleI, bulbI);
 
-    // Queue lighting is handled via breathing bulbs, halos & ground light pools (keeps active PBR PointLights <= 8)
+    // 1-draw-call batched queue lamp halos + 1-draw-call instanced warm ground light pools
+    if (this.queueLamps.length > 0 && this.gGold.map) {
+      this.queueHaloBatch = new InstancedGlowBatch(this.gGold.map, this.queueLamps.length, true);
+      const poolMat = new THREE.MeshBasicMaterial({
+        map: this.gGold.map,
+        color: 0xffb84d,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.queuePoolMesh = new THREE.InstancedMesh(poolGeo, poolMat, this.queueLamps.length);
+      this.queuePoolMesh.frustumCulled = false;
+      markDynamicSubtree(this.queuePoolMesh);
+      this.queueLamps.forEach((qm, qi) => {
+        this.queueHaloBatch!.setGlow(qi, qm.x, 3.88, qm.z, qm.baseScale, 1.0, 0.79, 0.4, 0.78);
+        this._d.position.set(qm.x, 0.16, qm.z);
+        this._d.rotation.set(0, 0, 0);
+        this._d.scale.set(1, 1, 1);
+        this._d.updateMatrix();
+        this.queuePoolMesh!.setMatrixAt(qi, this._d.matrix);
+      });
+      this.queueHaloBatch.commit();
+      this.queuePoolMesh.instanceMatrix.needsUpdate = true;
+      this.scene.add(this.queueHaloBatch.mesh, this.queuePoolMesh);
+    }
+
+    // Queue lighting is handled via breathing bulbs, batched halos & ground light pools (keeps active PBR PointLights <= 8)
     this.queueLights = [];
 
     // 2. Overhead Catenary Cables, Fairy Lights & Decorative Hanging Capiz Lanterns
@@ -4842,8 +5254,7 @@ export class TandangMythosEngine {
           r: 1,
           g: 1,
           b: 1,
-          halo: null,
-          haloMat: null,
+          opt: (this.capizLanterns.length & 1) === 1,
         });
       }
     });
@@ -4918,6 +5329,8 @@ export class TandangMythosEngine {
     // Warm pearlescent Filipino Capiz shell palette (ivory pearl, golden amber, warm coral-rose, pale champagne)
     const capizPalette = [0xfff6dc, 0xffd98a, 0xffbfa0, 0xfff0c4, 0xfce7b2];
     const cCol = new THREE.Color();
+    this.capizHaloBatch =
+      capizN > 0 && this.gGold.map ? new InstancedGlowBatch(this.gGold.map, capizN, true) : null;
     this.capizLanterns.forEach((ln, i) => {
       this._d.position.set(ln.x, ln.y, ln.z);
       this._d.rotation.set(0, ln.yaw, 0);
@@ -4931,25 +5344,15 @@ export class TandangMythosEngine {
       ln.b = cCol.b;
       this.capizShellMesh!.setColorAt(i, cCol);
 
-      // Warm additive candlelight aura on every Capiz lantern (independent flicker opacity & scale)
-      const hMat = this.gGold.clone();
-      hMat.color.setHex(capizPalette[i % capizPalette.length]);
-      hMat.opacity = 0.62;
-      ln.haloMat = hMat;
-      ln.halo = this.glow(
-        this.scene,
-        ln.x,
-        ln.y + pivotY * ln.s,
-        ln.z,
-        2.1 * ln.s,
-        hMat,
-        i % 2 !== 0
-      );
+      // 1-draw-call batched candlelight aura on every Capiz lantern
+      this.capizHaloBatch?.setGlow(i, ln.x, ln.y + pivotY * ln.s, ln.z, 2.1 * ln.s, ln.r, ln.g, ln.b, 0.62);
     });
+    this.capizHaloBatch?.commit();
     this.capizShellMesh.instanceMatrix.needsUpdate = true;
     if (this.capizShellMesh.instanceColor) this.capizShellMesh.instanceColor.needsUpdate = true;
     this.capizFrameMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.capizShellMesh, this.capizFrameMesh);
+    if (this.capizHaloBatch) this.scene.add(this.capizHaloBatch.mesh);
 
     // Instanced Tropical Perimeter Trees (~240) with targeted pathway, queue & station clearance
     const distToSegment = (
@@ -5018,11 +5421,15 @@ export class TandangMythosEngine {
           return false;
         }
       }
+      // Keep SLEX expressway, viaduct overpass, boulevards, parkway & suburban building plots clear
+      if (!isUrbanFootprintClear(x, z, 2.2)) {
+        return false;
+      }
       return true;
     };
 
     const trees: { x: number; y: number; z: number; s: number }[] = [];
-    for (let i = 0; i < 1400 && trees.length < 240; i++) {
+    for (let i = 0; i < 1800 && trees.length < 270; i++) {
       const a = (i * 2.39996) % (Math.PI * 2);
       const d = 22 + Math.pow((i % 97) / 97, 0.72) * 102;
       const x = Math.cos(a) * d * 1.15;
@@ -5031,58 +5438,115 @@ export class TandangMythosEngine {
       trees.push({ x, y: this.groundY(x, z), z, s: 0.95 + (i % 7) * 0.18 });
     }
 
-    const perimTrunkMat = new THREE.MeshStandardMaterial({ color: 0x342219, roughness: 0.9 });
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const barkTex = getTreeBarkTextures(maxAniso);
+    const foliageTex = getTreeFoliageTextures(maxAniso);
+
+    const perimTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: barkTex.broadleafMap,
+      bumpMap: barkTex.broadleafBump,
+      bumpScale: 0.14,
+      roughness: 0.92,
+    });
     applyTreeWindShader(perimTrunkMat, this.windWeather.uniforms, {
-      baseY: -1.6,
-      heightSpan: 3.2,
-      swayAmp: 0.22,
-      flutterAmp: 0.015,
+      baseY: 0,
+      heightSpan: 6.0,
+      swayAmp: 0.34,
+      flutterAmp: 0.014,
       tag: 'perim-tree-trunk',
     });
+
     const perimCanopyMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.86,
-      flatShading: true,
+      map: foliageTex.leafVolumeMap,
+      bumpMap: foliageTex.leafVolumeBump,
+      bumpScale: 0.16,
+      vertexColors: true,
+      roughness: 0.78,
     });
     applyTreeWindShader(perimCanopyMat, this.windWeather.uniforms, {
-      baseY: -2.2,
-      heightSpan: 4.5,
-      swayAmp: 0.56,
-      flutterAmp: 0.11,
+      baseY: 0,
+      heightSpan: 6.0,
+      swayAmp: 0.38,
+      flutterAmp: 0.095,
       tag: 'perim-tree-canopy',
     });
 
-    const trI = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.24, 0.42, 3.2, 6),
-      perimTrunkMat,
-      trees.length
-    );
-    const caI = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(2.35, 1),
-      perimCanopyMat,
-      trees.length
-    );
-    const col = new THREE.Color();
-    trees.forEach((t, i) => {
-      this._d.rotation.set(0, i * 0.7, 0);
-      this._d.position.set(t.x, t.y + 1.4 * t.s, t.z);
-      this._d.scale.set(t.s * 0.85, t.s, t.s * 0.85);
-      this._d.updateMatrix();
-      trI.setMatrixAt(i, this._d.matrix);
-      this._d.position.set(t.x, t.y + 3.6 * t.s, t.z);
-      this._d.scale.set(t.s * 1.18, t.s * 0.92, t.s * 1.18);
-      this._d.updateMatrix();
-      caI.setMatrixAt(i, this._d.matrix);
-      const v = 0.78 + (i % 5) * 0.09;
-      col.setRGB(0.08 * v, 0.27 * v, 0.15 * v);
-      caI.setColorAt(i, col);
+    const perimSprigMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: foliageTex.leafSprigMap,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+      roughness: 0.74,
     });
-    trI.instanceMatrix.needsUpdate = true;
-    trI.computeBoundingSphere();
-    caI.instanceMatrix.needsUpdate = true;
-    if (caI.instanceColor) caI.instanceColor.needsUpdate = true;
-    caI.computeBoundingSphere();
-    this.scene.add(trI, caI);
+    applyTreeWindShader(perimSprigMat, this.windWeather.uniforms, {
+      baseY: 0,
+      heightSpan: 6.0,
+      swayAmp: 0.41,
+      flutterAmp: 0.135,
+      tag: 'perim-tree-sprig',
+    });
+
+    // Mix two distinct authentic tropical Philippine tree species (Acacia Rain Tree & Tall Mahogany)
+    const acaciaTrees = trees.filter((_, i) => i % 5 !== 0 && i % 5 !== 3);
+    const mahoganyTrees = trees.filter((_, i) => i % 5 === 0 || i % 5 === 3);
+
+    const acaciaGeo = createAcaciaTreeGeometries();
+    const mahoganyGeo = createMahoganyTreeGeometries();
+
+    const mountRealisticForestSpecies = (
+      list: { x: number; y: number; z: number; s: number }[],
+      geoSet: ReturnType<typeof createAcaciaTreeGeometries>,
+      seedOffset: number,
+      hueShift: number
+    ) => {
+      if (list.length === 0) return;
+      const trI = new THREE.InstancedMesh(geoSet.trunkGeo, perimTrunkMat, list.length);
+      const caI = new THREE.InstancedMesh(geoSet.canopyGeo, perimCanopyMat, list.length);
+      const spI = new THREE.InstancedMesh(geoSet.sprigGeo, perimSprigMat, list.length);
+      const col = new THREE.Color();
+
+      list.forEach((t, i) => {
+        const idx = i + seedOffset;
+        const leanX = (((idx * 37) % 11) - 5) * 0.011;
+        const leanZ = (((idx * 53) % 11) - 5) * 0.011;
+        const widthScale = t.s * (0.9 + ((idx * 17) % 5) * 0.06);
+        const heightScale = t.s * (0.92 + ((idx * 29) % 5) * 0.05);
+
+        this._d.rotation.set(leanX, idx * 1.13, leanZ);
+        this._d.position.set(t.x, t.y, t.z);
+        this._d.scale.set(widthScale, heightScale, widthScale);
+        this._d.updateMatrix();
+        trI.setMatrixAt(i, this._d.matrix);
+        caI.setMatrixAt(i, this._d.matrix);
+        spI.setMatrixAt(i, this._d.matrix);
+
+        const v = 0.78 + (idx % 6) * 0.075;
+        const warmOlive = (idx % 4 === 0 ? 0.05 : 0) + hueShift;
+        col.setRGB(
+          (0.16 + warmOlive) * v,
+          (0.42 + warmOlive * 0.45) * v,
+          (0.2 - warmOlive * 0.25) * v
+        );
+        caI.setColorAt(i, col);
+        spI.setColorAt(i, col);
+      });
+
+      trI.instanceMatrix.needsUpdate = true;
+      trI.computeBoundingSphere();
+      caI.instanceMatrix.needsUpdate = true;
+      if (caI.instanceColor) caI.instanceColor.needsUpdate = true;
+      caI.computeBoundingSphere();
+      spI.instanceMatrix.needsUpdate = true;
+      if (spI.instanceColor) spI.instanceColor.needsUpdate = true;
+      spI.computeBoundingSphere();
+      this.scene.add(trI, caI, spI);
+    };
+
+    mountRealisticForestSpecies(acaciaTrees, acaciaGeo, 0, 0.015);
+    mountRealisticForestSpecies(mahoganyTrees, mahoganyGeo, 1000, -0.01);
 
     // Park Infill: Twin Fountains, Lakeside Boardwalk, Fiesta Carts, Sculptures, Gazebos, Palms & Fireflies
     this.infill = buildParkInfill({
@@ -5117,6 +5581,33 @@ export class TandangMythosEngine {
 
     // Articulated Stylized Park Crowd & Dap-ay Feast Hall Diners (~110 guests)
     this.crowd = new ParkCrowdSystem(this.scene, this.gGold, this.gWht);
+
+    // Laguna / SLEX Suburban Cityscape, 6-Lane Expressway, Elevated Overpass, Live Traffic & Tree-Lined Greenbelt
+    this.suburbanHorizon = buildSuburbanHorizon({
+      scene: this.scene,
+      groundY: (x, z) => this.groundY(x, z),
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gWht: this.gWht,
+      gFire: this.gFire,
+      windUniforms: this.windWeather.uniforms,
+      maxAniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    });
+
+    // Upgraded Pathways (Mosaic, Solar LEDs, Wayfinding), Official Security Gates w/ Guards & Dual Parking Lots
+    this.gatesParking = buildParkGatesAndParking({
+      scene: this.scene,
+      spokes: this.spokes,
+      collisionWorld: this.collisionWorld,
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gEmer: this.gEmer,
+      gCyan: this.gCyan,
+      gFire: this.gFire,
+      gWht: this.gWht,
+      windUniforms: this.windWeather.uniforms,
+      maxAniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    });
   }
 
   private markDynamicObjects() {
@@ -5135,14 +5626,14 @@ export class TandangMythosEngine {
     this.sprays.forEach((s) => markDynamicSubtree(s.sp));
     this.detailMeshes.forEach((o) => markDynamicSubtree(o));
     this.optGlows.forEach((g) => markDynamicSubtree(g));
-    this.queueLamps.forEach((ql) => {
-      markDynamicSubtree(ql.halo);
-      markDynamicSubtree(ql.pool);
-    });
-    this.capizLanterns.forEach((ln) => markDynamicSubtree(ln.halo));
     markDynamicSubtree(this.capizShellMesh);
     markDynamicSubtree(this.capizFrameMesh);
+    markDynamicSubtree(this.capizHaloBatch?.mesh);
+    markDynamicSubtree(this.queueHaloBatch?.mesh);
+    markDynamicSubtree(this.queuePoolMesh);
     markDynamicSubtree(this.lampBulbMesh);
+    this.suburbanHorizon?.markDynamic();
+    this.gatesParking?.markDynamic();
   }
 
   private setupSplinesAndPins() {
@@ -5289,9 +5780,14 @@ export class TandangMythosEngine {
 
   private handleResize() {
     if (!this.camera || !this.renderer) return;
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : 46;
     this.camera.updateProjectionMatrix();
     this.drs.handleResize();
+    if (this.scene) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /* =====================================================================
@@ -5300,14 +5796,34 @@ export class TandangMythosEngine {
   public setGuideOpen(open: boolean) {
     this.guideOpen = open;
     if (open) {
+      this.player?.exitPointerLock();
       this.updateNearest();
     }
+  }
+
+  public togglePlayerView() {
+    this.player?.toggleCameraView();
+  }
+
+  public triggerPlayerJump() {
+    this.player?.triggerJump();
+  }
+
+  public triggerPlayerInteract() {
+    this.player?.triggerInteract();
+  }
+
+  public setPlayerTouchInput(x: number, y: number, sprint: boolean) {
+    this.player?.setTouchInput(x, y, sprint);
   }
 
   public setMode(m: NavMode) {
     const prev = this.mode;
     this.mode = m;
-    if (prev === 'pov' && m !== 'pov') {
+    if (prev === 'walk' && m !== 'walk') {
+      this.player?.setActive(false);
+    }
+    if ((prev === 'pov' || prev === 'walk') && m !== 'pov' && m !== 'walk') {
       this.camera.up.set(0, 1, 0);
       this.camera.fov = 46;
       this.camera.updateProjectionMatrix();
@@ -5318,7 +5834,7 @@ export class TandangMythosEngine {
     }
     this.controls.enabled = m === 'explore';
     if (m === 'explore') {
-      if (prev === 'pov') {
+      if (prev === 'pov' || prev === 'walk') {
         this.camera.position.set(0, 44, 86);
         this.controls.target.set(0, 6, -4);
       } else {
@@ -5326,12 +5842,18 @@ export class TandangMythosEngine {
         this.controls.target.copy(this._v0);
       }
       this.controls.update();
+    } else if (m === 'walk') {
+      this.camera.up.set(0, 1, 0);
+      this.fly = null;
+      this.gateGlide = null;
+      // Spawn cleanly on the main entrance approach facing Security Gate -> Welcome Arch when entering walk mode for the first time
+      this.player?.setActive(true, this.camera, prev === 'walk' ? undefined : { x: 0, z: 69.2, yaw: 0 });
     } else if (m === 'pov') {
       this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
       this.ridePhysics?.resetPovSprings();
     }
-    this.ridePassengers?.setViewContext(this.mode, this.povRide);
+    this.ridePassengers?.setViewContext(this.mode === 'walk' ? 'explore' : this.mode, this.povRide);
   }
 
   public setPovRide(id: RideId) {
@@ -5366,6 +5888,7 @@ export class TandangMythosEngine {
   public setEcoQuality(eco: boolean) {
     this.eco = eco;
     this.drs.setEco(eco);
+    this.lightPool?.setEco(eco);
     const shadows = !eco && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = shadows;
     this.duskKey.castShadow = shadows;
@@ -5385,6 +5908,11 @@ export class TandangMythosEngine {
     this.fauna?.setEco(eco);
     this.ridePassengers?.setEcoMode(eco);
     this.windWeather.setEcoMode(eco);
+    this.cinematicLighting.setEco(eco);
+  }
+
+  public setLightingMood(mood: LightingMood) {
+    this.cinematicLighting.setMood(mood);
   }
 
   public setAudioEnabled(enabled: boolean) {
@@ -5510,23 +6038,26 @@ export class TandangMythosEngine {
       }
       const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
       if (state === gl.UNSIGNALED) {
-        this.timerId = window.setTimeout(poll, 5);
+        this.timerId = window.setTimeout(poll, 16);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.timerId = window.setTimeout(cb, 80);
+        this.timerId = window.setTimeout(cb, 220);
       }
     };
-    this.timerId = window.setTimeout(poll, 5);
+    this.timerId = window.setTimeout(poll, 16);
   }
 
   private animate = () => {
     if (this.disposed) return;
 
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    const t = this.clock.getElapsedTime();
+    const frameNow = performance.now();
+    const dt = Math.min((frameNow - this.lastFrameMs) * 0.001, 0.05);
+    this.lastFrameMs = frameNow;
+    this.elapsedSec += dt;
+    const t = this.elapsedSec;
 
     for (const u of this.uTimes) u.value = t;
-    this.windWeather.update(t, dt, this.scene, this.duskKey);
+    this.windWeather.update(t, dt, this.scene, this.duskKey, true);
     if (this.sunburst) this.sunburst.rotation.z = Math.sin(t * 0.72) * 0.09;
     if (this.sunriseSolarRing) this.sunriseSolarRing.rotation.z = t * 0.18;
 
@@ -5542,82 +6073,107 @@ export class TandangMythosEngine {
       this.feastHallFood.update(t, dt);
     }
 
-    // Ride Queue Street Lamps: subtle warm ambient breathing glow (globes, halos, ground pools & PointLights)
-    for (let i = 0; i < this.queueLights.length; i++) {
-      const ql = this.queueLights[i];
-      const breathe =
-        0.88 + 0.17 * Math.sin(t * 1.15 + ql.ph) + 0.06 * Math.sin(t * 2.55 + ql.ph * 1.7);
-      ql.light.intensity = ql.baseIntensity * breathe;
-    }
-    if (this.lampBulbMesh && this.queueLamps.length > 0) {
-      for (let i = 0; i < this.queueLamps.length; i++) {
-        const qm = this.queueLamps[i];
-        const wave = 0.5 + 0.5 * Math.sin(t * 1.25 + qm.ph) * 0.78 + 0.5 * Math.sin(t * 2.75 + qm.ph * 1.55) * 0.22;
-        const glowGain = 0.76 + 0.56 * wave;
-        // Subtle warm honey-amber glow shift on lantern glass globe
-        this._col.setRGB(
-          qm.r * (0.82 + 0.48 * wave),
-          qm.g * (0.72 + 0.56 * wave),
-          qm.b * (0.58 + 0.68 * wave)
-        );
-        this.lampBulbMesh.setColorAt(qm.idx, this._col);
+    this.frameTick++;
+    const halfRateTick = (this.frameTick & 1) === 0;
 
-        const sc = qm.baseScale * (0.86 + 0.28 * wave);
-        qm.halo.scale.set(sc, sc, 1);
-        qm.haloMat.opacity = 0.52 + 0.42 * wave;
-
-        const pSc = 0.94 + 0.18 * wave;
-        qm.pool.scale.set(pSc, 1, pSc);
-        qm.poolMat.opacity = 0.19 + 0.18 * glowGain * 0.8;
+    // Ride Queue Street Lamps: subtle warm ambient breathing glow (batched 1-draw-call GPU update at 30Hz)
+    if (halfRateTick) {
+      for (let i = 0; i < this.queueLights.length; i++) {
+        const ql = this.queueLights[i];
+        const breathe =
+          0.88 + 0.17 * Math.sin(t * 1.15 + ql.ph) + 0.06 * Math.sin(t * 2.55 + ql.ph * 1.7);
+        ql.light.intensity = ql.baseIntensity * breathe;
       }
-      if (this.lampBulbMesh.instanceColor) {
-        this.lampBulbMesh.instanceColor.needsUpdate = true;
-      }
-    }
+      if (this.lampBulbMesh && this.queueLamps.length > 0) {
+        for (let i = 0; i < this.queueLamps.length; i++) {
+          const qm = this.queueLamps[i];
+          const wave = 0.5 + 0.5 * Math.sin(t * 1.25 + qm.ph) * 0.78 + 0.5 * Math.sin(t * 2.75 + qm.ph * 1.55) * 0.22;
+          this._col.setRGB(
+            qm.r * (0.82 + 0.48 * wave),
+            qm.g * (0.72 + 0.56 * wave),
+            qm.b * (0.58 + 0.68 * wave)
+          );
+          this.lampBulbMesh.setColorAt(qm.idx, this._col);
 
-    // Hanging Capiz Lanterns: organic candlelight flicker + GPU-synced halo positions (sway driven in vertex shader)
-    if (this.capizShellMesh && this.capizFrameMesh) {
-      const windNorm = this.windWeather.getNormalizedWind();
-      for (let i = 0; i < this.capizLanterns.length; i++) {
-        const ln = this.capizLanterns[i];
-        const slow = Math.sin(t * 2.15 + ln.ph);
-        const mid = Math.sin(t * 6.8 + ln.ph * 2.3);
-        const flutter = Math.sin(t * (14.5 + windNorm * 6.0) + ln.ph * 4.7);
-        const gustDip =
-          Math.pow(0.5 + 0.5 * Math.sin(t * (1.15 + windNorm * 0.9) + ln.ph * 1.7), 3) *
-          (0.26 + windNorm * 0.14);
-        const pulse = THREE.MathUtils.clamp(
-          0.95 + 0.25 * slow + 0.14 * mid + 0.08 * flutter - gustDip,
-          0.42,
-          1.46
-        );
-        // Candlelight blackbody shift: dips glow deeper amber, crests flare warm pearl-gold
-        this._col.setRGB(
-          ln.r * (0.42 + 0.72 * pulse),
-          ln.g * (0.28 + 0.8 * pulse),
-          ln.b * (0.14 + 0.88 * pulse)
-        );
-        this.capizShellMesh.setColorAt(i, this._col);
-
-        if (ln.halo && ln.haloMat) {
-          const hs = (1.16 + pulse * 0.94) * ln.s;
-          ln.halo.scale.set(hs, hs, 1);
-          ln.haloMat.opacity = THREE.MathUtils.clamp(0.24 + pulse * 0.46, 0.22, 0.92);
-          // Match GPU vertex-shader pendulum arc analytically so halo stays locked to swaying Capiz shell
-          const depth = 0.52 * ln.s;
-          this.windWeather.sampleLanternOffset(ln.x, ln.z, depth, this._v0, 1.0);
-          ln.halo.position.set(ln.x + this._v0.x, ln.y - depth + this._v0.y, ln.z + this._v0.z);
+          if (this.queueHaloBatch) {
+            const sc = qm.baseScale * (0.86 + 0.28 * wave);
+            const op = 0.52 + 0.42 * wave;
+            this.queueHaloBatch.setGlow(i, qm.x, 3.88, qm.z, sc, 1.0, 0.79, 0.4, op);
+          }
+          if (this.queuePoolMesh) {
+            const pSc = 0.94 + 0.18 * wave;
+            this._d.position.set(qm.x, 0.16, qm.z);
+            this._d.rotation.set(0, 0, 0);
+            this._d.scale.set(pSc, 1, pSc);
+            this._d.updateMatrix();
+            this.queuePoolMesh.setMatrixAt(i, this._d.matrix);
+          }
+        }
+        if (this.lampBulbMesh.instanceColor) {
+          this.lampBulbMesh.instanceColor.needsUpdate = true;
+        }
+        this.queueHaloBatch?.commit();
+        if (this.queuePoolMesh) {
+          this.queuePoolMesh.instanceMatrix.needsUpdate = true;
         }
       }
-      if (this.capizShellMesh.instanceColor) {
-        this.capizShellMesh.instanceColor.needsUpdate = true;
-      }
-    }
 
-    if (!this.eco) {
-      const mistMul = this.windWeather.getMistSpeedMultiplier();
-      for (const m of this.mist) {
-        m.m.position.x = m.bx + Math.sin(t * m.sp * mistMul + m.ph) * (4.2 + (mistMul - 1) * 1.8);
+      // Hanging Capiz Lanterns: organic candlelight flicker + 1-draw-call GPU-synced halo cloud
+      if (this.capizShellMesh && this.capizFrameMesh) {
+        const windNorm = this.windWeather.getNormalizedWind();
+        for (let i = 0; i < this.capizLanterns.length; i++) {
+          const ln = this.capizLanterns[i];
+          const slow = Math.sin(t * 2.15 + ln.ph);
+          const mid = Math.sin(t * 6.8 + ln.ph * 2.3);
+          const flutter = Math.sin(t * (14.5 + windNorm * 6.0) + ln.ph * 4.7);
+          const gustDip =
+            Math.pow(0.5 + 0.5 * Math.sin(t * (1.15 + windNorm * 0.9) + ln.ph * 1.7), 3) *
+            (0.26 + windNorm * 0.14);
+          const pulse = THREE.MathUtils.clamp(
+            0.95 + 0.25 * slow + 0.14 * mid + 0.08 * flutter - gustDip,
+            0.42,
+            1.46
+          );
+          this._col.setRGB(
+            ln.r * (0.42 + 0.72 * pulse),
+            ln.g * (0.28 + 0.8 * pulse),
+            ln.b * (0.14 + 0.88 * pulse)
+          );
+          this.capizShellMesh.setColorAt(i, this._col);
+
+          if (this.capizHaloBatch) {
+            if (this.eco && ln.opt) {
+              this.capizHaloBatch.setGlow(i, ln.x, ln.y, ln.z, 0, ln.r, ln.g, ln.b, 0);
+            } else {
+              const hs = (1.16 + pulse * 0.94) * ln.s;
+              const hop = THREE.MathUtils.clamp(0.24 + pulse * 0.46, 0.22, 0.92);
+              const depth = 0.52 * ln.s;
+              this.windWeather.sampleLanternOffset(ln.x, ln.z, depth, this._v0, 1.0);
+              this.capizHaloBatch.setGlow(
+                i,
+                ln.x + this._v0.x,
+                ln.y - depth + this._v0.y,
+                ln.z + this._v0.z,
+                hs,
+                ln.r,
+                ln.g,
+                ln.b,
+                hop
+              );
+            }
+          }
+        }
+        if (this.capizShellMesh.instanceColor) {
+          this.capizShellMesh.instanceColor.needsUpdate = true;
+        }
+        this.capizHaloBatch?.commit();
+      }
+
+      if (!this.eco) {
+        const mistMul = this.windWeather.getMistSpeedMultiplier();
+        for (const m of this.mist) {
+          m.m.position.x = m.bx + Math.sin(t * m.sp * mistMul + m.ph) * (4.2 + (mistMul - 1) * 1.8);
+        }
       }
     }
 
@@ -5658,6 +6214,12 @@ export class TandangMythosEngine {
     // Takilya Ticket Booth Plaza: brass turnstile rotation, acceptance lamps & uniformed cashiers
     this.ticketBooth?.update(t, dt);
 
+    // Laguna / SLEX Suburban Highway Traffic & Rooftop Aviation Beacons
+    this.suburbanHorizon?.update(t, dt, this.eco);
+
+    // Official Security Guards, Parkway Boom Barrier & Security Patrol Strobe
+    this.gatesParking?.update(t, dt, this.eco);
+
     // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments & Solid-Body Separation
     this.crowd.update(dt, t, this.ridePhysics.isTowerBoarding(), this.collisionWorld, {
       onCashierPay: (kioskIdx) => this.ticketBooth?.triggerCashierPay(kioskIdx),
@@ -5676,7 +6238,7 @@ export class TandangMythosEngine {
       );
       this.camera.lookAt(this._v1);
       if (this.dom.railFill) {
-        this.dom.railFill.style.height = `${this.sProg * 100}%`;
+        this.dom.railFill.style.transform = `scaleX(${Math.max(0, Math.min(1, this.sProg))})`;
       }
       const nextStop = Math.min(
         TOUR_STOPS.length - 1,
@@ -5708,9 +6270,31 @@ export class TandangMythosEngine {
       if (this.controls.target.y < 1.2) this.controls.target.y = 1.2;
       // Solid-body non-interpenetration law: Explore camera slides smoothly around buildings, terrain & moving rides
       this.collisionWorld.resolveSphere3D(this.camera.position, 0.9, true, 0.72);
+    } else if (this.mode === 'walk') {
+      this.player?.update(dt, this.camera, this.guideOpen);
     } else {
       this.updatePOV(t, dt);
     }
+
+    // Update camera-tracked dynamic PointLight pool + Cinematic Lighting Mood & Walk Shadow Frustum
+    if (this.mode === 'walk' && this.player) {
+      this.player.getPosition(this.lightFocusPos);
+    } else if (this.mode === 'explore') {
+      this.lightFocusPos.copy(this.controls.target);
+    } else {
+      this.lightFocusPos.copy(this.camera.position);
+    }
+    this.lightPool?.update(this.lightFocusPos);
+    const atm = this.windWeather.getAtmosphereState();
+    this.cinematicLighting.update(
+      t,
+      dt,
+      atm.keyScale,
+      atm.fogDensity,
+      atm.fogColor,
+      this.mode === 'walk' ? this.lightFocusPos : null,
+      this.mode === 'walk'
+    );
 
     // Dynamic 3D Localized Ambient Audio Zones + Moving Ride Thrill Shouts driven by camera pose, crowd density & wind
     this.ambientAudio.update(
@@ -5723,8 +6307,8 @@ export class TandangMythosEngine {
       this.windWeather.getNormalizedWind()
     );
 
-    // Project 3D Landmark Pins (cached DOM writes skip unchanged transforms)
-    if (this.pinsOn && this.mode !== 'pov') {
+    // Project 3D Landmark Pins (cached DOM writes skip unchanged transforms & skipped in POV/Walk)
+    if (this.pinsOn && this.mode !== 'pov' && this.mode !== 'walk') {
       const w = window.innerWidth;
       const h = window.innerHeight;
       for (const p of this.pins) {
@@ -5758,7 +6342,7 @@ export class TandangMythosEngine {
     const now = performance.now();
     this.drs.tick(now);
     if (now - this.fpsT >= 500) {
-      const fps = Math.min(120, Math.round((this.fpsN * 1000) / (now - this.fpsT)));
+      const fps = Math.max(1, Math.min(120, Math.round((this.fpsN * 1000) / (now - this.fpsT))));
       if (this.dom.fpsBadge) {
         this.dom.fpsBadge.textContent = `${fps} FPS`;
       }
@@ -5778,6 +6362,7 @@ export class TandangMythosEngine {
 
   public dispose() {
     this.disposed = true;
+    this.player?.dispose();
     this.ambientAudio.dispose();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.timerId);

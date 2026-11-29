@@ -1264,9 +1264,9 @@ export class RidePhysicsSystem {
       this.stepPovSprings(safeDt, targetRoll, targetHeave, targetPitch, targetFov, targetShake);
 
       this._p0
-        .set(Math.sin(t * 24) * this.povShake, -1.16 + this.povHeave, 0.24)
+        .set(Math.sin(t * 24) * this.povShake, -0.86 + this.povHeave, 0.22)
         .applyMatrix4(s0.sw.matrixWorld);
-      this._look.set(0, -1.85 + this.povPitch * 4.5, 15.5).applyMatrix4(s0.sw.matrixWorld);
+      this._look.set(0, -1.55 + this.povPitch * 4.5, 15.5).applyMatrix4(s0.sw.matrixWorld);
       this._u0.set(0, 1, 0).transformDirection(s0.sw.matrixWorld);
       this._t0.subVectors(this._look, this._p0).normalize();
       this._q0.setFromAxisAngle(this._t0, this.povLeanRoll);
@@ -1360,20 +1360,26 @@ export class RidePhysicsSystem {
       r0.m.updateWorldMatrix(true, false);
 
       const spinNorm = THREE.MathUtils.clamp(this.cAngVel / 0.52, 0, 1);
-      targetRoll = -spinNorm * 0.045; // Subtle outward centrifugal lean
-      targetPitch = Math.cos(this.cCamPhase + r0.ph) * 0.035 * spinNorm;
+      targetRoll = -spinNorm * 0.036; // Gentle lean into the carousel turn
+      targetHeave = Math.sin(this.cCamPhase + r0.ph) * 0.04 * spinNorm;
+      targetPitch = Math.cos(this.cCamPhase + r0.ph) * 0.032 * spinNorm;
       targetFov = 64 + spinNorm * 2.5;
 
-      this.stepPovSprings(safeDt, targetRoll, 0, targetPitch, targetFov, 0);
+      this.stepPovSprings(safeDt, targetRoll, targetHeave, targetPitch, targetFov, 0);
 
-      this._p0.set(0.55, 2.35, 0).applyMatrix4(r0.m.matrixWorld);
-      this._look.set(12, 2.1 + this.povPitch * 4.5, 0).applyMatrix4(r0.m.matrixWorld);
+      // Clear rider-eye vantage: cleanly above the golden rooster's head/comb (y<=3.46) and
+      // forward/outward of the vertical brass pole (x=0, z=0) across all gallop pitch angles,
+      // while staying >1m below the canopy valance and framing the golden crest in the lower foreground.
+      this._p0.set(0.3, 3.68 + this.povHeave, 0.22).applyMatrix4(r0.m.matrixWorld);
+      this._look.set(12, 2.68 + this.povPitch * 3.8, -1.4).applyMatrix4(r0.m.matrixWorld);
       this._t0.subVectors(this._look, this._p0).normalize();
       this._q0.setFromAxisAngle(this._t0, this.povLeanRoll);
 
       camera.position.copy(this._p0);
       camera.up.copy(this._upRef).applyQuaternion(this._q0).normalize();
       camera.lookAt(this._look);
+      this.povLastRide = 'carousel';
+      this.povLastTime = t;
 
       if (updateTel && telEl) {
         const rpm = (this.cAngVel * 60) / (Math.PI * 2);

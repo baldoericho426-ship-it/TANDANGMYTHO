@@ -220,11 +220,11 @@ function buildSeatedPassenger(
   // Seated Legs (forward bent or straddling Carousel rooster)
   const makeLeg = (side: -1 | 1): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(side * (straddle ? 0.14 : 0.075), 0.03, 0.04);
+    leg.position.set(side * (straddle ? 0.19 : 0.075), 0.03, 0.04);
     const thigh = new THREE.Mesh(pool.thighGeo, pantsM);
     if (straddle) {
-      thigh.rotation.z = side * 0.42;
-      thigh.position.set(side * 0.08, -0.14, 0.02);
+      thigh.rotation.z = side * 0.56;
+      thigh.position.set(side * 0.11, -0.13, 0.02);
     } else {
       thigh.rotation.x = Math.PI * 0.48;
       thigh.position.set(0, -0.02, 0.14);
@@ -348,7 +348,7 @@ export class RidePassengersSystem {
       if (isRooster) {
         // Compensate for makeRooster(0.76, true) scale so rider matches park scale cleanly
         const rider = buildSeatedPassenger(pool, seed++, 0.92 / 0.76, true, mi === 0 ? 'carousel' : null);
-        rider.root.position.set(-0.08, 2.02, 0);
+        rider.root.position.set(-0.08, 2.04, 0);
         rider.root.rotation.y = Math.PI / 2; // Face +X (rooster forward direction)
         mount.m.add(rider.root);
         this.carouselRiders.push(rider);

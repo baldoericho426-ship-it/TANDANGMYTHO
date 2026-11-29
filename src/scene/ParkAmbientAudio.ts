@@ -997,6 +997,54 @@ export class ParkAmbientAudio {
     clickOsc.stop(now + 0.32);
   }
 
+  /**
+   * Subtle pitch-varied cobblestone footstep tap for Player Walk Mode.
+   */
+  public playFootstep(sprinting = false) {
+    if (this.disposed || !this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const dest = this.masterGain || this.ctx.destination;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    const baseFreq = (sprinting ? 148 : 122) * (0.92 + Math.random() * 0.16);
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.055);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(sprinting ? 0.055 : 0.036, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+    osc.connect(env);
+    env.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.068);
+  }
+
+  /**
+   * Soft whoosh/thud cue for player jumping and landing.
+   */
+  public playJumpCue(isLand: boolean) {
+    if (this.disposed || !this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const dest = this.masterGain || this.ctx.destination;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    if (isLand) {
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(46, now + 0.09);
+    } else {
+      osc.frequency.setValueAtTime(155, now);
+      osc.frequency.exponentialRampToValueAtTime(280, now + 0.09);
+    }
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(isLand ? 0.065 : 0.042, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+    osc.connect(env);
+    env.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
   public dispose() {
     this.disposed = true;
     this.enabled = false;

@@ -59,9 +59,20 @@ export function mkDataTex(
 }
 
 export function createTextures(maxAnisotropy = 4) {
+  const cache = new Map<string, THREE.CanvasTexture>();
+  const memo = (key: string, build: () => THREE.CanvasTexture): THREE.CanvasTexture => {
+    let t = cache.get(key);
+    if (!t) {
+      t = build();
+      cache.set(key, t);
+    }
+    return t;
+  };
+
   return {
     glow: (c0: string, c1: string) =>
-      mkTex(
+      memo(`glow:${c0}:${c1}`, () =>
+        mkTex(
         128,
         128,
         (ctx) => {
@@ -75,9 +86,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     mist: () =>
-      mkTex(
+      memo('mist', () =>
+        mkTex(
         256,
         256,
         (ctx) => {
@@ -91,9 +103,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     arch: () =>
-      mkTex(
+      memo('arch', () =>
+        mkTex(
         1024,
         256,
         (ctx) => {
@@ -143,18 +156,19 @@ export function createTextures(maxAnisotropy = 4) {
           ctx.font = '700 28px Georgia, serif';
           ctx.fillText('W E L C O M E   T O', 512, 66);
           // Embossed drop-shadow lettering
-          ctx.font = '800 108px Georgia, serif';
+          ctx.font = '800 76px Georgia, serif';
           ctx.fillStyle = 'rgba(255,244,200,0.6)';
-          ctx.fillText('SAN PEDRO', 514, 165);
+          ctx.fillText('TANDANG MYTHOS', 514, 165, 850);
           ctx.fillStyle = '#4A0E1C';
-          ctx.fillText('SAN PEDRO', 512, 162);
+          ctx.fillText('TANDANG MYTHOS', 512, 162, 850);
         },
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     sign: (txt: string, bg = '#6B1426', fg = '#FFD275', badge: 'cross' | 'wc' | null = null) =>
-      mkTex(
+      memo(`sign:${txt}:${bg}:${fg}:${badge ?? ''}`, () =>
+        mkTex(
         1024,
         256,
         (ctx) => {
@@ -225,9 +239,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     filigree: () =>
-      mkTex(
+      memo('filigree', () =>
+        mkTex(
         512,
         1024,
         (ctx) => {
@@ -306,9 +321,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         3,
         maxAnisotropy
-      ),
+      )),
     filigreeBump: () =>
-      mkDataTex(
+      memo('filigreeBump', () =>
+        mkDataTex(
         512,
         1024,
         (ctx) => {
@@ -346,9 +362,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         3,
         maxAnisotropy
-      ),
+      )),
     stripes: () =>
-      mkTex(
+      memo('stripes', () =>
+        mkTex(
         1024,
         256,
         (ctx) => {
@@ -394,9 +411,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     stripesBump: () =>
-      mkDataTex(
+      memo('stripesBump', () =>
+        mkDataTex(
         512,
         128,
         (ctx) => {
@@ -417,9 +435,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     cobble: () =>
-      mkTex(
+      memo('cobble', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -461,53 +480,127 @@ export function createTextures(maxAnisotropy = 4) {
         6,
         6,
         maxAnisotropy
-      ),
+      )),
     cobbleBump: () =>
-      mkDataTex(
-        512,
-        512,
-        (ctx) => {
-          ctx.fillStyle = '#181818';
-          ctx.fillRect(0, 0, 512, 512);
-          const rows = 16;
-          const cols = 10;
-          const rh = 512 / rows;
-          const cw = 512 / cols;
-          for (let r = 0; r < rows; r++) {
-            const off = (r % 2) * (cw * 0.5);
-            for (let c = -1; c <= cols; c++) {
-              const x = c * cw + off;
-              const y = r * rh;
-              const h = 195 + Math.floor(Math.sin(r * 13.7 + c * 9.3) * 35);
-              ctx.fillStyle = `rgb(${h},${h},${h})`;
-              ctx.beginPath();
-              ctx.roundRect(x + 3, y + 3, cw - 6, rh - 6, 5);
-              ctx.fill();
+      memo('cobbleBump', () =>
+        mkDataTex(
+          512,
+          512,
+          (ctx) => {
+            ctx.fillStyle = '#181818';
+            ctx.fillRect(0, 0, 512, 512);
+            const rows = 16;
+            const cols = 10;
+            const rh = 512 / rows;
+            const cw = 512 / cols;
+            for (let r = 0; r < rows; r++) {
+              const off = (r % 2) * (cw * 0.5);
+              for (let c = -1; c <= cols; c++) {
+                const x = c * cw + off;
+                const y = r * rh;
+                const h = 195 + Math.floor(Math.sin(r * 13.7 + c * 9.3) * 35);
+                ctx.fillStyle = `rgb(${h},${h},${h})`;
+                ctx.beginPath();
+                ctx.roundRect(x + 3, y + 3, cw - 6, rh - 6, 5);
+                ctx.fill();
+              }
             }
-          }
-        },
-        6,
-        6,
-        maxAnisotropy
+          },
+          6,
+          6,
+          maxAnisotropy
+        )
+      ),
+    cobbleRoughness: () =>
+      memo('cobbleRoughness', () =>
+        mkDataTex(
+          512,
+          512,
+          (ctx) => {
+            // Matte mortar grooves; satin-polished cobblestone crowns catch cinematic twilight lamp reflections
+            ctx.fillStyle = '#E8E8E8';
+            ctx.fillRect(0, 0, 512, 512);
+            const rows = 16;
+            const cols = 10;
+            const rh = 512 / rows;
+            const cw = 512 / cols;
+            for (let r = 0; r < rows; r++) {
+              const off = (r % 2) * (cw * 0.5);
+              for (let c = -1; c <= cols; c++) {
+                const x = c * cw + off;
+                const y = r * rh;
+                const v = 148 + Math.floor(Math.sin(r * 13.7 + c * 9.3) * 28);
+                ctx.fillStyle = `rgb(${v},${v},${v})`;
+                ctx.beginPath();
+                ctx.roundRect(x + 3, y + 3, cw - 6, rh - 6, 5);
+                ctx.fill();
+              }
+            }
+          },
+          6,
+          6,
+          maxAnisotropy
+        )
       ),
     lawn: () =>
-      mkTex(
-        512,
-        512,
-        (ctx) => {
-          ctx.fillStyle = '#122E1E';
-          ctx.fillRect(0, 0, 512, 512);
-          for (let i = 0; i < 2800; i++) {
-            ctx.fillStyle = `rgba(${10 + (i % 16)},${36 + (i % 38)},${18 + (i % 16)},0.32)`;
-            ctx.fillRect((i * 131) % 512, (i * 251) % 512, 3, 5);
-          }
-        },
-        16,
-        16,
-        maxAnisotropy
+      memo('lawn', () =>
+        mkTex(
+          512,
+          512,
+          (ctx) => {
+            ctx.fillStyle = '#143321';
+            ctx.fillRect(0, 0, 512, 512);
+            // Soft organic turf mottling patches
+            for (let p = 0; p < 36; p++) {
+              const px = (p * 149) % 512;
+              const py = (p * 233) % 512;
+              const pr = 34 + (p % 4) * 18;
+              const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
+              g.addColorStop(0, p % 2 === 0 ? 'rgba(34, 86, 46, 0.36)' : 'rgba(10, 32, 20, 0.34)');
+              g.addColorStop(1, 'rgba(20, 51, 33, 0)');
+              ctx.fillStyle = g;
+              ctx.beginPath();
+              ctx.arc(px, py, pr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // Layered fine grass blades & tropical dew flecks
+            for (let i = 0; i < 4200; i++) {
+              const x = (i * 131 + (i % 7) * 13) % 512;
+              const y = (i * 251 + (i % 5) * 19) % 512;
+              const gCol = 42 + (i % 44);
+              const rCol = 14 + (i % 20);
+              const bCol = 18 + (i % 18);
+              ctx.fillStyle = `rgba(${rCol},${gCol},${bCol},0.42)`;
+              ctx.fillRect(x, y, 2, 5 + (i % 4));
+            }
+          },
+          18,
+          18,
+          maxAnisotropy
+        )
+      ),
+    lawnBump: () =>
+      memo('lawnBump', () =>
+        mkDataTex(
+          256,
+          256,
+          (ctx) => {
+            ctx.fillStyle = '#787878';
+            ctx.fillRect(0, 0, 256, 256);
+            for (let i = 0; i < 2400; i++) {
+              const v = i % 2 === 0 ? 185 + (i % 55) : 45 + (i % 40);
+              ctx.fillStyle = `rgb(${v},${v},${v})`;
+              ctx.fillRect((i * 89) % 256, (i * 157) % 256, 2, 4);
+            }
+          },
+          18,
+          18,
+          maxAnisotropy
+        )
       ),
     capizWindow: () =>
-      mkTex(
+      memo('capizWindow', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -569,9 +662,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     capizBump: () =>
-      mkDataTex(
+      memo('capizBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -597,9 +691,10 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         1,
         maxAnisotropy
-      ),
+      )),
     roofTile: () =>
-      mkTex(
+      memo('roofTile', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -647,9 +742,10 @@ export function createTextures(maxAnisotropy = 4) {
         4,
         3,
         maxAnisotropy
-      ),
+      )),
     roofTileBump: () =>
-      mkDataTex(
+      memo('roofTileBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -682,9 +778,42 @@ export function createTextures(maxAnisotropy = 4) {
         4,
         3,
         maxAnisotropy
+      )),
+    roofTileRoughness: () =>
+      memo('roofTileRoughness', () =>
+        mkDataTex(
+          256,
+          256,
+          (ctx) => {
+            // Subtle satin clay-tile sheen on convex barrel crests, matte overlap seams
+            ctx.fillStyle = '#E4E4E4';
+            ctx.fillRect(0, 0, 256, 256);
+            const rows = 10;
+            const cols = 10;
+            const rh = 256 / rows;
+            const cw = 256 / cols;
+            for (let r = 0; r < rows; r++) {
+              const off = (r % 2) * (cw * 0.5);
+              for (let c = -1; c <= cols; c++) {
+                const x = c * cw + off;
+                const y = r * rh;
+                const g = ctx.createLinearGradient(x, y, x + cw, y);
+                g.addColorStop(0, '#D4D4D4');
+                g.addColorStop(0.5, '#868686');
+                g.addColorStop(1, '#D4D4D4');
+                ctx.fillStyle = g;
+                ctx.fillRect(x + 1, y + 1, cw - 2, rh - 3);
+              }
+            }
+          },
+          4,
+          3,
+          maxAnisotropy
+        )
       ),
     ashlarStone: () =>
-      mkTex(
+      memo('ashlarStone', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -719,9 +848,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     ashlarStoneBump: () =>
-      mkDataTex(
+      memo('ashlarStoneBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -749,9 +879,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     adobePlinth: () =>
-      mkTex(
+      memo('adobePlinth', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -782,9 +913,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         1,
         maxAnisotropy
-      ),
+      )),
     adobePlinthBump: () =>
-      mkDataTex(
+      memo('adobePlinthBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -812,9 +944,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         1,
         maxAnisotropy
-      ),
+      )),
     stucco: () =>
-      mkTex(
+      memo('stucco', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -842,9 +975,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         1,
         maxAnisotropy
-      ),
+      )),
     stuccoBump: () =>
-      mkDataTex(
+      memo('stuccoBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -865,9 +999,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         1,
         maxAnisotropy
-      ),
+      )),
     narraWood: () =>
-      mkTex(
+      memo('narraWood', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -905,9 +1040,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     narraWoodBump: () =>
-      mkDataTex(
+      memo('narraWoodBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -933,9 +1069,34 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
+      )),
+    narraWoodRoughness: () =>
+      memo('narraWoodRoughness', () =>
+        mkDataTex(
+          256,
+          256,
+          (ctx) => {
+            ctx.fillStyle = '#9E9E9E';
+            ctx.fillRect(0, 0, 256, 256);
+            const planks = 8;
+            const pw = 256 / planks;
+            for (let p = 0; p < planks; p++) {
+              const x0 = p * pw;
+              const v = 132 + Math.floor(Math.sin(p * 3.7) * 18);
+              ctx.fillStyle = `rgb(${v},${v},${v})`;
+              ctx.fillRect(x0 + 2, 0, pw - 3, 256);
+              ctx.fillStyle = '#EAEAEA';
+              ctx.fillRect(x0, 0, 2, 256);
+            }
+          },
+          2,
+          2,
+          maxAnisotropy
+        )
       ),
     hammeredGold: () =>
-      mkTex(
+      memo('hammeredGold', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -962,9 +1123,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     hammeredGoldBump: () =>
-      mkDataTex(
+      memo('hammeredGoldBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -987,9 +1149,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     basaltRock: () =>
-      mkTex(
+      memo('basaltRock', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1015,9 +1178,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     basaltRockBump: () =>
-      mkDataTex(
+      memo('basaltRockBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -1038,9 +1202,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     dragonScales: () =>
-      mkTex(
+      memo('dragonScales', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1073,9 +1238,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     dragonScalesBump: () =>
-      mkDataTex(
+      memo('dragonScalesBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -1105,9 +1271,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     crimsonDragonScales: () =>
-      mkTex(
+      memo('crimsonDragonScales', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1183,9 +1350,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     crimsonDragonScalesBump: () =>
-      mkDataTex(
+      memo('crimsonDragonScalesBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -1235,9 +1403,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     crimsonDragonScalesEmissive: () =>
-      mkTex(
+      memo('crimsonDragonScalesEmissive', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1293,9 +1462,10 @@ export function createTextures(maxAnisotropy = 4) {
         3,
         3,
         maxAnisotropy
-      ),
+      )),
     mossyCanyonRock: () =>
-      mkTex(
+      memo('mossyCanyonRock', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1346,9 +1516,10 @@ export function createTextures(maxAnisotropy = 4) {
         4,
         2,
         maxAnisotropy
-      ),
+      )),
     mossyCanyonRockBump: () =>
-      mkDataTex(
+      memo('mossyCanyonRockBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -1377,9 +1548,10 @@ export function createTextures(maxAnisotropy = 4) {
         4,
         2,
         maxAnisotropy
-      ),
+      )),
     wovenBamboo: () =>
-      mkTex(
+      memo('wovenBamboo', () =>
+        mkTex(
         512,
         512,
         (ctx) => {
@@ -1420,9 +1592,10 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
     wovenBambooBump: () =>
-      mkDataTex(
+      memo('wovenBambooBump', () =>
+        mkDataTex(
         512,
         512,
         (ctx) => {
@@ -1448,7 +1621,7 @@ export function createTextures(maxAnisotropy = 4) {
         2,
         2,
         maxAnisotropy
-      ),
+      )),
   };
 }
 
@@ -1456,22 +1629,79 @@ export function createSkyShader(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { uTime: { value: 0 } },
+    uniforms: {
+      uTime: { value: 0 },
+      uHorizonCol: { value: new THREE.Color(0x452866) },
+      uMidCol: { value: new THREE.Color(0x132459) },
+      uZenithCol: { value: new THREE.Color(0x050c29) },
+      uGlowWarm: { value: new THREE.Color(0xff7a42) },
+      uGlowGold: { value: new THREE.Color(0xffcc6e) },
+      uStarVis: { value: 1.0 },
+      uMoonVis: { value: 1.0 },
+    },
     vertexShader:
       'varying vec3 vW; void main(){ vW=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.0); }',
     fragmentShader: `
-      uniform float uTime; varying vec3 vW;
+      uniform float uTime;
+      uniform vec3 uHorizonCol;
+      uniform vec3 uMidCol;
+      uniform vec3 uZenithCol;
+      uniform vec3 uGlowWarm;
+      uniform vec3 uGlowGold;
+      uniform float uStarVis;
+      uniform float uMoonVis;
+      varying vec3 vW;
       float h3(vec3 p){ p=fract(p*0.3183099+0.1)*17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+      float vnoise(vec2 p){
+        vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+        float a=fract(sin(dot(i,vec2(127.1,311.7)))*43758.5453);
+        float b=fract(sin(dot(i+vec2(1.0,0.0),vec2(127.1,311.7)))*43758.5453);
+        float c=fract(sin(dot(i+vec2(0.0,1.0),vec2(127.1,311.7)))*43758.5453);
+        float d=fract(sin(dot(i+vec2(1.0,1.0),vec2(127.1,311.7)))*43758.5453);
+        return mix(mix(a,b,f.x), mix(c,d,f.x), f.y);
+      }
+      float fbm(vec2 p){
+        float v=0.0; float a=0.5;
+        for(int i=0;i<3;i++){ v+=a*vnoise(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; }
+        return v;
+      }
       void main(){
         vec3 d=normalize(vW); float h=clamp(d.y,-0.08,1.0);
-        vec3 col=mix(vec3(0.22,0.15,0.38), vec3(0.08,0.13,0.32), smoothstep(-0.02,0.25,h));
-        col=mix(col, vec3(0.024,0.052,0.168), smoothstep(0.22,0.78,h));
-        float al=max(dot(d, normalize(vec3(0.26,0.045,-0.96))), 0.0);
-        float b=exp(-abs(d.y-0.042)*10.0);
-        col+=vec3(0.60,0.22,0.46)*pow(al,2.0)*b*0.68 + vec3(0.98,0.45,0.28)*pow(al,4.2)*b*0.92;
-        col+=vec3(1.0,0.76,0.40)*pow(al,10.0)*exp(-abs(d.y-0.025)*15.0)*0.72;
-        float s=h3(floor(d*185.0));
-        if(s>0.9963 && h>0.14) col+=vec3(0.96,0.97,1.0)*(0.55+0.45*sin(uTime*2.3+s*220.0))*smoothstep(0.14,0.4,h);
+        // Mood-responsive cinematic sky gradient
+        vec3 col=mix(uHorizonCol, uMidCol, smoothstep(-0.02,0.24,h));
+        col=mix(col, uZenithCol, smoothstep(0.20,0.78,h));
+        // Golden sunset/twilight afterglow ribbon over the mountain ridge
+        vec3 sunDir=normalize(vec3(0.26,0.045,-0.96));
+        float al=max(dot(d, sunDir), 0.0);
+        float b=exp(-abs(d.y-0.044)*8.5);
+        col+=uGlowWarm*(pow(al,2.0)*b*0.58 + pow(al,4.5)*b*0.86);
+        col+=uGlowGold*pow(al,10.0)*exp(-abs(d.y-0.025)*13.0)*0.88;
+        // Subtle horizon atmospheric scattering band
+        col+=mix(uHorizonCol, uGlowWarm, 0.35)*exp(-abs(h)*18.0)*0.22;
+        // Softly illuminated high-altitude twilight cirrus clouds catching amber afterglow
+        if(h>0.03){
+          vec2 cuv=d.xz/(h+0.26)*1.35 + vec2(uTime*0.006, -uTime*0.003);
+          float cl=fbm(cuv);
+          float cloudMask=smoothstep(0.46, 0.76, cl) * smoothstep(0.03, 0.18, h) * (1.0-smoothstep(0.55, 0.88, h));
+          vec3 cloudCol=mix(uMidCol*1.65, uGlowGold, pow(al, 1.6)*0.82);
+          col=mix(col, cloudCol, cloudMask*0.44);
+        }
+        // Luminous Harvest Moon + atmospheric silver-blue scattering halo
+        vec3 moonDir=normalize(vec3(-0.36, 0.34, -0.87));
+        float md=dot(d, moonDir);
+        float moonHalo=(pow(max(md, 0.0), 18.0)*0.34 + pow(max(md, 0.0), 140.0)*0.55)*uMoonVis;
+        col+=vec3(0.62,0.78,1.0)*moonHalo;
+        float moonDisc=smoothstep(0.9986, 0.99915, md)*clamp(uMoonVis, 0.0, 1.0);
+        float crater=0.88+0.12*vnoise(d.xy*95.0);
+        col=mix(col, vec3(1.0,0.96,0.86)*crater*1.25, moonDisc);
+        // Two-tier twinkling starfield
+        if(uStarVis>0.02 && h>0.12){
+          float s1=h3(floor(d*210.0));
+          float s2=h3(floor(d*115.0));
+          float starFade=smoothstep(0.12, 0.38, h)*uStarVis;
+          if(s1>0.9960) col+=vec3(0.92,0.95,1.0)*(0.45+0.55*sin(uTime*2.4+s1*240.0))*starFade*0.85;
+          if(s2>0.9978 && h>0.18) col+=vec3(1.0,0.93,0.78)*(0.65+0.35*sin(uTime*1.7+s2*190.0))*starFade*1.15;
+        }
         gl_FragColor=vec4(col,1.0);
       }`,
   });
@@ -1486,23 +1716,35 @@ export function createWaterShader(isRapids: boolean): THREE.ShaderMaterial {
       'varying vec2 vUv; varying vec3 vW; void main(){ vUv=uv; vW=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.0); }',
     fragmentShader: isRapids
       ? `
-      uniform float uTime; varying vec2 vUv;
+      uniform float uTime; varying vec2 vUv; varying vec3 vW;
       void main(){
         float bank=abs(vUv.x-0.5)*2.0;
         float f=sin(vUv.y*34.0-uTime*4.6+sin(vUv.x*9.0)*1.3)*0.5+0.5;
-        vec3 col=mix(vec3(0.04,0.44,0.68), vec3(0.18,0.96,1.0), 0.55+0.35*sin(vUv.y*16.0-uTime*3.0));
-        col=mix(col, vec3(0.88,1.0,1.0), smoothstep(0.55,0.95,f)*0.68 + smoothstep(0.64,0.96,bank)*0.55);
+        float caustic=sin(vW.x*2.6+uTime*2.2)*sin(vW.z*2.9-uTime*2.7)*0.5+0.5;
+        float sparkle=pow(max(0.0, sin(vW.x*3.4+uTime*3.2)*cos(vW.z*3.1-uTime*4.1)), 5.0);
+        vec3 col=mix(vec3(0.03,0.40,0.68), vec3(0.18,0.96,1.0), 0.50+0.35*sin(vUv.y*16.0-uTime*3.0)+caustic*0.18);
+        col=mix(col, vec3(0.94,1.0,1.0), smoothstep(0.54,0.94,f)*0.72 + smoothstep(0.64,0.96,bank)*0.58);
+        col+=vec3(0.80,1.0,1.0)*sparkle*0.62;
         gl_FragColor=vec4(col, smoothstep(1.0,0.86,bank)*0.95);
       }`
       : `
       uniform float uTime; varying vec2 vUv; varying vec3 vW;
       void main(){
         float r=length((vUv-0.5)*2.0);
-        float w=sin(vW.x*1.8+uTime*1.4)*cos(vW.z*2.0-uTime*1.1);
-        vec3 col=mix(vec3(0.05,0.11,0.28), vec3(0.26,0.40,0.70), 0.48+w*0.14);
-        col=mix(col, vec3(0.92,0.48,0.36), smoothstep(0.55,0.0,abs(vUv.x-0.48))*0.42);
-        col+=vec3(1.0,0.52,0.16)*smoothstep(0.55,0.05,vUv.y)*(0.35+0.25*max(w,0.0));
-        gl_FragColor=vec4(col, smoothstep(1.0,0.82,r)*0.94);
+        vec3 viewD=normalize(cameraPosition - vW);
+        float fresnel=pow(1.0-clamp(abs(viewD.y), 0.0, 1.0), 2.4);
+        float w1=sin(vW.x*1.8+uTime*1.4)*cos(vW.z*2.0-uTime*1.1);
+        float w2=sin(vW.x*3.7-uTime*2.1+vW.z*2.6)*0.5;
+        float w3=cos(vW.x*5.2+vW.z*4.4-uTime*2.6)*0.25;
+        float shimmer=pow(max(0.0, w1*0.55+w2*0.30+w3*0.15), 3.0);
+        vec3 deepCol=vec3(0.03,0.08,0.22);
+        vec3 skyRefl=vec3(0.28,0.44,0.78);
+        vec3 col=mix(deepCol, skyRefl, clamp(0.32+fresnel*0.62+w1*0.14, 0.0, 1.0));
+        // Warm park lantern & Bakunawa fire shimmer mirrored across the twilight lake
+        col=mix(col, vec3(0.96,0.56,0.36), smoothstep(0.55,0.0,abs(vUv.x-0.48))*(0.34+fresnel*0.24));
+        col+=vec3(1.0,0.68,0.28)*smoothstep(0.55,0.05,vUv.y)*(0.34+0.34*max(w1+w2*0.5,0.0));
+        col+=vec3(0.88,0.94,1.0)*shimmer*(0.52+fresnel*0.38);
+        gl_FragColor=vec4(col, smoothstep(1.0,0.82,r)*0.95);
       }`,
   });
 }
