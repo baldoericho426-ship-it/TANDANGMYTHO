@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomCommandDock } from './components/BottomCommandDock';
 import { FeastMenuModal } from './components/FeastMenuModal';
 import { ParkGuideModal } from './components/ParkGuideModal';
+import { ParkLoadingOverlay } from './components/ParkLoadingOverlay';
 import { QuickSearchPalette } from './components/QuickSearchPalette';
 import { QuickSettingsDrawer } from './components/QuickSettingsDrawer';
 import { TicketBoothModal } from './components/TicketBoothModal';
@@ -17,9 +18,10 @@ import {
   TOUR_STOPS,
 } from './data/parkData';
 import { IssuedParkPass } from './data/ticketBoothData';
-import { NearbyInteractable, PlayerHudSnapshot } from './scene/PlayerController';
-import { TandangMythosEngine } from './scene/TandangMythosEngine';
-import { WeatherState } from './scene/WindWeatherSystem';
+import type { NearbyInteractable, PlayerHudSnapshot } from './scene/PlayerController';
+import type { TandangMythosEngine } from './scene/TandangMythosEngine';
+import type { WeatherState } from './scene/WindWeatherSystem';
+import type { BuildStageProgress, StartupProfile } from './scene/webglStartup';
 import {
   type ControlDrawerTab,
   type LightingMood,
@@ -63,6 +65,29 @@ export default function App() {
 
   const [ready, setReady] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [startupProfile, setStartupProfile] = useState<StartupProfile>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('startup') === 'lite' ? 'lite' : 'standard';
+    } catch {
+      return 'standard';
+    }
+  });
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const [showLiteShortcut, setShowLiteShortcut] = useState(false);
+  const [autoFallbackReason, setAutoFallbackReason] = useState<string | null>(null);
+  const [fallbackBannerDismissed, setFallbackBannerDismissed] = useState(false);
+  const autoFallbackTriggeredRef = useRef(false);
+  const [buildProgress, setBuildProgress] = useState<BuildStageProgress>(() => ({
+    step: 1,
+    total: 8,
+    percent: 10,
+    milestone: 'engine',
+    label: 'Loading 3D park engine',
+    detail: 'Streaming Three.js renderer and San Pedro scene builders',
+    profile: 'standard',
+  }));
 
   const [mode, setMode] = useState<NavMode>('scroll');
   const [povRide, setPovRide] = useState<RideId>('bakunawa');
@@ -397,92 +422,232 @@ export default function App() {
     engineRef.current?.setPlayerTouchInput(x, y, sprint);
   }, []);
 
-  // Mount Three.js Engine
+  const handleRetryStartup = useCallback((nextProfile: StartupProfile) => {
+    if (nextProfile === 'standard') {
+      autoFallbackTriggeredRef.current = false;
+      setAutoFallbackReason(null);
+      setEcoQuality(false);
+      setShadowsEnabled(true);
+    } else {
+      autoFallbackTriggeredRef.current = true;
+      setEcoQuality(true);
+      setShadowsEnabled(false);
+    }
+    setFallbackBannerDismissed(false);
+    setErrorMsg(null);
+    setContextLost(false);
+    setReady(false);
+    setShowLiteShortcut(false);
+    setStartupProfile(nextProfile);
+    setBootAttempt((prev) => prev + 1);
+  }, []);
+
+  // Mount & asynchronously build Three.js Engine (code-split chunk + auto-fallback to Lighter Startup)
   useEffect(() => {
     const viewport = viewportRef.current;
     const pinsLayer = pinsLayerRef.current;
     if (!viewport || !pinsLayer) return;
 
-    const fallbackTimer = window.setTimeout(() => setReady(true), 2500);
+    let cancelled = false;
+    let activeEngine: TandangMythosEngine | null = null;
 
-    const engine = new TandangMythosEngine(
-      {
-        viewport,
-        pinsLayer,
-        railFill: railFillRef.current,
-        povTel: povTelRef.current,
-        fpsBadge: fpsBadgeRef.current,
-      },
-      {
-        onReady: () => {
-          window.clearTimeout(fallbackTimer);
-          setReady(true);
-        },
-        onError: (msg) => {
-          setErrorMsg(msg);
-          setReady(true);
-        },
-        onStopChange: (index) => {
-          setStopIdx(index);
-          setFocusedNodeId(null);
-          setLoreCard(stopToLoreCard(index));
-        },
-        onNearestChange: (nodeId) => {
-          setNearestMapId(nodeId);
-        },
-        onPinClick: (node) => {
-          if (node.id === 'takilya') {
-            setSelectedMapId(node.id);
-            setFocusedNodeId(node.id);
-            setLoreCard(nodeToLoreCard(node));
-            engineRef.current?.flyToNode(node);
-            setMode('explore');
-            setAutoOrbit(false);
-            setTicketOpen(true);
-            return;
-          }
-          setMode('explore');
-          setAutoOrbit(false);
-          setFocusedNodeId(node.id);
-          setSelectedMapId(node.id);
-          setLoreCard(nodeToLoreCard(node));
-          setLoreExpanded(true);
-          engineRef.current?.flyToNode(node);
-        },
-        onTicketBoothClick: () => {
-          setGuideOpen(false);
-          setFeastOpen(false);
-          setControlsOpen(false);
-          setSearchOpen(false);
-          setTicketOpen(true);
-        },
-        onPlayerHud: (hud) => {
-          setPlayerHud(hud);
-        },
-        onPlayerInteract: (target) => {
-          playerInteractRef.current(target);
-        },
+    setReady(false);
+    setErrorMsg(null);
+    setContextLost(false);
+    setShowLiteShortcut(false);
+    setBuildProgress({
+      step: 1,
+      total: 8,
+      percent: 10,
+      milestone: 'engine',
+      label: 'Loading 3D park engine',
+      detail:
+        startupProfile === 'lite'
+          ? 'Preparing Lighter Startup modules for smoother WebGL launch'
+          : 'Streaming Three.js renderer and San Pedro scene builders',
+      profile: startupProfile,
+    });
+
+    const liteHintTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setShowLiteShortcut(true);
       }
-    );
+    }, 2200);
 
-    engineRef.current = engine;
+    const stallWatchdog = window.setTimeout(() => {
+      if (cancelled) return;
+      if (startupProfile === 'standard' && !autoFallbackTriggeredRef.current) {
+        autoFallbackTriggeredRef.current = true;
+        setAutoFallbackReason(
+          'Standard WebGL startup took too long — automatically switched to Lighter Startup.'
+        );
+        setEcoQuality(true);
+        setShadowsEnabled(false);
+        setStartupProfile('lite');
+        setBootAttempt((prev) => prev + 1);
+      }
+    }, 18000);
+
+    const triggerAutoFallbackOrError = (reason: string) => {
+      if (cancelled) return;
+      window.clearTimeout(liteHintTimer);
+      window.clearTimeout(stallWatchdog);
+
+      if (startupProfile === 'standard' && !autoFallbackTriggeredRef.current) {
+        autoFallbackTriggeredRef.current = true;
+        setAutoFallbackReason(
+          'Your browser or GPU struggled with Standard WebGL — automatically switched to Lighter Startup.'
+        );
+        setEcoQuality(true);
+        setShadowsEnabled(false);
+        setStartupProfile('lite');
+        setBootAttempt((prev) => prev + 1);
+        return;
+      }
+
+      setErrorMsg(reason);
+    };
+
     const params = new URLSearchParams(window.location.search);
-    if (params.get('mode') === 'walk') {
+    const initialModeParam = params.get('mode') === 'walk' ? 'walk' : undefined;
+    const initialMoodParam = params.get('mood');
+    const validMood: LightingMood | undefined =
+      initialMoodParam === 'golden' ||
+      initialMoodParam === 'starlight' ||
+      initialMoodParam === 'twilight'
+        ? initialMoodParam
+        : undefined;
+
+    if (initialModeParam === 'walk') {
       setMode('walk');
-      engine.setMode('walk');
     }
-    const initialMood = params.get('mood');
-    if (initialMood === 'golden' || initialMood === 'starlight' || initialMood === 'twilight') {
-      setLightingMood(initialMood);
-      engine.setLightingMood(initialMood);
+    if (validMood) {
+      setLightingMood(validMood);
     }
+
+    import('./scene/TandangMythosEngine')
+      .then(({ TandangMythosEngine }) => {
+        if (cancelled) return;
+
+        const engine = new TandangMythosEngine(
+          {
+            viewport,
+            pinsLayer,
+            railFill: railFillRef.current,
+            povTel: povTelRef.current,
+            fpsBadge: fpsBadgeRef.current,
+          },
+          {
+            onProgress: (progress) => {
+              if (!cancelled) {
+                setBuildProgress(progress);
+              }
+            },
+            onFallback: (reason, resolvedProfile) => {
+              if (cancelled) return;
+              setAutoFallbackReason(reason);
+              if (resolvedProfile === 'lite') {
+                setEcoQuality(true);
+                setShadowsEnabled(false);
+              }
+            },
+            onReady: () => {
+              if (cancelled) return;
+              window.clearTimeout(liteHintTimer);
+              window.clearTimeout(stallWatchdog);
+              setErrorMsg(null);
+              setContextLost(false);
+              setReady(true);
+            },
+            onError: (msg) => {
+              triggerAutoFallbackOrError(msg);
+            },
+            onContextLost: (duringStartup) => {
+              if (cancelled) return;
+              if (duringStartup && startupProfile === 'standard' && !autoFallbackTriggeredRef.current) {
+                triggerAutoFallbackOrError('WebGL context lost during startup.');
+                return;
+              }
+              setContextLost(true);
+              setErrorMsg(
+                'WebGL graphics context was interrupted by the browser or GPU. Retry in Lighter Startup mode to recover.'
+              );
+            },
+            onContextRestored: () => {
+              if (cancelled) return;
+              setContextLost(false);
+              setErrorMsg(null);
+            },
+            onStopChange: (index) => {
+              setStopIdx(index);
+              setFocusedNodeId(null);
+              setLoreCard(stopToLoreCard(index));
+            },
+            onNearestChange: (nodeId) => {
+              setNearestMapId(nodeId);
+            },
+            onPinClick: (node) => {
+              if (node.id === 'takilya') {
+                setSelectedMapId(node.id);
+                setFocusedNodeId(node.id);
+                setLoreCard(nodeToLoreCard(node));
+                engineRef.current?.flyToNode(node);
+                setMode('explore');
+                setAutoOrbit(false);
+                setTicketOpen(true);
+                return;
+              }
+              setMode('explore');
+              setAutoOrbit(false);
+              setFocusedNodeId(node.id);
+              setSelectedMapId(node.id);
+              setLoreCard(nodeToLoreCard(node));
+              setLoreExpanded(true);
+              engineRef.current?.flyToNode(node);
+            },
+            onTicketBoothClick: () => {
+              setGuideOpen(false);
+              setFeastOpen(false);
+              setControlsOpen(false);
+              setSearchOpen(false);
+              setTicketOpen(true);
+            },
+            onPlayerHud: (hud) => {
+              setPlayerHud(hud);
+            },
+            onPlayerInteract: (target) => {
+              playerInteractRef.current(target);
+            },
+          },
+          {
+            startupProfile,
+            initialMode: initialModeParam,
+            initialMood: validMood,
+          }
+        );
+
+        activeEngine = engine;
+        engineRef.current = engine;
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        triggerAutoFallbackOrError(
+          `Could not load the 3D park module (${msg || 'network or script error'}).`
+        );
+      });
 
     return () => {
-      window.clearTimeout(fallbackTimer);
-      engine.dispose();
-      engineRef.current = null;
+      cancelled = true;
+      window.clearTimeout(liteHintTimer);
+      window.clearTimeout(stallWatchdog);
+      if (activeEngine) {
+        activeEngine.dispose();
+      }
+      if (engineRef.current === activeEngine) {
+        engineRef.current = null;
+      }
     };
-  }, []);
+  }, [startupProfile, bootAttempt]);
 
   // Pause WebGL scroll/pointer controls while any overlay is open
   useEffect(() => {
@@ -608,32 +773,41 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0E1122] text-[#FAF3E3]">
-      {/* Refined Maroon-Navy Loading Curtain */}
-      <div
-        id="loader"
-        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-b from-[#1A0D18] via-[#131325] to-[#0E1524] p-6 text-center ${
-          ready ? 'fade-out' : ''
-        }`}
-      >
-        <div className="w-12 h-12 rounded-xl bg-[#2E1320] border border-[#D4AF37]/45 flex items-center justify-center mb-4">
-          <svg
-            className="w-6 h-6 text-[#D4AF37]"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-          >
-            <circle cx="8" cy="12" r="3.4" />
-            <path d="M11.4 12H20.5M17.8 12v3M15 12v2.1" strokeLinecap="round" />
-          </svg>
+      {/* Instant Themed Loading Curtain with Live Stage Progress & WebGL Recovery */}
+      <ParkLoadingOverlay
+        ready={ready}
+        progress={buildProgress}
+        showLiteShortcut={showLiteShortcut}
+        autoFallbackReason={autoFallbackReason}
+        errorMsg={errorMsg}
+        contextLost={contextLost}
+        onRetry={handleRetryStartup}
+        onSwitchToLiteNow={() => handleRetryStartup('lite')}
+      />
+
+      {/* Quiet Dismissible Auto-Fallback Notice after Lighter Startup succeeds */}
+      {ready && autoFallbackReason && !fallbackBannerDismissed && !errorMsg && !contextLost && !zenMode && (
+        <div className="fixed top-[60px] left-1/2 z-35 -translate-x-1/2 max-w-[92vw] pointer-events-auto">
+          <div className="hud-surface flex items-center gap-3 rounded-xl px-3.5 py-2 text-xs text-[#FAF3E3]">
+            <span className="truncate text-[#F2D28B]">{autoFallbackReason}</span>
+            <button
+              type="button"
+              onClick={() => handleRetryStartup('standard')}
+              className="shrink-0 cursor-pointer font-medium text-[#FAF3E3] underline decoration-[#D4AF37]/60 underline-offset-2 hover:text-[#F2D28B] whitespace-nowrap"
+            >
+              Retry Standard
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss notice"
+              onClick={() => setFallbackBannerDismissed(true)}
+              className="shrink-0 cursor-pointer px-1 text-[#C6B7A9] hover:text-[#FAF3E3]"
+            >
+              &times;
+            </button>
+          </div>
         </div>
-        <h1 className="font-myth text-lg sm:text-xl font-semibold text-[#FAF3E3] tracking-[0.18em]">
-          TANDANG MYTHOS
-        </h1>
-        <p className="text-xs text-[#C6B7A9] mt-1.5">
-          San Pedro Edition · Initializing 3D Park...
-        </p>
-      </div>
+      )}
 
       {/* 3D WebGL Viewport, Optional Subtle Vignette & Projected Pins */}
       <div
@@ -1051,22 +1225,7 @@ export default function App() {
         onFocusFeastViewpoint={handleFocusFeastViewpoint}
       />
 
-      {/* Non-blocking WebGL Error Notice */}
-      {errorMsg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#0E1122]/95">
-          <div className="panel-surface rounded-xl p-6 max-w-md text-center space-y-3">
-            <h2 className="font-myth text-base text-[#FAF3E3] font-semibold">3D Viewport Notice</h2>
-            <p className="text-xs sm:text-sm text-[#C6B7A9]">{errorMsg}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="px-4 h-9 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs font-semibold cursor-pointer transition-colors"
-            >
-              Reload
-            </button>
-          </div>
-        </div>
-      )}
+
 
       {/* 4-Tab Park Guide & Interactive Sunrise Hub-and-Spoke Map Modal */}
       <ParkGuideModal

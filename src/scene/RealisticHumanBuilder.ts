@@ -523,6 +523,14 @@ export function createSeatedLegGeometry(straddleYawRad = 0): THREE.BufferGeometr
  * Grounded soft radial contact shadow texture (cached).
  */
 let cachedShadowTex: THREE.CanvasTexture | null = null;
+
+export function resetHumanBuilderCaches(): void {
+  cachedShadowTex = null;
+  cachedShadowMat = null;
+  cachedCrowdSet = null;
+  cachedSeatedSet = null;
+  cachedDetailedSet = null;
+}
 export function getHumanContactShadowTexture(): THREE.CanvasTexture {
   if (cachedShadowTex) return cachedShadowTex;
   if (typeof document === 'undefined') {

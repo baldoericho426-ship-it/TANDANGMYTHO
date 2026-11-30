@@ -10,6 +10,7 @@ import {
 import {
   createSkyPmremEnvironment,
   getRealisticMaterialLibrary,
+  resetRealisticMaterialLibraryCache,
 } from './RealisticMaterials';
 import {
   ALL_NODES,
@@ -44,6 +45,7 @@ import {
   buildSarimanokWing,
   getChampagneGoldMaterial,
   getPearlWhitePlumageMaterial,
+  resetManokSculptorCaches,
 } from './ManokSculptor';
 import { ParkCrowdSystem } from './ParkCrowdSystem';
 import { buildParkInfill, INFILL_EXCLUSIONS, ParkInfillRuntime } from './ParkInfillBuilder';
@@ -76,7 +78,9 @@ import {
   createMahoganyTreeGeometries,
   getTreeBarkTextures,
   getTreeFoliageTextures,
+  resetTreeTextureCaches,
 } from './RealisticTreeBuilder';
+import { resetHumanBuilderCaches } from './RealisticHumanBuilder';
 import { ParkCollisionWorld } from './CollisionSystem';
 import { RidePhysicsSystem } from './RidePhysicsSystem';
 import { buildTicketBoothPlaza, TicketBoothRuntime } from './TicketBoothBuilder';
@@ -90,16 +94,32 @@ import {
   buildParkGatesAndParking,
   ParkGatesParkingRuntime,
 } from './ParkGatesParkingBuilder';
+import {
+  type BuildStageProgress,
+  createResilientWebGLRenderer,
+  type StartupProfile,
+  yieldToBrowserPaint,
+} from './webglStartup';
 
 export interface EngineCallbacks {
   onReady: () => void;
   onError: (message: string) => void;
+  onProgress?: (progress: BuildStageProgress) => void;
+  onFallback?: (reason: string, profile: StartupProfile) => void;
+  onContextLost?: (duringStartup: boolean) => void;
+  onContextRestored?: () => void;
   onStopChange: (index: number) => void;
   onNearestChange: (nodeId: string) => void;
   onPinClick: (node: MapNode) => void;
   onTicketBoothClick?: () => void;
   onPlayerHud?: (hud: PlayerHudSnapshot) => void;
   onPlayerInteract?: (target: NearbyInteractable) => void;
+}
+
+export interface EngineOptions {
+  startupProfile?: StartupProfile;
+  initialMode?: NavMode;
+  initialMood?: LightingMood;
 }
 
 export interface EngineDomRefs {
@@ -110,24 +130,19 @@ export interface EngineDomRefs {
   fpsBadge: HTMLElement | null;
 }
 
-function detectSoftwareWebGL(): boolean {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return false;
-  }
-}
-
 export class TandangMythosEngine {
   private dom: EngineDomRefs;
   private cb: EngineCallbacks;
-  private isSoftwareGl: boolean;
+  private requestedProfile: StartupProfile;
+  private resolvedProfile: StartupProfile;
+  private initialMode: NavMode | null;
+  private initialMood: LightingMood | null;
+  private isSoftwareGl = false;
+  private initComplete = false;
+  private contextLost = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private onContextLostBound: ((e: Event) => void) | null = null;
+  private onContextRestoredBound: (() => void) | null = null;
 
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
@@ -306,10 +321,13 @@ export class TandangMythosEngine {
   private onPointerUpBound: (e: PointerEvent) => void;
   private onResizeBound: () => void;
 
-  constructor(dom: EngineDomRefs, cb: EngineCallbacks) {
+  constructor(dom: EngineDomRefs, cb: EngineCallbacks, options?: EngineOptions) {
     this.dom = dom;
     this.cb = cb;
-    this.isSoftwareGl = detectSoftwareWebGL();
+    this.requestedProfile = options?.startupProfile ?? 'standard';
+    this.resolvedProfile = this.requestedProfile;
+    this.initialMode = options?.initialMode ?? null;
+    this.initialMood = options?.initialMood ?? null;
 
     this.onWheelBound = this.handleWheel.bind(this);
     this.onTouchStartBound = this.handleTouchStart.bind(this);
@@ -320,16 +338,94 @@ export class TandangMythosEngine {
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onResizeBound = this.handleResize.bind(this);
 
-    this.init();
+    void this.initAsync();
   }
 
-  private init() {
+  private emitProgress(
+    step: number,
+    percent: number,
+    milestone: BuildStageProgress['milestone'],
+    label: string,
+    detail: string
+  ) {
+    if (this.disposed) return;
+    this.cb.onProgress?.({
+      step,
+      total: 8,
+      percent,
+      milestone,
+      label,
+      detail,
+      profile: this.resolvedProfile,
+    });
+  }
+
+  private async initAsync() {
     try {
+      this.emitProgress(
+        2,
+        18,
+        'engine',
+        'Initializing WebGL & sky reflections',
+        'Configuring 3D renderer, sky reflections & core materials'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.setupScene();
+
+      this.emitProgress(
+        3,
+        32,
+        'world',
+        'Shaping San Pedro terrain & horizon',
+        'Sculpting Laguna valleys, pathways, gates & parking'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.buildEnvironment();
+
+      this.emitProgress(
+        4,
+        48,
+        'world',
+        'Raising plaza & heritage landmarks',
+        'Tarangkahan arch, Takilya ticket plaza & Dap-ay Feast Hall'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.buildArchitecture();
+
+      this.emitProgress(
+        5,
+        64,
+        'rides',
+        'Assembling five mythic rides',
+        'Bakunawa coaster, Sarimanok glider, Kapre tower & Diwata rapids'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.buildRides();
+
+      this.emitProgress(
+        6,
+        78,
+        'rides',
+        'Populating trees, lanterns & guests',
+        'Tropical canopy, wildlife, capiz lanterns & park crowd'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.buildLightsFoliageGuests();
+
+      this.emitProgress(
+        7,
+        90,
+        'launch',
+        'Optimizing geometry & dynamic lights',
+        'Batching static meshes, virtual light pool & walk controls'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
       this.markDynamicObjects();
       const batchStats = optimizeStaticScene(this.scene);
       this.detailBatchRoot = batchStats.detailBatchRoot;
@@ -350,18 +446,51 @@ export class TandangMythosEngine {
       );
       this.setupSplinesAndPins();
       this.bindEvents();
+
+      this.initComplete = true;
+
+      if (this.resolvedProfile === 'lite') {
+        this.setEcoQuality(true);
+      }
+      if (this.initialMode && this.initialMode !== 'scroll') {
+        this.setMode(this.initialMode);
+      }
+      if (this.initialMood && this.initialMood !== 'twilight') {
+        this.setLightingMood(this.initialMood);
+      }
+
+      this.emitProgress(
+        8,
+        96,
+        'launch',
+        'Warming shaders & first frame',
+        this.resolvedProfile === 'lite'
+          ? 'Preparing lightweight first frame for your GPU'
+          : 'Compiling materials and opening the park gates'
+      );
+      await yieldToBrowserPaint();
+      if (this.disposed || this.contextLost) return;
+
       this.lightPool.update(this.camera.position);
-      if (!this.isSoftwareGl) {
-        this.renderer.compile(this.scene, this.camera);
+      if (!this.isSoftwareGl && this.resolvedProfile === 'standard') {
+        try {
+          this.renderer.compile(this.scene, this.camera);
+        } catch (compileErr) {
+          console.warn('Pre-warm shader compilation skipped:', compileErr);
+        }
       }
       this.renderer.render(this.scene, this.camera);
+      if (this.disposed || this.contextLost) return;
+
+      this.emitProgress(8, 100, 'launch', 'Park gates open', 'Welcome to Tandang Mythos');
+      this.lastFrameMs = performance.now();
       this.animate();
       this.cb.onReady();
     } catch (err) {
+      if (this.disposed) return;
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(err);
-      this.cb.onError(`WebGL Error: ${msg}`);
-      this.cb.onReady();
+      console.error('TandangMythosEngine startup error:', err);
+      this.cb.onError(msg || 'WebGL failed to initialize on this browser.');
     }
   }
 
@@ -371,8 +500,8 @@ export class TandangMythosEngine {
     this.collisionWorld = new ParkCollisionWorld();
     this.windWeather = new WindWeatherController(this.scene);
 
-    const w = window.innerWidth;
-    const h = Math.max(1, window.innerHeight);
+    const w = Math.max(1, this.dom.viewport.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(1, this.dom.viewport.clientHeight || window.innerHeight || 720);
     this.viewW = w;
     this.viewH = h;
     const aspect = w / h;
@@ -380,29 +509,70 @@ export class TandangMythosEngine {
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.4, 660);
     this.camera.position.set(...TOUR_STOPS[0].pos);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      stencil: false,
-      powerPreference: 'high-performance',
-    });
+    const initResult = createResilientWebGLRenderer(this.requestedProfile);
+    this.renderer = initResult.renderer;
+    this.isSoftwareGl = initResult.isSoftwareGl;
+    this.resolvedProfile = initResult.resolvedProfile;
+    if (initResult.autoFallbackReason) {
+      this.cb.onFallback?.(initResult.autoFallbackReason, this.resolvedProfile);
+    }
+
+    const useLighterStartup = this.resolvedProfile === 'lite' || this.isSoftwareGl;
     this.renderer.setSize(w, h);
-    this.drs = new DynamicResolutionController(this.renderer, this.isSoftwareGl);
+    this.drs = new DynamicResolutionController(this.renderer, useLighterStartup);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.22;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !useLighterStartup;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Render crisp 2048x2048 shadows on an adaptive 30Hz schedule + immediate trigger on mood/frustum shift (cuts shadow GPU pass by 50%!)
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = !this.isSoftwareGl;
+    this.renderer.shadowMap.needsUpdate = !useLighterStartup;
+
+    // Attach WebGL context loss & restoration guards before mounting the canvas
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.timerId);
+      this.cb.onContextLost?.(!this.initComplete);
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.cb.onContextRestored?.();
+      if (this.initComplete && !this.disposed) {
+        this.lastFrameMs = performance.now();
+        this.animate();
+      }
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound, false);
+    this.renderer.domElement.addEventListener(
+      'webglcontextrestored',
+      this.onContextRestoredBound,
+      false
+    );
+
+    this.dom.viewport.innerHTML = '';
     this.dom.viewport.appendChild(this.renderer.domElement);
 
-    // Procedural sky-dome PMREM environment for authentic sky, sun & warm park reflections on glass, brass & water
-    this.skyEnvCache.twilight = createSkyPmremEnvironment(this.renderer, 'twilight');
-    this.scene.environment = this.skyEnvCache.twilight;
-    this.scene.environmentIntensity = 0.72;
+    // Observe viewport container resizes so embedded/iframe desktop layouts never stay 0x0
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.handleResize();
+      });
+      this.resizeObserver.observe(this.dom.viewport);
+    }
 
-    const maxAniso = this.isSoftwareGl
+    // Procedural sky-dome PMREM environment for authentic sky, sun & warm park reflections on glass, brass & water
+    try {
+      this.skyEnvCache.twilight = createSkyPmremEnvironment(this.renderer, 'twilight');
+      this.scene.environment = this.skyEnvCache.twilight;
+      this.scene.environmentIntensity = 0.72;
+    } catch (pmremErr) {
+      console.warn('PMREM environment fallback skipped:', pmremErr);
+    }
+
+    const maxAniso = useLighterStartup
       ? 1
       : Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     this.maxAniso = maxAniso;
@@ -5863,15 +6033,15 @@ export class TandangMythosEngine {
   }
 
   private handleResize() {
-    if (!this.camera || !this.renderer) return;
-    this.viewW = window.innerWidth;
-    this.viewH = Math.max(1, window.innerHeight);
+    if (!this.camera || !this.renderer || this.contextLost) return;
+    this.viewW = Math.max(1, this.dom.viewport.clientWidth || window.innerWidth || 1280);
+    this.viewH = Math.max(1, this.dom.viewport.clientHeight || window.innerHeight || 720);
     const aspect = this.viewW / this.viewH;
     this.camera.aspect = aspect;
-    this.camera.fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : 46;
+    this.camera.fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : this.baseFov;
     this.camera.updateProjectionMatrix();
-    this.drs.handleResize();
-    if (this.scene) {
+    this.drs?.handleResize();
+    if (this.scene && this.initComplete) {
       this.renderer.render(this.scene, this.camera);
     }
   }
@@ -5881,7 +6051,7 @@ export class TandangMythosEngine {
      ===================================================================== */
   public setGuideOpen(open: boolean) {
     this.guideOpen = open;
-    if (open) {
+    if (open && this.initComplete) {
       this.player?.exitPointerLock();
       this.updateNearest();
     }
@@ -5904,6 +6074,10 @@ export class TandangMythosEngine {
   }
 
   public setMode(m: NavMode) {
+    if (!this.initComplete) {
+      this.initialMode = m;
+      return;
+    }
     const prev = this.mode;
     this.mode = m;
     if (prev === 'walk' && m !== 'walk') {
@@ -5943,6 +6117,7 @@ export class TandangMythosEngine {
   }
 
   public setPovRide(id: RideId) {
+    if (!this.initComplete) return;
     const r = ATTRACTIONS.find((a) => a.id === id) || ATTRACTIONS[1];
     this.povRide = r.id;
     this.ridePhysics?.resetPovSprings();
@@ -5965,6 +6140,7 @@ export class TandangMythosEngine {
 
   public setAutoOrbit(enabled: boolean) {
     this.orbit = enabled;
+    if (!this.initComplete) return;
     if (this.orbit && this.mode !== 'explore') {
       this.setMode('explore');
     }
@@ -5973,6 +6149,7 @@ export class TandangMythosEngine {
 
   public setEcoQuality(eco: boolean) {
     this.eco = eco;
+    if (!this.initComplete) return;
     this.drs.setEco(eco);
     this.lightPool?.setEco(eco);
     const shadows = !eco && this.shadowsEnabled && !this.isSoftwareGl;
@@ -6003,6 +6180,7 @@ export class TandangMythosEngine {
 
   public setShadowsEnabled(enabled: boolean) {
     this.shadowsEnabled = enabled;
+    if (!this.initComplete) return;
     const shadows = enabled && !this.eco && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = shadows;
     this.duskKey.castShadow = shadows;
@@ -6010,11 +6188,13 @@ export class TandangMythosEngine {
   }
 
   public setCrowdVisible(visible: boolean) {
+    if (!this.initComplete) return;
     this.crowd.setCrowdVisible(visible);
   }
 
   public setAmbientGlowsVisible(visible: boolean) {
     this.glowsVisible = visible;
+    if (!this.initComplete) return;
     this.optGlows.forEach((s) => {
       s.visible = visible && !this.eco;
     });
@@ -6023,6 +6203,7 @@ export class TandangMythosEngine {
   public setCameraFov(fov: number) {
     const clamped = Math.min(76, Math.max(36, Math.round(fov)));
     this.baseFov = clamped;
+    if (!this.initComplete) return;
     this.player?.setWalkFov(clamped + 14);
     if (this.mode === 'walk') {
       this.camera.fov = Math.min(86, clamped + 14);
@@ -6034,6 +6215,7 @@ export class TandangMythosEngine {
   }
 
   public setCameraSpeed(multiplier: number) {
+    if (!this.initComplete) return;
     const clamped = Math.min(2.0, Math.max(0.5, multiplier));
     this.controls.rotateSpeed = clamped;
     this.controls.zoomSpeed = clamped;
@@ -6043,6 +6225,12 @@ export class TandangMythosEngine {
   }
 
   public getCameraSnapshot(): { pos: [number, number, number]; tgt: [number, number, number] } {
+    if (!this.initComplete || !this.camera || !this.controls) {
+      return {
+        pos: [...TOUR_STOPS[0].pos],
+        tgt: [...TOUR_STOPS[0].tgt],
+      };
+    }
     const p = this.camera.position;
     let tx = this.controls.target.x;
     let ty = this.controls.target.y;
@@ -6061,9 +6249,17 @@ export class TandangMythosEngine {
   }
 
   public setLightingMood(mood: LightingMood) {
+    if (!this.initComplete) {
+      this.initialMood = mood;
+      return;
+    }
     this.cinematicLighting.setMood(mood);
     if (!this.skyEnvCache[mood]) {
-      this.skyEnvCache[mood] = createSkyPmremEnvironment(this.renderer, mood);
+      try {
+        this.skyEnvCache[mood] = createSkyPmremEnvironment(this.renderer, mood);
+      } catch (err) {
+        console.warn('PMREM mood update skipped:', err);
+      }
     }
     this.scene.environment = this.skyEnvCache[mood] ?? this.scene.environment;
     if (this.renderer.shadowMap.enabled) {
@@ -6076,10 +6272,12 @@ export class TandangMythosEngine {
   }
 
   public setWeather(state: WeatherState) {
+    if (!this.initComplete) return;
     this.windWeather.setWeather(state);
   }
 
   public flyToNode(node: MapNode) {
+    if (!this.initComplete) return;
     if (this.mode !== 'explore') {
       this.setMode('explore');
     }
@@ -6094,6 +6292,7 @@ export class TandangMythosEngine {
   }
 
   public flyToView(pos: [number, number, number], tgt: [number, number, number]) {
+    if (!this.initComplete) return;
     if (this.mode !== 'explore') {
       this.setMode('explore');
     }
@@ -6112,6 +6311,7 @@ export class TandangMythosEngine {
    * glides the camera smoothly through the turnstiles beneath Tarangkahan ng San Pedro.
    */
   public triggerPlayerGatePass(startGlide = false) {
+    if (!this.initComplete) return;
     this.ticketBooth?.triggerPlayerGateUnlock();
     this.ambientAudio.playTicketChime();
     if (!startGlide) return;
@@ -6154,6 +6354,9 @@ export class TandangMythosEngine {
   }
 
   public getNearestNodeId(): string {
+    if (!this.initComplete || !this.camera || !this.controls) {
+      return ALL_NODES[0].id;
+    }
     const ref = this.mode === 'explore' ? this.controls.target : this.camera.position;
     let best = ALL_NODES[0];
     let bd = Infinity;
@@ -6204,7 +6407,7 @@ export class TandangMythosEngine {
   }
 
   private animate = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
 
     const frameNow = performance.now();
     const dt = Math.min((frameNow - this.lastFrameMs) * 0.001, 0.05);
@@ -6524,10 +6727,14 @@ export class TandangMythosEngine {
 
   public dispose() {
     this.disposed = true;
+    this.initComplete = false;
     this.player?.dispose();
     this.ambientAudio.dispose();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.timerId);
+
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
 
     window.removeEventListener('wheel', this.onWheelBound);
     this.dom.viewport.removeEventListener('touchstart', this.onTouchStartBound);
@@ -6567,7 +6774,22 @@ export class TandangMythosEngine {
       this.scene.environment = null;
     }
 
+    // Reset shared procedural resource caches so retries/auto-fallbacks build fresh GPU resources
+    resetRealisticMaterialLibraryCache();
+    resetTreeTextureCaches();
+    resetManokSculptorCaches();
+    resetHumanBuilderCaches();
+
     if (this.renderer) {
+      if (this.onContextLostBound) {
+        this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+      }
+      if (this.onContextRestoredBound) {
+        this.renderer.domElement.removeEventListener(
+          'webglcontextrestored',
+          this.onContextRestoredBound
+        );
+      }
       this.renderer.dispose();
       if (this.renderer.domElement.parentNode === this.dom.viewport) {
         this.dom.viewport.removeChild(this.renderer.domElement);

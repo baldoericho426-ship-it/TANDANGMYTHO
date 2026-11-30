@@ -64,6 +64,11 @@ function safeMergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometr
 let cachedBark: BarkTextureSet | null = null;
 let cachedFoliage: FoliageTextureSet | null = null;
 
+export function resetTreeTextureCaches(): void {
+  cachedBark = null;
+  cachedFoliage = null;
+}
+
 export function getTreeBarkTextures(maxAniso = 4): BarkTextureSet {
   if (cachedBark) return cachedBark;
 

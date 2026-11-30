@@ -390,6 +390,12 @@ interface ManokTextureSet {
 
 let cachedManokTex: ManokTextureSet | null = null;
 
+export function resetManokSculptorCaches(): void {
+  cachedRoosterBodyGeo = null;
+  cachedManokTex = null;
+  cachedSarimanokBodyGeo = null;
+}
+
 /**
  * Bakes a seamless tileable floating-point heightfield [0..1] into a linear RGB
  * tangent-space normal map via a toroidal 3x3 Sobel gradient kernel.

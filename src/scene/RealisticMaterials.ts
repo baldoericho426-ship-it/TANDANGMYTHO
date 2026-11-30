@@ -29,6 +29,10 @@ export interface RealisticMaterialLibrary {
 let cachedMaxAniso = 4;
 let cachedLib: RealisticMaterialLibrary | null = null;
 
+export function resetRealisticMaterialLibraryCache(): void {
+  cachedLib = null;
+}
+
 function makeSeededRng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
