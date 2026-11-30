@@ -96,6 +96,7 @@
         margin: 2px 0 0;
         font-size: 12px;
         color: #c6b7a9;
+        line-height: 1.45;
       }
       .boot-pct {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -190,6 +191,7 @@
     </div>
     <script>
       (function () {
+        var retryTried = false;
         var showBootRecovery = function (msg) {
           if (window.__TANDANG_BOOTED__) return;
           var stage = document.getElementById('boot-stage');
@@ -199,23 +201,88 @@
           if (detail) detail.textContent = msg || 'A browser module failed to load. Retry in Lighter Startup or reload.';
           if (actions) actions.style.display = 'flex';
         };
-        window.addEventListener('error', function (ev) {
-          if (!window.__TANDANG_BOOTED__) {
-            showBootRecovery((ev && ev.message) || 'A script failed to load on this browser.');
+        window.__TANDANG_SHOW_BOOT_ERROR__ = showBootRecovery;
+
+        var findEntryModuleScript = function () {
+          var scripts = document.querySelectorAll('script[type="module"][src]');
+          return scripts.length ? scripts[scripts.length - 1] : null;
+        };
+
+        var diagnoseAndRetryModule = function (reasonHint) {
+          if (window.__TANDANG_BOOTED__) return;
+          var entry = findEntryModuleScript();
+          if (!entry || !entry.src) {
+            showBootRecovery(reasonHint || 'Application entry script was not found.');
+            return;
           }
-        });
+          var targetUrl = entry.src;
+          if (!retryTried) {
+            retryTried = true;
+            var detail = document.getElementById('boot-detail');
+            if (detail) detail.textContent = 'Retrying module connection with session credentials...';
+            fetch(targetUrl, { credentials: 'include' })
+              .then(function (res) {
+                var ct = (res.headers.get('content-type') || '').toLowerCase();
+                if (!res.ok) {
+                  showBootRecovery('Module request failed (HTTP ' + res.status + '). Reload the page to refresh your session.');
+                  return;
+                }
+                if (ct.indexOf('text/html') !== -1) {
+                  showBootRecovery('Session authentication redirect detected while loading app script. Please reload the page.');
+                  return;
+                }
+                // Script is reachable with credentials: retry executing with explicit credentials
+                var retryEl = document.createElement('script');
+                retryEl.type = 'module';
+                retryEl.crossOrigin = 'use-credentials';
+                retryEl.src = targetUrl + (targetUrl.indexOf('?') === -1 ? '?' : '&') + 'retry=' + Date.now();
+                retryEl.onerror = function () {
+                  showBootRecovery('Browser blocked module execution (' + (reasonHint || 'script error') + '). Try reloading or disabling strict tracking blockers.');
+                };
+                document.body.appendChild(retryEl);
+                window.setTimeout(function () {
+                  if (!window.__TANDANG_BOOTED__) {
+                    showBootRecovery(reasonHint || 'App module downloaded but did not initialize. Try Retry Lighter Startup or Reload.');
+                  }
+                }, 6000);
+              })
+              .catch(function (err) {
+                showBootRecovery('Network error loading app module: ' + (err && err.message ? err.message : 'blocked request') + '.');
+              });
+          } else {
+            showBootRecovery(reasonHint || 'Taking longer than expected to load application modules.');
+          }
+        };
+
+        // Capture-phase error listener catches <script> and <link> load failures immediately
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__TANDANG_BOOTED__) return;
+            var target = ev && ev.target;
+            if (target && target.tagName === 'SCRIPT') {
+              diagnoseAndRetryModule('Entry script failed to load (' + (target.src || 'module') + ').');
+              return;
+            }
+            if (ev && ev.message) {
+              showBootRecovery(ev.message);
+            }
+          },
+          true
+        );
+
         window.addEventListener('unhandledrejection', function (ev) {
-          if (!window.__TANDANG_BOOTED__) {
-            var reason = ev && ev.reason;
-            var msg = reason && reason.message ? reason.message : String(reason || '');
-            showBootRecovery(msg || 'An unexpected startup error occurred.');
-          }
+          if (window.__TANDANG_BOOTED__) return;
+          var reason = ev && ev.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || '');
+          showBootRecovery(msg || 'An unexpected startup error occurred.');
         });
+
         window.setTimeout(function () {
           if (!window.__TANDANG_BOOTED__) {
-            showBootRecovery('Taking longer than expected to load application modules.');
+            diagnoseAndRetryModule('Taking longer than expected to load application modules.');
           }
-        }, 12000);
+        }, 7000);
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

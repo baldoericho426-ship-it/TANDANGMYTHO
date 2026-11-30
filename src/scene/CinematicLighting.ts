@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LightingMood } from '../utils/uiState';
+import { LightingMood, type RenderQualityPreset } from '../utils/uiState';
 import { markDynamicSubtree } from './SceneOptimizer';
 
 export interface SkyMoodUniforms {
@@ -156,8 +156,10 @@ export class CinematicLightingController {
   private keyDirCur = new THREE.Vector3(...MOOD_PRESETS.twilight.keyDir);
   private keyDirTarget = new THREE.Vector3(...MOOD_PRESETS.twilight.keyDir);
   private rimPosTarget = new THREE.Vector3(...MOOD_PRESETS.twilight.rimPos);
-  private shadowExtentCur = 78;
+  private shadowExtentCur = 52;
   private shadowCenterCur = new THREE.Vector3(0, 0, 8);
+  private shadowMapRes = 1024;
+  private qualityPreset: RenderQualityPreset = 'high';
   private eco = false;
 
   constructor(
@@ -180,18 +182,18 @@ export class CinematicLightingController {
     this.key = new THREE.DirectionalLight(p.keyColor, p.keyIntensity);
     this.key.position.set(...p.keyDir);
     this.key.castShadow = !isSoftwareGl;
-    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.shadow.mapSize.set(1024, 1024);
     Object.assign(this.key.shadow.camera, {
       near: 10,
-      far: 210,
-      left: -58,
-      right: 58,
-      top: 58,
-      bottom: -58,
+      far: 200,
+      left: -52,
+      right: 52,
+      top: 52,
+      bottom: -52,
     });
-    this.key.shadow.bias = -0.00028;
-    this.key.shadow.normalBias = 0.022;
-    this.key.shadow.radius = 1.8;
+    this.key.shadow.bias = -0.00034;
+    this.key.shadow.normalBias = 0.028;
+    this.key.shadow.radius = 1.5;
     scene.add(this.key);
     scene.add(this.key.target);
 
@@ -234,10 +236,53 @@ export class CinematicLightingController {
   }
 
   public setEco(eco: boolean) {
-    this.eco = eco;
+    this.setQualityPreset(eco ? 'eco' : 'high');
+  }
+
+  public setQualityPreset(preset: RenderQualityPreset, smart4k = true) {
+    this.qualityPreset = preset;
+    this.eco = preset === 'eco';
     if (this.beamMesh) {
-      this.beamMesh.visible = !eco;
+      this.beamMesh.visible = !this.eco;
     }
+    if (!this.isSoftwareGl && preset !== 'eco') {
+      const maxTex = this.renderer.capabilities.maxTextureSize || 4096;
+      const targetShadowSize =
+        preset === 'ultra'
+          ? smart4k
+            ? 2048
+            : maxTex >= 8192
+              ? 4096
+              : 2048
+          : 1024;
+      this.setShadowResolution(targetShadowSize);
+    }
+  }
+
+  public setShadowResolution(size: number) {
+    const safeSize = Math.max(512, Math.min(4096, size));
+    if (this.shadowMapRes === safeSize) return;
+    this.shadowMapRes = safeSize;
+    this.key.shadow.mapSize.set(safeSize, safeSize);
+    if (this.key.shadow.map) {
+      this.key.shadow.map.dispose();
+      this.key.shadow.map = null;
+    }
+    if (safeSize >= 2048) {
+      this.key.shadow.bias = -0.00022;
+      this.key.shadow.normalBias = 0.018;
+      this.key.shadow.radius = safeSize >= 4096 ? 1.15 : 1.35;
+    } else {
+      this.key.shadow.bias = -0.00034;
+      this.key.shadow.normalBias = 0.028;
+      this.key.shadow.radius = 1.5;
+    }
+    this.key.shadow.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public getShadowResolution(): number {
+    return this.shadowMapRes;
   }
 
   private applySkyTargetsImmediate() {
@@ -435,10 +480,11 @@ export class CinematicLightingController {
       this.beamMat.uniforms.uTint.value.copy(this.beamColorCur);
     }
 
-    // Tight texel-snapped 2048x2048 shadow frustum tracking (4x sharper shadows with zero edge crawl!)
+    // Tight texel-snapped shadow frustum tracking matched to active shadowMapRes (1024px High / 2048-4096px Ultra)
     let shadowChanged = false;
     if (!this.isSoftwareGl && !this.eco && this.key.castShadow) {
-      const wantExtent = isWalkMode ? 28 : 56;
+      const isUltra = this.qualityPreset === 'ultra';
+      const wantExtent = isWalkMode ? (isUltra ? 30 : 26) : (isUltra ? 62 : 52);
       const targetCx = isWalkMode && focusCenter ? focusCenter.x : 0;
       const targetCz = isWalkMode && focusCenter ? focusCenter.z : 4;
 
@@ -447,8 +493,8 @@ export class CinematicLightingController {
       this.shadowCenterCur.x = THREE.MathUtils.lerp(this.shadowCenterCur.x, targetCx, sk);
       this.shadowCenterCur.z = THREE.MathUtils.lerp(this.shadowCenterCur.z, targetCz, sk);
 
-      // Snap center to 2048 shadow texel grid so shadow edges stay rock-steady with zero pixel crawl
-      const snap = ((this.shadowExtentCur * 2) / 2048) * 4;
+      // Snap center to active shadow texel grid so shadow edges stay rock-steady with zero pixel crawl
+      const snap = ((this.shadowExtentCur * 2) / this.shadowMapRes) * 4;
       const sx = Math.round(this.shadowCenterCur.x / snap) * snap;
       const sz = Math.round(this.shadowCenterCur.z / snap) * snap;
 

@@ -355,7 +355,7 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const size = 512;
+  const size = 256;
 
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = size;
@@ -389,10 +389,10 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
   };
 
   // Layer 1: Broad organic turf/soil mottling (tiled across edges)
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 190; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const rad = 14 + rnd() * 34;
+    const rad = 8 + rnd() * 18;
     const shade = Math.floor(196 + (rnd() - 0.5) * 44);
     const warm = Math.floor((rnd() - 0.5) * 14);
     for (const ox of [-size, 0, size]) {
@@ -421,24 +421,24 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
   }
 
   // Layer 2: Crisp grass blades, root fibers & subtle soil grit
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < 2000; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const len = 3 + rnd() * 7;
+    const len = 2 + rnd() * 4;
     const ang = -Math.PI * 0.5 + (rnd() - 0.5) * 0.85;
     const x2 = x + Math.cos(ang) * len;
     const y2 = y + Math.sin(ang) * len;
     const bright = rnd() > 0.45;
 
     aCtx.strokeStyle = bright ? 'rgba(244,250,232,0.34)' : 'rgba(122,130,114,0.32)';
-    aCtx.lineWidth = 0.8 + rnd() * 1.1;
+    aCtx.lineWidth = 0.7 + rnd() * 0.8;
     aCtx.beginPath();
     aCtx.moveTo(x, y);
     aCtx.lineTo(x2, y2);
     aCtx.stroke();
 
     bCtx.strokeStyle = bright ? 'rgba(218,218,218,0.45)' : 'rgba(62,62,62,0.4)';
-    bCtx.lineWidth = 1.0;
+    bCtx.lineWidth = 0.9;
     bCtx.beginPath();
     bCtx.moveTo(x, y);
     bCtx.lineTo(x2, y2);
@@ -446,14 +446,14 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
 
     const rShade = bright ? 196 : 242;
     rCtx.fillStyle = `rgba(${rShade},${rShade},${rShade},0.35)`;
-    rCtx.fillRect(x, y, 2, 2);
+    rCtx.fillRect(x, y, 1.5, 1.5);
   }
 
   // Layer 3: Mineral pebbles & aggregate specks (reads realistically on dirt paths & asphalt edges)
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 700; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const r = 0.7 + rnd() * 1.9;
+    const r = 0.5 + rnd() * 1.2;
     const v = Math.floor(155 + rnd() * 85);
     aCtx.fillStyle = `rgba(${v},${v - 3},${v - 8},0.36)`;
     aCtx.beginPath();
@@ -468,7 +468,7 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
 
     // Mineral pebbles slightly lower roughness for realistic sunlight micro-sparkle
     rCtx.fillStyle = 'rgba(165,165,165,0.45)';
-    rCtx.fillRect(x, y, r * 1.5, r * 1.5);
+    rCtx.fillRect(x, y, r * 1.4, r * 1.4);
   }
 
   const configure = (

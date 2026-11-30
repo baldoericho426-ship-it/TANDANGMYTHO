@@ -1321,9 +1321,11 @@ export class ParkCrowdSystem {
   }
 
   private crowdVisible = true;
+  private ecoDtAccum = 0;
 
   public setEcoMode(eco: boolean) {
     this.eco = eco;
+    this.ecoDtAccum = 0;
     if (this.lanternGlowBatch) {
       this.lanternGlowBatch.mesh.visible = !eco && this.crowdVisible;
     }
@@ -1331,6 +1333,37 @@ export class ParkCrowdSystem {
 
   public setCrowdVisible(visible: boolean) {
     this.crowdVisible = visible;
+    const meshes = [
+      this.torsoMesh,
+      this.headMesh,
+      this.leftLegMesh,
+      this.rightLegMesh,
+      this.seatedLeftLegMesh,
+      this.seatedRightLegMesh,
+      this.leftArmMesh,
+      this.rightArmMesh,
+      this.hairMesh,
+      this.hairFullMesh,
+      this.capMesh,
+      this.sunhatMesh,
+      this.backpackMesh,
+      this.shadowMesh,
+      this.lanternMesh,
+      this.balloonMesh,
+      this.balloonStringMesh,
+      this.agimatBagMesh,
+      this.phoneMesh,
+      this.trayMesh,
+      this.ticketPropMesh,
+    ];
+    for (let m = 0; m < meshes.length; m++) {
+      if (meshes[m]) meshes[m].visible = visible;
+    }
+    if (!visible) {
+      for (let f = 0; f < this.flashSprites.length; f++) {
+        this.flashSprites[f].visible = false;
+      }
+    }
     if (this.lanternGlowBatch) {
       this.lanternGlowBatch.mesh.visible = visible && !this.eco;
     }
@@ -1459,7 +1492,22 @@ export class ParkCrowdSystem {
     collisionWorld?: ParkCollisionWorld,
     ticketCb?: CrowdTicketCallbacks
   ) {
-    const safeDt = dt > 0.0005 ? Math.min(dt, 0.08) : 0.016;
+    if (!this.crowdVisible) return;
+
+    // In Eco / Performance mode, accumulate dt and update 21 instanced guest meshes at 30Hz
+    // (halves crowd CPU kinematics and GPU matrix buffer uploads while staying smooth)
+    let stepDt = dt;
+    if (this.eco) {
+      this.ecoDtAccum += dt;
+      if ((this.updateTick & 1) === 1 && this.ecoDtAccum < 0.05) {
+        this.updateTick++;
+        return;
+      }
+      stepDt = this.ecoDtAccum;
+      this.ecoDtAccum = 0;
+    }
+
+    const safeDt = stepDt > 0.0005 ? Math.min(stepDt, 0.08) : 0.016;
 
     // Advance ride & Takilya ticket window queues
     for (let qIdx = 0; qIdx < RIDE_QUEUES.length; qIdx++) {

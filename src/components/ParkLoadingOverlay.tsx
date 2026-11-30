@@ -2,7 +2,7 @@ import {
   BUILD_MILESTONES,
   type BuildStageProgress,
   type StartupProfile,
-} from '../scene/webglStartup';
+} from '../utils/startupState';
 
 interface ParkLoadingOverlayProps {
   ready: boolean;

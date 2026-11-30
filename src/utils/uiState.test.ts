@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSearchEntries,
+  classifyResolutionTier,
   computeJoystickVector,
+  computeSmart4kMotionRatio,
+  computeUltraPixelRatio,
   filterSearchEntries,
   getNavModeIndex,
   KEYBOARD_SHORTCUTS,
   LIGHTING_MOODS,
   NAV_MODES,
+  RENDER_QUALITY_PRESETS,
 } from './uiState';
 
 test('getNavModeIndex resolves all 4 navigation modes cleanly', () => {
@@ -17,6 +21,40 @@ test('getNavModeIndex resolves all 4 navigation modes cleanly', () => {
   assert.equal(getNavModeIndex('pov'), 3);
   assert.equal(NAV_MODES.length, 4);
   assert.equal(LIGHTING_MOODS.length, 3);
+  assert.deepEqual(
+    RENDER_QUALITY_PRESETS.map((p) => p.id),
+    ['eco', 'high', 'ultra']
+  );
+});
+
+test('computeUltraPixelRatio supersamples 1080p to true 4K and respects GPU/software limits', () => {
+  // Standard 1080p desktop monitor -> 2.0x supersampling (3840x2160)
+  assert.equal(computeUltraPixelRatio(1920, 1080, 1, 4096, false), 2);
+  // 1440p monitor -> 1.5x supersampling (3840x2160)
+  assert.equal(computeUltraPixelRatio(2560, 1440, 1, 4096, false), 1.5);
+  // Small laptop pane (1280x720) -> 3.0x cap (3840x2160)
+  assert.equal(computeUltraPixelRatio(1280, 720, 1, 4096, false), 3);
+  // Constrained GPU max renderbuffer (2048px) clamps safely without exceeding GPU limit
+  const clamped = computeUltraPixelRatio(1920, 1080, 1, 2048, false);
+  assert.ok(clamped * 1920 <= 2048.5);
+  assert.ok(clamped >= 1.0);
+  // Software WebGL stays clamped at 1.0x for stability
+  assert.equal(computeUltraPixelRatio(1920, 1080, 2, 4096, true), 1);
+});
+
+test('computeSmart4kMotionRatio yields crisp QHD+ motion scale and respects 1.0x floor', () => {
+  assert.equal(computeSmart4kMotionRatio(2.0), 1.44);
+  assert.equal(computeSmart4kMotionRatio(1.5), 1.08);
+  assert.equal(computeSmart4kMotionRatio(1.0), 1.0);
+  assert.equal(computeSmart4kMotionRatio(2.0, 0.56), 1.12);
+});
+
+test('classifyResolutionTier labels 4K, 1440p, 1080p, 720p, and SD accurately', () => {
+  assert.equal(classifyResolutionTier(3840, 2160), '4K UHD');
+  assert.equal(classifyResolutionTier(2560, 1440), '1440p QHD');
+  assert.equal(classifyResolutionTier(1920, 1080), '1080p Full HD');
+  assert.equal(classifyResolutionTier(1280, 720), '720p HD');
+  assert.equal(classifyResolutionTier(960, 540), 'SD');
 });
 
 test('computeJoystickVector filters small deadzone tremors to zero', () => {

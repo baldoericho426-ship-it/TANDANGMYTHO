@@ -1,18 +1,12 @@
 import * as THREE from 'three';
+import {
+  BUILD_MILESTONES,
+  type BuildMilestoneId,
+  type BuildStageProgress,
+  type StartupProfile,
+} from '../utils/startupState';
 
-export type StartupProfile = 'standard' | 'lite';
-
-export type BuildMilestoneId = 'engine' | 'world' | 'rides' | 'launch';
-
-export interface BuildStageProgress {
-  step: number;
-  total: number;
-  percent: number;
-  milestone: BuildMilestoneId;
-  label: string;
-  detail: string;
-  profile: StartupProfile;
-}
+export { BUILD_MILESTONES, type BuildMilestoneId, type BuildStageProgress, type StartupProfile };
 
 export interface WebGLRendererInitResult {
   renderer: THREE.WebGLRenderer;
@@ -20,13 +14,6 @@ export interface WebGLRendererInitResult {
   resolvedProfile: StartupProfile;
   autoFallbackReason: string | null;
 }
-
-export const BUILD_MILESTONES: { id: BuildMilestoneId; label: string }[] = [
-  { id: 'engine', label: 'Engine' },
-  { id: 'world', label: 'Park Grounds' },
-  { id: 'rides', label: 'Mythic Rides' },
-  { id: 'launch', label: 'First Frame' },
-];
 
 /**
  * Safely probes the active WebGL renderer string to detect software rasterizers

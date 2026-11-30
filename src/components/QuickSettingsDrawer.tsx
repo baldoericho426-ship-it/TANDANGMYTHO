@@ -6,6 +6,9 @@ import {
   KEYBOARD_SHORTCUTS,
   LIGHTING_MOODS,
   type LightingMood,
+  RENDER_QUALITY_PRESETS,
+  type RenderMetricsSnapshot,
+  type RenderQualityPreset,
   type SavedViewpoint,
   WEATHER_OPTIONS,
 } from '../utils/uiState';
@@ -38,8 +41,11 @@ interface QuickSettingsDrawerProps {
   onDeleteViewpoint: (id: string) => void;
 
   // Granular Graphics, Crowd & HUD Display
-  ecoQuality: boolean;
-  onToggleQuality: () => void;
+  qualityPreset: RenderQualityPreset;
+  onSelectQualityPreset: (preset: RenderQualityPreset) => void;
+  smart4kBoost: boolean;
+  onToggleSmart4kBoost: () => void;
+  renderMetrics: RenderMetricsSnapshot | null;
   shadowsEnabled: boolean;
   onToggleShadows: () => void;
   crowdVisible: boolean;
@@ -134,8 +140,11 @@ export function QuickSettingsDrawer({
   onSaveCurrentView,
   onJumpToViewpoint,
   onDeleteViewpoint,
-  ecoQuality,
-  onToggleQuality,
+  qualityPreset,
+  onSelectQualityPreset,
+  smart4kBoost,
+  onToggleSmart4kBoost,
+  renderMetrics,
   shadowsEnabled,
   onToggleShadows,
   crowdVisible,
@@ -166,7 +175,13 @@ export function QuickSettingsDrawer({
     0,
     WEATHER_OPTIONS.findIndex((w) => w.id === weather)
   );
+  const qualityIdx = Math.max(
+    0,
+    RENDER_QUALITY_PRESETS.findIndex((q) => q.id === qualityPreset)
+  );
   const activeMoodMeta = LIGHTING_MOODS[lightingIdx] || LIGHTING_MOODS[0];
+  const activeQualityMeta = RENDER_QUALITY_PRESETS[qualityIdx] || RENDER_QUALITY_PRESETS[1];
+  const isEco = qualityPreset === 'eco';
 
   const handleSaveView = () => {
     const label = viewpointName.trim() || `Viewpoint ${savedViewpoints.length + 1}`;
@@ -593,39 +608,104 @@ export function QuickSettingsDrawer({
 
           {activeTab === 'display' && (
             <>
-              {/* Render Quality Preset */}
-              <section className="space-y-2">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C6B7A9]">
-                  Render Quality
-                </h3>
-                <div className="grid grid-cols-2 p-1 rounded-lg bg-[#160D17] border border-[#D4AF37]/20">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (ecoQuality) onToggleQuality();
-                    }}
-                    className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                      !ecoQuality
-                        ? 'bg-[#4A1426] text-[#F2D28B] border border-[#D4AF37]/50'
-                        : 'text-[#C6B7A9] hover:text-[#FAF3E3] border border-transparent'
-                    }`}
-                  >
-                    High Fidelity
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!ecoQuality) onToggleQuality();
-                    }}
-                    className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                      ecoQuality
-                        ? 'bg-[#4A1426] text-[#F2D28B] border border-[#D4AF37]/50'
-                        : 'text-[#C6B7A9] hover:text-[#FAF3E3] border border-transparent'
-                    }`}
-                  >
-                    Eco Performance
-                  </button>
+              {/* Render Quality Preset (Eco / High / Ultra 4K) */}
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C6B7A9]">
+                    Render Quality
+                  </h3>
+                  <span className="text-xs text-[#F2D28B] font-medium whitespace-nowrap">
+                    {activeQualityMeta.label}
+                  </span>
                 </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Render quality preset"
+                  className="relative grid grid-cols-3 p-1 rounded-lg bg-[#160D17] border border-[#D4AF37]/20"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-md bg-[#4A1426] border border-[#D4AF37]/50 transition-transform duration-200 ease-butter"
+                    style={{ transform: `translateX(${qualityIdx * 100}%)` }}
+                  />
+                  {RENDER_QUALITY_PRESETS.map((preset) => {
+                    const active = preset.id === qualityPreset;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => onSelectQualityPreset(preset.id)}
+                        className={`relative z-10 h-8 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          active ? 'text-[#F2D28B]' : 'text-[#C6B7A9] hover:text-[#FAF3E3]'
+                        }`}
+                      >
+                        {preset.short}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#C6B7A9] leading-relaxed">
+                  {activeQualityMeta.description}
+                </p>
+
+                {/* Smart 4K Boost Toggle (Default ON in Ultra 4K) */}
+                {qualityPreset === 'ultra' && (
+                  <ToggleRow
+                    label="Smart 4K Boost"
+                    description="Steady 4K UHD with 2048px 30Hz hero shadows, staggered ambient updates & calm FPS guard"
+                    checked={smart4kBoost}
+                    onChange={onToggleSmart4kBoost}
+                  />
+                )}
+
+                {/* Live Factual WebGL Output Resolution Readout */}
+                {renderMetrics && (
+                  <div className="pt-2 border-t border-[#D4AF37]/16 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#C6B7A9]">Live Output</span>
+                      <span className="font-mono text-xs text-[#FAF3E3] tabular-nums whitespace-nowrap">
+                        {renderMetrics.width} &times; {renderMetrics.height}
+                        <span className="text-[#D4AF37]/70 mx-1.5" aria-hidden="true">
+                          &middot;
+                        </span>
+                        {renderMetrics.pixelRatio.toFixed(2)}&times;
+                        <span className="text-[#D4AF37]/70 mx-1.5" aria-hidden="true">
+                          &middot;
+                        </span>
+                        <span className="text-[#F2D28B]">{renderMetrics.tierLabel}</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#C6B7A9]">
+                      <span className="font-mono tabular-nums">
+                        {renderMetrics.shadowsActive
+                          ? `Shadows ${renderMetrics.shadowSize}px`
+                          : 'Shadows Off'}
+                        <span className="mx-1.5 text-[#D4AF37]/50" aria-hidden="true">
+                          &middot;
+                        </span>
+                        {renderMetrics.maxAnisotropy}&times; AF
+                      </span>
+                      <span className="whitespace-nowrap">
+                        {qualityPreset === 'ultra'
+                          ? smart4kBoost
+                            ? renderMetrics.isMotionScaled
+                              ? 'Smart 4K · QHD+ Guard'
+                              : 'Smart 4K · Steady'
+                            : 'Locked 4K (Max)'
+                          : qualityPreset === 'eco'
+                            ? 'Battery / FPS Saver'
+                            : 'Auto Resolution Scale'}
+                      </span>
+                    </div>
+                    {renderMetrics.isSoftwareGl && qualityPreset === 'ultra' && (
+                      <p className="text-[11px] text-[#F2D28B]/90 leading-snug pt-0.5">
+                        Software WebGL detected &mdash; pixel scale stays clamped at 1.00&times; for stability.
+                      </p>
+                    )}
+                  </div>
+                )}
               </section>
 
               {/* Granular Scene Toggles */}
@@ -637,12 +717,16 @@ export function QuickSettingsDrawer({
                   <ToggleRow
                     label="Real-Time Shadows"
                     description={
-                      ecoQuality
+                      isEco
                         ? 'Disabled while Eco Performance is active'
-                        : 'Directional sunlight and structural shadows'
+                        : qualityPreset === 'ultra'
+                          ? smart4kBoost
+                            ? 'Crisp 2048px 30Hz hero shadows (Smart 4K)'
+                            : 'Maximum 60Hz directional sunlight shadows'
+                          : 'Directional sunlight and structural shadows'
                     }
-                    checked={!ecoQuality && shadowsEnabled}
-                    disabled={ecoQuality}
+                    checked={!isEco && shadowsEnabled}
+                    disabled={isEco}
                     onChange={onToggleShadows}
                   />
                   <ToggleRow
@@ -654,12 +738,12 @@ export function QuickSettingsDrawer({
                   <ToggleRow
                     label="Atmospheric Glows"
                     description={
-                      ecoQuality
+                      isEco
                         ? 'Disabled while Eco Performance is active'
                         : 'Lantern halos and glowing accent sprites'
                     }
-                    checked={!ecoQuality && glowsVisible}
-                    disabled={ecoQuality}
+                    checked={!isEco && glowsVisible}
+                    disabled={isEco}
                     onChange={onToggleGlows}
                   />
                 </div>

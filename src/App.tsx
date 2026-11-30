@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BottomCommandDock } from './components/BottomCommandDock';
-import { FeastMenuModal } from './components/FeastMenuModal';
-import { ParkGuideModal } from './components/ParkGuideModal';
 import { ParkLoadingOverlay } from './components/ParkLoadingOverlay';
-import { QuickSearchPalette } from './components/QuickSearchPalette';
-import { QuickSettingsDrawer } from './components/QuickSettingsDrawer';
-import { TicketBoothModal } from './components/TicketBoothModal';
 import { VirtualThumbstick } from './components/VirtualThumbstick';
 import { FeastViewpoint } from './data/feastMenuData';
 import {
@@ -21,14 +16,36 @@ import { IssuedParkPass } from './data/ticketBoothData';
 import type { NearbyInteractable, PlayerHudSnapshot } from './scene/PlayerController';
 import type { TandangMythosEngine } from './scene/TandangMythosEngine';
 import type { WeatherState } from './scene/WindWeatherSystem';
-import type { BuildStageProgress, StartupProfile } from './scene/webglStartup';
+import {
+  type BuildStageProgress,
+  getInitialStartupProfile,
+  type StartupProfile,
+} from './utils/startupState';
 import {
   type ControlDrawerTab,
   type LightingMood,
   loadSavedViewpoints,
   persistSavedViewpoints,
+  type RenderMetricsSnapshot,
+  type RenderQualityPreset,
   type SavedViewpoint,
 } from './utils/uiState';
+
+const FeastMenuModal = lazy(() =>
+  import('./components/FeastMenuModal').then((m) => ({ default: m.FeastMenuModal }))
+);
+const ParkGuideModal = lazy(() =>
+  import('./components/ParkGuideModal').then((m) => ({ default: m.ParkGuideModal }))
+);
+const QuickSearchPalette = lazy(() =>
+  import('./components/QuickSearchPalette').then((m) => ({ default: m.QuickSearchPalette }))
+);
+const QuickSettingsDrawer = lazy(() =>
+  import('./components/QuickSettingsDrawer').then((m) => ({ default: m.QuickSettingsDrawer }))
+);
+const TicketBoothModal = lazy(() =>
+  import('./components/TicketBoothModal').then((m) => ({ default: m.TicketBoothModal }))
+);
 
 function stopToLoreCard(index: number): LoreCardState {
   const stop = TOUR_STOPS[index] || TOUR_STOPS[0];
@@ -66,28 +83,29 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
-  const [startupProfile, setStartupProfile] = useState<StartupProfile>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('startup') === 'lite' ? 'lite' : 'standard';
-    } catch {
-      return 'standard';
-    }
-  });
+  const [startupProfile, setStartupProfile] = useState<StartupProfile>(() =>
+    getInitialStartupProfile()
+  );
   const [bootAttempt, setBootAttempt] = useState(0);
   const [showLiteShortcut, setShowLiteShortcut] = useState(false);
   const [autoFallbackReason, setAutoFallbackReason] = useState<string | null>(null);
   const [fallbackBannerDismissed, setFallbackBannerDismissed] = useState(false);
   const autoFallbackTriggeredRef = useRef(false);
-  const [buildProgress, setBuildProgress] = useState<BuildStageProgress>(() => ({
-    step: 1,
-    total: 8,
-    percent: 10,
-    milestone: 'engine',
-    label: 'Loading 3D park engine',
-    detail: 'Streaming Three.js renderer and San Pedro scene builders',
-    profile: 'standard',
-  }));
+  const [buildProgress, setBuildProgress] = useState<BuildStageProgress>(() => {
+    const initialProfile = getInitialStartupProfile();
+    return {
+      step: 1,
+      total: 8,
+      percent: 10,
+      milestone: 'engine',
+      label: 'Loading 3D park engine',
+      detail:
+        initialProfile === 'lite'
+          ? 'Preparing Lighter Startup modules for smoother WebGL launch'
+          : 'Streaming Three.js renderer and San Pedro scene builders',
+      profile: initialProfile,
+    };
+  });
 
   const [mode, setMode] = useState<NavMode>('scroll');
   const [povRide, setPovRide] = useState<RideId>('bakunawa');
@@ -100,8 +118,12 @@ export default function App() {
   const [lightingMood, setLightingMood] = useState<LightingMood>('twilight');
   const [weather, setWeather] = useState<WeatherState>('calm');
   const [audioOn, setAudioOn] = useState(false);
-  const [ecoQuality, setEcoQuality] = useState(false);
-  const [shadowsEnabled, setShadowsEnabled] = useState(true);
+  const [qualityPreset, setQualityPreset] = useState<RenderQualityPreset>(() =>
+    getInitialStartupProfile() === 'lite' ? 'eco' : 'ultra'
+  );
+  const [smart4kBoost, setSmart4kBoost] = useState(true);
+  const [renderMetrics, setRenderMetrics] = useState<RenderMetricsSnapshot | null>(null);
+  const [shadowsEnabled, setShadowsEnabled] = useState(() => getInitialStartupProfile() !== 'lite');
   const [crowdVisible, setCrowdVisible] = useState(true);
   const [glowsVisible, setGlowsVisible] = useState(true);
 
@@ -250,10 +272,21 @@ export default function App() {
     });
   }, []);
 
-  const handleToggleQuality = useCallback(() => {
-    setEcoQuality((prev) => {
+  const handleSelectQualityPreset = useCallback((nextPreset: RenderQualityPreset) => {
+    setQualityPreset(nextPreset);
+    if (nextPreset === 'ultra') {
+      setShadowsEnabled(true);
+      setFallbackBannerDismissed(true);
+    } else if (nextPreset === 'high') {
+      setFallbackBannerDismissed(true);
+    }
+    engineRef.current?.setQualityPreset(nextPreset, true);
+  }, []);
+
+  const handleToggleSmart4kBoost = useCallback(() => {
+    setSmart4kBoost((prev) => {
       const next = !prev;
-      engineRef.current?.setEcoQuality(next);
+      engineRef.current?.setSmart4kBoost(next);
       return next;
     });
   }, []);
@@ -426,11 +459,12 @@ export default function App() {
     if (nextProfile === 'standard') {
       autoFallbackTriggeredRef.current = false;
       setAutoFallbackReason(null);
-      setEcoQuality(false);
+      setQualityPreset('ultra');
+      setSmart4kBoost(true);
       setShadowsEnabled(true);
     } else {
       autoFallbackTriggeredRef.current = true;
-      setEcoQuality(true);
+      setQualityPreset('eco');
       setShadowsEnabled(false);
     }
     setFallbackBannerDismissed(false);
@@ -481,7 +515,7 @@ export default function App() {
         setAutoFallbackReason(
           'Standard WebGL startup took too long — automatically switched to Lighter Startup.'
         );
-        setEcoQuality(true);
+        setQualityPreset('eco');
         setShadowsEnabled(false);
         setStartupProfile('lite');
         setBootAttempt((prev) => prev + 1);
@@ -498,7 +532,7 @@ export default function App() {
         setAutoFallbackReason(
           'Your browser or GPU struggled with Standard WebGL — automatically switched to Lighter Startup.'
         );
-        setEcoQuality(true);
+        setQualityPreset('eco');
         setShadowsEnabled(false);
         setStartupProfile('lite');
         setBootAttempt((prev) => prev + 1);
@@ -547,8 +581,20 @@ export default function App() {
               if (cancelled) return;
               setAutoFallbackReason(reason);
               if (resolvedProfile === 'lite') {
-                setEcoQuality(true);
+                setQualityPreset('eco');
                 setShadowsEnabled(false);
+              }
+            },
+            onAdaptiveEco: (reason) => {
+              if (cancelled) return;
+              setQualityPreset('eco');
+              setShadowsEnabled(false);
+              setAutoFallbackReason(reason);
+              setFallbackBannerDismissed(false);
+            },
+            onRenderMetrics: (metrics) => {
+              if (!cancelled) {
+                setRenderMetrics(metrics);
               }
             },
             onReady: () => {
@@ -1166,98 +1212,107 @@ export default function App() {
         )}
       </div>
 
-      {/* Slide-Out Right Control Drawer (Desktop) / Bottom Sheet (Mobile) */}
-      <QuickSettingsDrawer
-        open={controlsOpen}
-        activeTab={controlsTab}
-        onSelectTab={setControlsTab}
-        onClose={() => setControlsOpen(false)}
-        lightingMood={lightingMood}
-        onSelectLightingMood={handleSelectLightingMood}
-        weather={weather}
-        onSelectWeather={handleSelectWeather}
-        audioOn={audioOn}
-        onToggleAudio={handleToggleAudio}
-        cameraFov={cameraFov}
-        onChangeCameraFov={handleChangeCameraFov}
-        cameraSpeed={cameraSpeed}
-        onChangeCameraSpeed={handleChangeCameraSpeed}
-        autoOrbit={autoOrbit}
-        onToggleOrbit={handleToggleOrbit}
-        onResetOverview={() => {
-          setControlsOpen(false);
-          handleSelectStop(0);
-        }}
-        savedViewpoints={savedViewpoints}
-        onSaveCurrentView={handleSaveCurrentView}
-        onJumpToViewpoint={handleJumpToViewpoint}
-        onDeleteViewpoint={handleDeleteViewpoint}
-        ecoQuality={ecoQuality}
-        onToggleQuality={handleToggleQuality}
-        shadowsEnabled={shadowsEnabled}
-        onToggleShadows={handleToggleShadows}
-        crowdVisible={crowdVisible}
-        onToggleCrowd={handleToggleCrowd}
-        glowsVisible={glowsVisible}
-        onToggleGlows={handleToggleGlows}
-        pinsOn={pinsOn}
-        onTogglePins={handleTogglePins}
-        vignetteOn={vignetteOn}
-        onToggleVignette={() => setVignetteOn((prev) => !prev)}
-        showFps={showFps}
-        onToggleShowFps={() => setShowFps((prev) => !prev)}
-        showWalkHints={showWalkHints}
-        onToggleShowWalkHints={() => setShowWalkHints((prev) => !prev)}
-        activePass={activePass}
-        onOpenTicketBooth={handleOpenTicketBooth}
-        onOpenFeastMenu={handleOpenFeastMenu}
-        onOpenGuide={() => handleOpenGuide('map')}
-        onToggleZenMode={handleToggleZenMode}
-      />
+      {/* Lazy-Loaded Offscreen Drawers, Command Palette & Modals (excluded from initial launch JS) */}
+      <Suspense fallback={null}>
+        {controlsOpen && (
+          <QuickSettingsDrawer
+            open={controlsOpen}
+            activeTab={controlsTab}
+            onSelectTab={setControlsTab}
+            onClose={() => setControlsOpen(false)}
+            lightingMood={lightingMood}
+            onSelectLightingMood={handleSelectLightingMood}
+            weather={weather}
+            onSelectWeather={handleSelectWeather}
+            audioOn={audioOn}
+            onToggleAudio={handleToggleAudio}
+            cameraFov={cameraFov}
+            onChangeCameraFov={handleChangeCameraFov}
+            cameraSpeed={cameraSpeed}
+            onChangeCameraSpeed={handleChangeCameraSpeed}
+            autoOrbit={autoOrbit}
+            onToggleOrbit={handleToggleOrbit}
+            onResetOverview={() => {
+              setControlsOpen(false);
+              handleSelectStop(0);
+            }}
+            savedViewpoints={savedViewpoints}
+            onSaveCurrentView={handleSaveCurrentView}
+            onJumpToViewpoint={handleJumpToViewpoint}
+            onDeleteViewpoint={handleDeleteViewpoint}
+            qualityPreset={qualityPreset}
+            onSelectQualityPreset={handleSelectQualityPreset}
+            smart4kBoost={smart4kBoost}
+            onToggleSmart4kBoost={handleToggleSmart4kBoost}
+            renderMetrics={renderMetrics}
+            shadowsEnabled={shadowsEnabled}
+            onToggleShadows={handleToggleShadows}
+            crowdVisible={crowdVisible}
+            onToggleCrowd={handleToggleCrowd}
+            glowsVisible={glowsVisible}
+            onToggleGlows={handleToggleGlows}
+            pinsOn={pinsOn}
+            onTogglePins={handleTogglePins}
+            vignetteOn={vignetteOn}
+            onToggleVignette={() => setVignetteOn((prev) => !prev)}
+            showFps={showFps}
+            onToggleShowFps={() => setShowFps((prev) => !prev)}
+            showWalkHints={showWalkHints}
+            onToggleShowWalkHints={() => setShowWalkHints((prev) => !prev)}
+            activePass={activePass}
+            onOpenTicketBooth={handleOpenTicketBooth}
+            onOpenFeastMenu={handleOpenFeastMenu}
+            onOpenGuide={() => handleOpenGuide('map')}
+            onToggleZenMode={handleToggleZenMode}
+          />
+        )}
 
-      {/* Quick Search & Instant Jump Command Palette */}
-      <QuickSearchPalette
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onFlyToNode={handleFlyToNode}
-        onSelectStop={handleSelectStop}
-        onEnterPov={handleEnterPov}
-        onFocusFeastViewpoint={handleFocusFeastViewpoint}
-      />
+        {searchOpen && (
+          <QuickSearchPalette
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            onFlyToNode={handleFlyToNode}
+            onSelectStop={handleSelectStop}
+            onEnterPov={handleEnterPov}
+            onFocusFeastViewpoint={handleFocusFeastViewpoint}
+          />
+        )}
 
+        {guideOpen && (
+          <ParkGuideModal
+            open={guideOpen}
+            activeTab={guideTab}
+            selectedMapId={selectedMapId}
+            nearestMapId={nearestMapId}
+            onClose={() => setGuideOpen(false)}
+            onTabChange={setGuideTab}
+            onSelectMapNode={setSelectedMapId}
+            onFlyToNode={handleFlyToNode}
+            onEnterPov={handleEnterPov}
+            onOpenFeastMenu={handleOpenFeastMenu}
+            onOpenTicketBooth={handleOpenTicketBooth}
+          />
+        )}
 
+        {feastOpen && (
+          <FeastMenuModal
+            open={feastOpen}
+            onClose={() => setFeastOpen(false)}
+            onFocusViewpoint={handleFocusFeastViewpoint}
+          />
+        )}
 
-      {/* 4-Tab Park Guide & Interactive Sunrise Hub-and-Spoke Map Modal */}
-      <ParkGuideModal
-        open={guideOpen}
-        activeTab={guideTab}
-        selectedMapId={selectedMapId}
-        nearestMapId={nearestMapId}
-        onClose={() => setGuideOpen(false)}
-        onTabChange={setGuideTab}
-        onSelectMapNode={setSelectedMapId}
-        onFlyToNode={handleFlyToNode}
-        onEnterPov={handleEnterPov}
-        onOpenFeastMenu={handleOpenFeastMenu}
-        onOpenTicketBooth={handleOpenTicketBooth}
-      />
-
-      {/* Dap-ay Feast Hall Menu Modal */}
-      <FeastMenuModal
-        open={feastOpen}
-        onClose={() => setFeastOpen(false)}
-        onFocusViewpoint={handleFocusFeastViewpoint}
-      />
-
-      {/* Takilya Ticket Booth Modal */}
-      <TicketBoothModal
-        open={ticketOpen}
-        activePass={activePass}
-        onClose={() => setTicketOpen(false)}
-        onIssuePass={handleIssuePass}
-        onEnterPark={handleEnterParkThroughGate}
-        onInspectBooth={handleInspectTicketBooth}
-      />
+        {ticketOpen && (
+          <TicketBoothModal
+            open={ticketOpen}
+            activePass={activePass}
+            onClose={() => setTicketOpen(false)}
+            onIssuePass={handleIssuePass}
+            onEnterPark={handleEnterParkThroughGate}
+            onInspectBooth={handleInspectTicketBooth}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

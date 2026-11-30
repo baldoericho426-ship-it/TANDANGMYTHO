@@ -14,6 +14,108 @@ export type LightingMood = 'twilight' | 'golden' | 'starlight';
 
 export type ControlDrawerTab = 'scene' | 'camera' | 'display' | 'shortcuts';
 
+export type RenderQualityPreset = 'eco' | 'high' | 'ultra';
+
+export interface RenderQualityPresetMeta {
+  id: RenderQualityPreset;
+  label: string;
+  short: string;
+  description: string;
+}
+
+export const RENDER_QUALITY_PRESETS: RenderQualityPresetMeta[] = [
+  {
+    id: 'eco',
+    label: 'Eco Performance',
+    short: 'Eco',
+    description: 'Lighter pixel scale, shadows off, and reduced crowd & ambient load for maximum FPS.',
+  },
+  {
+    id: 'high',
+    label: 'High Fidelity',
+    short: 'High',
+    description: 'Balanced HiDPI clarity, dynamic resolution scaling, and 1024px real-time shadows.',
+  },
+  {
+    id: 'ultra',
+    label: 'Ultra 4K',
+    short: 'Ultra 4K',
+    description: 'Supersampling up to 4K UHD, crisp high-res shadows, and full GPU texture filtering.',
+  },
+];
+
+export interface RenderMetricsSnapshot {
+  width: number;
+  height: number;
+  pixelRatio: number;
+  tierLabel: string;
+  shadowSize: number;
+  shadowsActive: boolean;
+  maxAnisotropy: number;
+  preset: RenderQualityPreset;
+  smart4k: boolean;
+  isMotionScaled: boolean;
+  isSoftwareGl: boolean;
+}
+
+/**
+ * Computes a safe supersampling pixel ratio targeting up to true 4K UHD (3840x2160)
+ * while strictly respecting the active WebGL GPU framebuffer limits and aspect ratio.
+ */
+export function computeUltraPixelRatio(
+  viewW: number,
+  viewH: number,
+  nativeDpr: number,
+  maxGpuBufferDim: number,
+  isSoftwareGl: boolean
+): number {
+  if (isSoftwareGl) {
+    return 1.0;
+  }
+  const safeW = Math.max(1, viewW);
+  const safeH = Math.max(1, viewH);
+  const safeGpuCap = Math.max(1024, Math.min(4096, maxGpuBufferDim || 4096));
+
+  // Target true 4K UHD envelope (3840x2160) respecting landscape or portrait orientation
+  const longSide = Math.max(safeW, safeH);
+  const shortSide = Math.min(safeW, safeH);
+  const targetFor4KLong = 3840 / longSide;
+  const targetFor4KShort = 2160 / shortSide;
+  const targetFor4K = Math.min(targetFor4KLong, targetFor4KShort);
+
+  // Never exceed the hardware WebGL renderbuffer/viewport limit on either axis
+  const gpuSafeCap = Math.min(safeGpuCap / safeW, safeGpuCap / safeH);
+
+  // Allow supersampling above native DPR up to 4K (capped at 3.0x DPR to prevent runaway buffers on tiny panes)
+  const desired = Math.max(nativeDpr || 1, targetFor4K);
+  const clamped = Math.min(desired, gpuSafeCap, 3.0);
+  return Math.max(1.0, Math.floor(clamped * 100) / 100);
+}
+
+/**
+ * Computes the crisp motion-adaptive pixel ratio for Smart 4K Boost (~72% linear scale
+ * cuts GPU fragment fill roughly in half during fast camera movement while staying QHD-crisp,
+ * then settles back to full 4K UHD when motion pauses).
+ */
+export function computeSmart4kMotionRatio(ultraDpr: number, factor = 0.72): number {
+  const safeUltra = Math.max(1.0, ultraDpr);
+  const scaled = Math.floor(safeUltra * factor * 100) / 100;
+  return Math.max(Math.min(1.0, safeUltra), Math.min(safeUltra, scaled));
+}
+
+/**
+ * Maps real WebGL drawing-buffer dimensions to an accurate display resolution label.
+ */
+export function classifyResolutionTier(width: number, height: number): string {
+  const longEdge = Math.max(width, height);
+  const shortEdge = Math.min(width, height);
+  if (longEdge >= 3600 || shortEdge >= 2050) return '4K UHD';
+  if (longEdge >= 2450 || shortEdge >= 1380) return '1440p QHD';
+  if (longEdge >= 1820 || shortEdge >= 1020) return '1080p Full HD';
+  if (longEdge >= 1200 || shortEdge >= 680) return '720p HD';
+  return 'SD';
+}
+
 export interface LightingMoodMeta {
   id: LightingMood;
   label: string;

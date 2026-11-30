@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  computeSmart4kMotionRatio,
+  computeUltraPixelRatio,
+  type RenderQualityPreset,
+} from '../utils/uiState';
 
 /**
  * Recursively marks an Object3D and its descendants as dynamic/unbatchable
@@ -269,13 +274,15 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     if (!isBatchableMaterial(mesh.material)) return;
 
     const isEcoDetail = hasEcoDetailAncestor(mesh);
+    // Keep shadows focused on hero structures, rides, towers, and trees — skip tiny ornamental detail props
+    const effectiveCastShadow = isEcoDetail ? false : mesh.castShadow;
     const hasColor = Boolean(mesh.geometry.attributes.color);
-    const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}|${isEcoDetail ? 1 : 0}`;
+    const key = `${mesh.material.uuid}|${effectiveCastShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}|${isEcoDetail ? 1 : 0}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
         material: mesh.material,
-        castShadow: mesh.castShadow,
+        castShadow: effectiveCastShadow,
         receiveShadow: mesh.receiveShadow,
         renderOrder: mesh.renderOrder,
         hasColor,
@@ -601,7 +608,14 @@ export class DynamicPointLightPool {
   }
 
   public setEco(eco: boolean) {
-    this.activeSlotCount = eco ? Math.min(4, this.slots.length) : Math.min(this.maxSlots, this.slots.length);
+    this.setQualityPreset(eco ? 'eco' : 'high');
+  }
+
+  public setQualityPreset(preset: RenderQualityPreset) {
+    this.activeSlotCount =
+      preset === 'eco'
+        ? Math.min(2, this.slots.length)
+        : Math.min(this.maxSlots, this.slots.length);
   }
 
   public update(focusPos: THREE.Vector3, dt = 0.064) {
@@ -719,77 +733,221 @@ export class DynamicPointLightPool {
 }
 
 /**
- * Smooth hysteresis-guarded Dynamic Resolution Controller.
- * Keeps crisp visuals in High mode (up to 1.5x DPR — 44% fewer shaded pixels than 2.0x
- * while looking virtually identical on HiDPI screens) and steps gently down if FPS dips.
+ * Zero-blink Dynamic Resolution Controller with 3 quality tiers + Smart 4K Boost:
+ * - eco:   0.72x–1.00x DPR with adaptive FPS protection
+ * - high:  0.75x–1.35x DPR with calm hysteresis & sustained-low-FPS governor
+ * - ultra (Smart 4K ON):  rock-steady 4K UHD (3840x2160) with ZERO mid-motion canvas resizes
+ *                         (eliminates WebGL swapchain clear flashes). Only steps gently toward QHD+
+ *                         after 3+ full seconds of sustained <34 FPS, and always executes before render().
+ * - ultra (Smart 4K OFF): 100% locked 4K UHD with zero auto-scaling ever.
  */
 export class DynamicResolutionController {
   private renderer: THREE.WebGLRenderer;
   private isSoftwareGl: boolean;
-  private eco = false;
+  private preset: RenderQualityPreset = 'high';
+  private smart4k = true;
   private currentDpr = 1;
-  private maxDpr = 1.5;
-  private minDpr = 0.95;
+  private maxDpr = 1.35;
+  private minDpr = 0.75;
+  private smart4kFloorDpr = 1.44;
+  private isCameraMoving = false;
+  private lastMotionMs = 0;
+  private viewW = 1280;
+  private viewH = 720;
+  private maxGpuBufferDim = 4096;
 
   private windowStart = performance.now();
   private windowFrames = 0;
+  private lowStreak = 0;
   private recoveryStreak = 0;
+  private lowFpsFloorStreak = 0;
+  private onSustainedLowFps?: () => void;
+  private onMetricsChange?: () => void;
 
-  constructor(renderer: THREE.WebGLRenderer, isSoftwareGl: boolean) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    isSoftwareGl: boolean,
+    onSustainedLowFps?: () => void,
+    onMetricsChange?: () => void,
+    initialW?: number,
+    initialH?: number
+  ) {
     this.renderer = renderer;
     this.isSoftwareGl = isSoftwareGl;
+    this.onSustainedLowFps = onSustainedLowFps;
+    this.onMetricsChange = onMetricsChange;
+    this.viewW = Math.max(1, initialW || window.innerWidth || 1280);
+    this.viewH = Math.max(1, initialH || window.innerHeight || 720);
+    this.maxGpuBufferDim = this.queryMaxGpuBufferDim();
     this.recomputeBounds();
-    this.applyPixelRatio(this.maxDpr);
+    this.applyPixelRatio(this.maxDpr, true);
+  }
+
+  private queryMaxGpuBufferDim(): number {
+    try {
+      const gl = this.renderer.getContext();
+      if (!gl) return 4096;
+      const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || 4096;
+      const vpDims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | number[] | null;
+      const maxVp = vpDims && vpDims.length >= 2 ? Math.min(Number(vpDims[0]), Number(vpDims[1])) : 4096;
+      return Math.max(1024, Math.min(4096, maxRb, maxVp));
+    } catch {
+      return 4096;
+    }
   }
 
   private recomputeBounds() {
     if (this.isSoftwareGl) {
       this.maxDpr = 1.0;
       this.minDpr = 1.0;
+      this.smart4kFloorDpr = 1.0;
       return;
     }
     const nativeDpr = window.devicePixelRatio || 1;
-    if (this.eco) {
+    if (this.preset === 'eco') {
       this.maxDpr = Math.min(nativeDpr, 1.0);
-      this.minDpr = Math.min(this.maxDpr, 0.78);
+      this.minDpr = Math.min(this.maxDpr, 0.72);
+    } else if (this.preset === 'ultra') {
+      const ultraDpr = computeUltraPixelRatio(
+        this.viewW,
+        this.viewH,
+        nativeDpr,
+        this.maxGpuBufferDim,
+        this.isSoftwareGl
+      );
+      this.maxDpr = ultraDpr;
+      this.smart4kFloorDpr = computeSmart4kMotionRatio(ultraDpr, 0.72);
+      this.minDpr = this.smart4k ? this.smart4kFloorDpr : ultraDpr;
     } else {
-      // High mode renders up to 1.75x DPR for razor-sharp HiDPI clarity, stepping smoothly down only if FPS < 53
-      this.maxDpr = Math.min(nativeDpr, 1.75);
-      this.minDpr = Math.min(this.maxDpr, 0.9);
+      // High mode renders up to 1.35x DPR for crisp clarity at lower GPU fill cost than 1.75-2.0x
+      this.maxDpr = Math.min(nativeDpr, 1.35);
+      this.minDpr = Math.min(this.maxDpr, 0.75);
     }
   }
 
-  private applyPixelRatio(next: number) {
+  private applyPixelRatio(next: number, forceResize = false) {
     const clamped = Math.round(THREE.MathUtils.clamp(next, this.minDpr, this.maxDpr) * 100) / 100;
-    if (Math.abs(clamped - this.currentDpr) < 0.02) return;
+    if (!forceResize && Math.abs(clamped - this.currentDpr) < 0.04) return;
     this.currentDpr = clamped;
     this.renderer.setPixelRatio(this.currentDpr);
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.setSize(this.viewW, this.viewH, false);
+    this.onMetricsChange?.();
   }
 
   public setEco(eco: boolean) {
-    this.eco = eco;
+    this.setQualityPreset(eco ? 'eco' : 'high');
+  }
+
+  public setSmart4k(enabled: boolean) {
+    if (this.smart4k === enabled) return;
+    this.smart4k = enabled;
+    this.recomputeBounds();
+    this.lowStreak = 0;
+    this.recoveryStreak = 0;
+    if (this.preset === 'ultra') {
+      this.windowFrames = 0;
+      this.windowStart = performance.now();
+      this.applyPixelRatio(this.maxDpr, true);
+    }
+  }
+
+  public isSmart4kEnabled(): boolean {
+    return this.smart4k;
+  }
+
+  public setQualityPreset(
+    preset: RenderQualityPreset,
+    viewW?: number,
+    viewH?: number,
+    smart4k?: boolean
+  ) {
+    this.preset = preset;
+    if (typeof smart4k === 'boolean') {
+      this.smart4k = smart4k;
+    }
+    if (viewW && viewH) {
+      this.viewW = Math.max(1, viewW);
+      this.viewH = Math.max(1, viewH);
+    }
     this.recomputeBounds();
     this.windowFrames = 0;
     this.windowStart = performance.now();
+    this.lowStreak = 0;
     this.recoveryStreak = 0;
+    this.lowFpsFloorStreak = 0;
     this.currentDpr = -1;
-    this.applyPixelRatio(this.maxDpr);
+    this.applyPixelRatio(this.maxDpr, true);
   }
 
-  public handleResize() {
+  public handleResize(viewW?: number, viewH?: number) {
+    this.viewW = Math.max(1, viewW || window.innerWidth || this.viewW);
+    this.viewH = Math.max(1, viewH || window.innerHeight || this.viewH);
     this.recomputeBounds();
-    const target = THREE.MathUtils.clamp(this.currentDpr, this.minDpr, this.maxDpr);
-    this.currentDpr = target;
-    this.renderer.setPixelRatio(this.currentDpr);
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const target =
+      this.preset === 'ultra' && !this.smart4k
+        ? this.maxDpr
+        : THREE.MathUtils.clamp(this.currentDpr, this.minDpr, this.maxDpr);
+    this.applyPixelRatio(target, true);
   }
 
+  /**
+   * Tracks whether the camera is actively moving WITHOUT ever resizing the WebGL canvas,
+   * allowing invisible shadow-map pacing relaxation during fast drags with zero flicker.
+   */
+  public notifyCameraMotion(motionIntensity: number, now: number): boolean {
+    if (motionIntensity > 0.02) {
+      this.lastMotionMs = now;
+      this.isCameraMoving = true;
+    } else if (this.isCameraMoving && now - this.lastMotionMs >= 180) {
+      this.isCameraMoving = false;
+    }
+    return this.isCameraMoving;
+  }
+
+  public getDrawingBufferMetrics(): {
+    width: number;
+    height: number;
+    pixelRatio: number;
+    isMotionScaled: boolean;
+  } {
+    const isGuardedDown =
+      this.preset === 'ultra' && this.smart4k && this.currentDpr < this.maxDpr - 0.03;
+    try {
+      const gl = this.renderer.getContext();
+      if (gl && gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0) {
+        return {
+          width: gl.drawingBufferWidth,
+          height: gl.drawingBufferHeight,
+          pixelRatio: this.currentDpr,
+          isMotionScaled: isGuardedDown,
+        };
+      }
+    } catch {
+      // Fall back to computed buffer dimensions below
+    }
+    return {
+      width: Math.round(this.viewW * this.currentDpr),
+      height: Math.round(this.viewH * this.currentDpr),
+      pixelRatio: this.currentDpr,
+      isMotionScaled: isGuardedDown,
+    };
+  }
+
+  /**
+   * MUST be called BEFORE renderer.render() so any buffer size change is painted immediately
+   * in the same animation frame — preventing blank/black WebGL canvas-clear blinks.
+   */
   public tick(now: number) {
     if (this.isSoftwareGl) return;
+
+    // Locked Ultra 4K: never touch pixel ratio
+    if (this.preset === 'ultra' && !this.smart4k) return;
+
     this.windowFrames++;
     const elapsed = now - this.windowStart;
-    if (elapsed < 600) return;
+    // Calm 1-second sampling window prevents rapid ping-pong resizing
+    const sampleWindowMs = this.preset === 'ultra' ? 1000 : 850;
+    if (elapsed < sampleWindowMs) return;
 
     const fps = (this.windowFrames * 1000) / elapsed;
     this.windowFrames = 0;
@@ -797,18 +955,59 @@ export class DynamicResolutionController {
 
     if (elapsed > 3000) return;
 
-    const step = this.eco ? 0.1 : 0.12;
-    if (fps < 53.0 && this.currentDpr > this.minDpr + 0.01) {
-      this.recoveryStreak = 0;
-      this.applyPixelRatio(this.currentDpr - step);
-    } else if (fps >= 58.0 && this.currentDpr < this.maxDpr - 0.01) {
-      this.recoveryStreak++;
-      if (this.recoveryStreak >= 3) {
+    if (this.preset === 'ultra') {
+      // Smart 4K Boost: stay rock-steady at 4K; only take a calm step toward QHD+ if sustained <34 FPS for 3s
+      if (fps < 34.0 && this.currentDpr > this.minDpr + 0.03) {
         this.recoveryStreak = 0;
-        this.applyPixelRatio(this.currentDpr + step);
+        this.lowStreak++;
+        if (this.lowStreak >= 3) {
+          this.lowStreak = 0;
+          this.applyPixelRatio(this.currentDpr - 0.18);
+        }
+      } else if (fps >= 56.5 && this.currentDpr < this.maxDpr - 0.03) {
+        this.lowStreak = 0;
+        this.recoveryStreak++;
+        if (this.recoveryStreak >= 4) {
+          this.recoveryStreak = 0;
+          this.applyPixelRatio(this.currentDpr + 0.14);
+        }
+      } else {
+        this.lowStreak = 0;
+        this.recoveryStreak = 0;
+      }
+      return;
+    }
+
+    const isEco = this.preset === 'eco';
+    const step = fps < 36 ? 0.16 : isEco ? 0.1 : 0.12;
+    if (fps < 48.0 && this.currentDpr > this.minDpr + 0.02) {
+      this.recoveryStreak = 0;
+      this.lowFpsFloorStreak = 0;
+      this.lowStreak++;
+      if (this.lowStreak >= 2) {
+        this.lowStreak = 0;
+        this.applyPixelRatio(this.currentDpr - step);
+      }
+    } else if (fps < 28.0 && !isEco && this.currentDpr <= this.minDpr + 0.02) {
+      this.recoveryStreak = 0;
+      this.lowStreak = 0;
+      this.lowFpsFloorStreak++;
+      if (this.lowFpsFloorStreak >= 3) {
+        this.lowFpsFloorStreak = 0;
+        this.onSustainedLowFps?.();
+      }
+    } else if (fps >= 57.5 && this.currentDpr < this.maxDpr - 0.02) {
+      this.lowStreak = 0;
+      this.lowFpsFloorStreak = 0;
+      this.recoveryStreak++;
+      if (this.recoveryStreak >= 4) {
+        this.recoveryStreak = 0;
+        this.applyPixelRatio(this.currentDpr + 0.1);
       }
     } else {
+      this.lowStreak = 0;
       this.recoveryStreak = 0;
+      this.lowFpsFloorStreak = 0;
     }
   }
 }

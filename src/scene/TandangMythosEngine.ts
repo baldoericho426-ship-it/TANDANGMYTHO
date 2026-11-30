@@ -67,7 +67,12 @@ import {
   optimizeStaticScene,
 } from './SceneOptimizer';
 import { CinematicLightingController, SkyMoodUniforms } from './CinematicLighting';
-import { LightingMood } from '../utils/uiState';
+import {
+  classifyResolutionTier,
+  LightingMood,
+  type RenderMetricsSnapshot,
+  type RenderQualityPreset,
+} from '../utils/uiState';
 import {
   NearbyInteractable,
   PlayerHudSnapshot,
@@ -106,6 +111,8 @@ export interface EngineCallbacks {
   onError: (message: string) => void;
   onProgress?: (progress: BuildStageProgress) => void;
   onFallback?: (reason: string, profile: StartupProfile) => void;
+  onAdaptiveEco?: (reason: string) => void;
+  onRenderMetrics?: (metrics: RenderMetricsSnapshot) => void;
   onContextLost?: (duringStartup: boolean) => void;
   onContextRestored?: () => void;
   onStopChange: (index: number) => void;
@@ -163,9 +170,19 @@ export class TandangMythosEngine {
   private mode: NavMode = 'scroll';
   private povRide: RideId = 'bakunawa';
   private pinsOn = true;
+  private qualityPreset: RenderQualityPreset = 'high';
+  private smart4k = true;
+  private userSelectedQuality = false;
+  private smart4kPromoteTimer = 0;
   private eco = false;
+  private userDisabledEco = false;
+  private pageHidden = false;
+  private onVisibilityChangeBound = () => this.handleVisibilityChange();
   private shadowsEnabled = true;
   private glowsVisible = true;
+  private prevCamPos = new THREE.Vector3();
+  private prevCamQuat = new THREE.Quaternion();
+  private hasPrevCam = false;
   private baseFov = 46;
   private orbit = false;
   private guideOpen = false;
@@ -450,7 +467,9 @@ export class TandangMythosEngine {
       this.initComplete = true;
 
       if (this.resolvedProfile === 'lite') {
-        this.setEcoQuality(true);
+        this.setQualityPreset('eco', false);
+      } else {
+        this.emitRenderMetrics();
       }
       if (this.initialMode && this.initialMode !== 'scroll') {
         this.setMode(this.initialMode);
@@ -472,13 +491,23 @@ export class TandangMythosEngine {
       if (this.disposed || this.contextLost) return;
 
       this.lightPool.update(this.camera.position);
+      // Prefer non-blocking compileAsync (with a short safety timeout) so Netlify desktop launches never freeze
       if (!this.isSoftwareGl && this.resolvedProfile === 'standard') {
         try {
-          this.renderer.compile(this.scene, this.camera);
+          const maybeAsync = this.renderer as THREE.WebGLRenderer & {
+            compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
+          };
+          if (typeof maybeAsync.compileAsync === 'function') {
+            await Promise.race([
+              maybeAsync.compileAsync(this.scene, this.camera),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 900)),
+            ]);
+          }
         } catch (compileErr) {
-          console.warn('Pre-warm shader compilation skipped:', compileErr);
+          console.warn('Async shader pre-warm skipped:', compileErr);
         }
       }
+      if (this.disposed || this.contextLost) return;
       this.renderer.render(this.scene, this.camera);
       if (this.disposed || this.contextLost) return;
 
@@ -486,6 +515,14 @@ export class TandangMythosEngine {
       this.lastFrameMs = performance.now();
       this.animate();
       this.cb.onReady();
+
+      // Fast Launch -> Smart 4K Default: keep initial frames instant in High, then seamlessly promote to Smart 4K UHD
+      if (!this.isSoftwareGl && this.resolvedProfile === 'standard' && !this.userSelectedQuality) {
+        this.smart4kPromoteTimer = window.setTimeout(() => {
+          if (this.disposed || this.contextLost || this.userSelectedQuality) return;
+          this.setQualityPreset('ultra', false);
+        }, 650);
+      }
     } catch (err) {
       if (this.disposed) return;
       const msg = err instanceof Error ? err.message : String(err);
@@ -518,14 +555,36 @@ export class TandangMythosEngine {
     }
 
     const useLighterStartup = this.resolvedProfile === 'lite' || this.isSoftwareGl;
+    this.qualityPreset = useLighterStartup ? 'eco' : 'high';
+    this.eco = useLighterStartup;
     this.renderer.setSize(w, h);
-    this.drs = new DynamicResolutionController(this.renderer, useLighterStartup);
+    this.drs = new DynamicResolutionController(
+      this.renderer,
+      this.isSoftwareGl,
+      () => {
+        if (this.disposed || !this.initComplete || this.qualityPreset !== 'high' || this.userDisabledEco) return;
+        this.setQualityPreset('eco', false);
+        this.cb.onAdaptiveEco?.(
+          'Auto-enabled Performance Mode to boost FPS on this GPU.'
+        );
+      },
+      () => {
+        if (this.initComplete && !this.disposed) {
+          this.emitRenderMetrics();
+        }
+      },
+      w,
+      h
+    );
+    if (useLighterStartup) {
+      this.drs.setQualityPreset('eco', w, h);
+    }
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.22;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = !useLighterStartup;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // Render crisp 2048x2048 shadows on an adaptive 30Hz schedule + immediate trigger on mood/frustum shift (cuts shadow GPU pass by 50%!)
+    // Render 1024x1024 shadows on an adaptive 15Hz schedule + immediate trigger on mood/frustum shift (~8x lower shadow GPU cost)
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = !useLighterStartup;
 
@@ -574,7 +633,7 @@ export class TandangMythosEngine {
 
     const maxAniso = useLighterStartup
       ? 1
-      : Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+      : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.maxAniso = maxAniso;
     this.tex = createTextures(maxAniso);
 
@@ -719,8 +778,10 @@ export class TandangMythosEngine {
       [-16.2, 15.5, -12.15, 15.5, 2.6], // Lakeside Boardwalk Pier Branch -> Southwest Spoke
     ];
 
-    // High-Resolution 256x256 Simplex/Perlin fBM Terrain with Procedural PBR Albedo, Bump & Roughness Maps
-    const geo = new THREE.PlaneGeometry(520, 520, 256, 256);
+    // Smooth Simplex/Perlin fBM Terrain with Procedural PBR Albedo, Bump & Roughness Maps
+    // 160x160 (128x128 in lite mode) cuts startup vertex math & GPU triangle load by ~61-75% vs 256x256 while preserving smooth terrain relief
+    const terrainSegs = this.resolvedProfile === 'lite' || this.isSoftwareGl ? 128 : 160;
+    const geo = new THREE.PlaneGeometry(520, 520, terrainSegs, terrainSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -5949,10 +6010,23 @@ export class TandangMythosEngine {
     this.dom.viewport.addEventListener('pointerup', this.onPointerUpBound);
     window.addEventListener('mousemove', this.onMouseMoveBound);
     window.addEventListener('resize', this.onResizeBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     this.controls.addEventListener('start', () => {
       this.fly = null;
       this.gateGlide = null;
     });
+  }
+
+  private handleVisibilityChange() {
+    if (this.disposed) return;
+    this.pageHidden = document.hidden;
+    if (this.pageHidden) {
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.timerId);
+    } else if (this.initComplete && !this.contextLost) {
+      this.lastFrameMs = performance.now();
+      this.animate();
+    }
   }
 
   private handleWheel(e: WheelEvent) {
@@ -6040,7 +6114,7 @@ export class TandangMythosEngine {
     this.camera.aspect = aspect;
     this.camera.fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : this.baseFov;
     this.camera.updateProjectionMatrix();
-    this.drs?.handleResize();
+    this.drs?.handleResize(this.viewW, this.viewH);
     if (this.scene && this.initComplete) {
       this.renderer.render(this.scene, this.camera);
     }
@@ -6147,21 +6221,57 @@ export class TandangMythosEngine {
     this.controls.autoRotate = this.orbit;
   }
 
-  public setEcoQuality(eco: boolean) {
+  public setEcoQuality(eco: boolean, fromUser = true) {
+    this.setQualityPreset(eco ? 'eco' : 'high', fromUser);
+  }
+
+  public setQualityPreset(preset: RenderQualityPreset, fromUser = true) {
+    if (fromUser) {
+      this.userSelectedQuality = true;
+      if (this.smart4kPromoteTimer) {
+        window.clearTimeout(this.smart4kPromoteTimer);
+        this.smart4kPromoteTimer = 0;
+      }
+    }
+    this.qualityPreset = preset;
+    const eco = preset === 'eco';
+    const isUltra = preset === 'ultra';
     this.eco = eco;
+    if (isUltra) {
+      this.shadowsEnabled = true;
+    }
+    if (fromUser && !eco) {
+      this.userDisabledEco = true;
+    }
     if (!this.initComplete) return;
-    this.drs.setEco(eco);
-    this.lightPool?.setEco(eco);
+
+    this.drs.setQualityPreset(preset, this.viewW, this.viewH, this.smart4k);
+    this.lightPool?.setQualityPreset(preset);
+    this.cinematicLighting.setQualityPreset(preset, this.smart4k);
+
     const shadows = !eco && this.shadowsEnabled && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = shadows;
     this.duskKey.castShadow = shadows;
     if (shadows) this.renderer.shadowMap.needsUpdate = true;
+
+    const hwMaxAniso = Math.max(1, this.renderer.capabilities.getMaxAnisotropy());
+    const targetAniso =
+      eco || this.isSoftwareGl
+        ? 1
+        : isUltra
+          ? Math.min(16, hwMaxAniso)
+          : Math.min(4, hwMaxAniso);
+    if (targetAniso !== this.maxAniso) {
+      this.maxAniso = targetAniso;
+      this.applySceneAnisotropy(targetAniso);
+    }
+
     this.crowd.setEcoMode(eco);
     this.optGlows.forEach((s) => {
       s.visible = !eco && this.glowsVisible;
     });
     this.bumpMats.forEach((b) => {
-      b.mat.bumpScale = eco ? b.base * 0.2 : b.base;
+      b.mat.bumpScale = eco ? b.base * 0.2 : isUltra ? b.base * 1.12 : b.base;
     });
     this.detailMeshes.forEach((obj) => {
       obj.visible = !eco;
@@ -6175,7 +6285,76 @@ export class TandangMythosEngine {
     this.fauna?.setEco(eco);
     this.ridePassengers?.setEcoMode(eco);
     this.windWeather.setEcoMode(eco);
-    this.cinematicLighting.setEco(eco);
+
+    this.emitRenderMetrics();
+    if (this.scene && this.camera && !this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  public setSmart4kBoost(enabled: boolean) {
+    this.smart4k = enabled;
+    if (!this.initComplete) return;
+    this.drs.setSmart4k(enabled);
+    this.cinematicLighting.setQualityPreset(this.qualityPreset, enabled);
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.emitRenderMetrics();
+    if (this.scene && this.camera && !this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private applySceneAnisotropy(aniso: number) {
+    if (!this.scene) return;
+    const seen = new Set<THREE.Texture>();
+    const updateTex = (tex: THREE.Texture | null | undefined) => {
+      if (!tex || seen.has(tex)) return;
+      seen.add(tex);
+      if (tex.anisotropy !== aniso) {
+        tex.anisotropy = aniso;
+        tex.needsUpdate = true;
+      }
+    };
+    this.scene.traverse((obj) => {
+      const mat = (obj as THREE.Mesh).material;
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i] as THREE.MeshStandardMaterial;
+        updateTex(m.map);
+        updateTex(m.bumpMap);
+        updateTex(m.normalMap);
+        updateTex(m.roughnessMap);
+        updateTex(m.metalnessMap);
+        updateTex(m.emissiveMap);
+      }
+    });
+  }
+
+  public getRenderMetrics(): RenderMetricsSnapshot {
+    const buf = this.drs
+      ? this.drs.getDrawingBufferMetrics()
+      : { width: this.viewW, height: this.viewH, pixelRatio: 1, isMotionScaled: false };
+    const shadowsActive = Boolean(this.renderer?.shadowMap.enabled && this.duskKey?.castShadow);
+    return {
+      width: buf.width,
+      height: buf.height,
+      pixelRatio: buf.pixelRatio,
+      tierLabel: classifyResolutionTier(buf.width, buf.height),
+      shadowSize: this.cinematicLighting ? this.cinematicLighting.getShadowResolution() : 1024,
+      shadowsActive,
+      maxAnisotropy: this.maxAniso,
+      preset: this.qualityPreset,
+      smart4k: this.smart4k,
+      isMotionScaled: buf.isMotionScaled,
+      isSoftwareGl: this.isSoftwareGl,
+    };
+  }
+
+  private emitRenderMetrics() {
+    this.cb.onRenderMetrics?.(this.getRenderMetrics());
   }
 
   public setShadowsEnabled(enabled: boolean) {
@@ -6185,6 +6364,7 @@ export class TandangMythosEngine {
     this.renderer.shadowMap.enabled = shadows;
     this.duskKey.castShadow = shadows;
     if (shadows) this.renderer.shadowMap.needsUpdate = true;
+    this.emitRenderMetrics();
   }
 
   public setCrowdVisible(visible: boolean) {
@@ -6407,7 +6587,7 @@ export class TandangMythosEngine {
   }
 
   private animate = () => {
-    if (this.disposed || this.contextLost) return;
+    if (this.disposed || this.contextLost || this.pageHidden) return;
 
     const frameNow = performance.now();
     const dt = Math.min((frameNow - this.lastFrameMs) * 0.001, 0.05);
@@ -6424,19 +6604,36 @@ export class TandangMythosEngine {
     for (const e of this.eyes) {
       (e.material as THREE.MeshStandardMaterial).emissiveIntensity = ep;
     }
-    if (this.bakunawaEnhancements) {
-      const bSpeedNorm = THREE.MathUtils.clamp((this.bakunawa?.kmh ?? 40) / 90, 0, 1);
-      this.bakunawaEnhancements.update(t, dt, bSpeedNorm);
-    }
-    if (this.feastHallFood) {
-      this.feastHallFood.update(t, dt);
-    }
 
     this.frameTick++;
-    const halfRateTick = (this.frameTick & 1) === 0;
+    const isUltra = this.qualityPreset === 'ultra';
+    const isLockedUltra = isUltra && !this.smart4k;
+    const evenFrame = isLockedUltra || (this.frameTick & 1) === 0;
+    const oddFrame = isLockedUltra || (this.frameTick & 1) === 1;
+    const lanternTick = isLockedUltra || this.frameTick % 3 === 0 || this.frameTick <= 2;
+    const quarterRateTick = isLockedUltra || (this.frameTick & 3) === 0 || this.frameTick <= 2;
+    const shadowTick = isLockedUltra || (isUltra ? (this.frameTick & 1) === 0 : quarterRateTick);
+    const ambientDt = isLockedUltra ? dt : dt * 2;
 
-    // Ride Queue Street Lamps: subtle warm ambient breathing glow (batched 1-draw-call GPU update at 30Hz)
-    if (halfRateTick) {
+    // Stagger secondary ambient animations at 30Hz in Eco/High, or full 60Hz in Ultra 4K
+    if (evenFrame || this.frameTick <= 2) {
+      if (this.bakunawaEnhancements) {
+        const bSpeedNorm = THREE.MathUtils.clamp((this.bakunawa?.kmh ?? 40) / 90, 0, 1);
+        this.bakunawaEnhancements.update(t, ambientDt, bSpeedNorm);
+      }
+      if (this.feastHallFood) {
+        this.feastHallFood.update(t, ambientDt);
+      }
+      if (!this.eco) {
+        const mistMul = this.windWeather.getMistSpeedMultiplier();
+        for (const m of this.mist) {
+          m.m.position.x = m.bx + Math.sin(t * m.sp * mistMul + m.ph) * (4.2 + (mistMul - 1) * 1.8);
+        }
+      }
+    }
+
+    // Ride Queue Street Lamps & Hanging Capiz Lanterns: batched 1-draw-call GPU uploads at 20Hz
+    if (lanternTick) {
       for (let i = 0; i < this.queueLights.length; i++) {
         const ql = this.queueLights[i];
         const breathe =
@@ -6527,13 +6724,6 @@ export class TandangMythosEngine {
         }
         this.capizHaloBatch?.commit();
       }
-
-      if (!this.eco) {
-        const mistMul = this.windWeather.getMistSpeedMultiplier();
-        for (const m of this.mist) {
-          m.m.position.x = m.bx + Math.sin(t * m.sp * mistMul + m.ph) * (4.2 + (mistMul - 1) * 1.8);
-        }
-      }
     }
 
     for (const ws of this.sprays) {
@@ -6564,20 +6754,16 @@ export class TandangMythosEngine {
         phys
       ) ?? null;
 
-    // Park Infill ambient animations (fountains, lotus lilies, banderitas, lanterns & fireflies)
-    this.infill?.update(t, dt, this.eco);
-
-    // Filipino Wildlife Fauna idle, movement & solid-body non-interpenetration animations
-    this.fauna?.update(t, dt, this.eco, this.collisionWorld);
-
-    // Takilya Ticket Booth Plaza: brass turnstile rotation, acceptance lamps & uniformed cashiers
-    this.ticketBooth?.update(t, dt);
-
-    // Laguna / SLEX Suburban Highway Traffic & Rooftop Aviation Beacons
-    this.suburbanHorizon?.update(t, dt, this.eco);
-
-    // Official Security Guards, Parkway Boom Barrier & Security Patrol Strobe
-    this.gatesParking?.update(t, dt, this.eco);
+    // Staggered 30Hz ambient park life updates in Eco/High, or full 60Hz in Ultra 4K
+    if (evenFrame || this.frameTick <= 2) {
+      this.infill?.update(t, ambientDt, this.eco);
+      this.fauna?.update(t, ambientDt, this.eco, this.collisionWorld);
+    }
+    if (oddFrame || this.frameTick <= 2) {
+      this.ticketBooth?.update(t, ambientDt);
+      this.suburbanHorizon?.update(t, ambientDt, this.eco);
+      this.gatesParking?.update(t, ambientDt, this.eco);
+    }
 
     // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments & Solid-Body Separation
     this.crowd.update(dt, t, this.ridePhysics.isTowerBoarding(), this.collisionWorld, {
@@ -6643,8 +6829,8 @@ export class TandangMythosEngine {
     } else {
       this.lightFocusPos.copy(this.camera.position);
     }
-    if ((this.frameTick & 3) === 0 || this.frameTick < 4) {
-      this.lightPool?.update(this.lightFocusPos, dt * 4);
+    if (quarterRateTick) {
+      this.lightPool?.update(this.lightFocusPos, isLockedUltra ? dt : dt * 4);
     }
     const atm = this.windWeather.getAtmosphereState();
     const shadowMoved = this.cinematicLighting.update(
@@ -6656,21 +6842,23 @@ export class TandangMythosEngine {
       this.mode === 'walk' ? this.lightFocusPos : null,
       this.mode === 'walk'
     );
-    // Adaptive 30Hz shadow pass (or immediate on shadow frustum/direction shift) — 4x sharper 2048px shadows at 50% shadow GPU cost!
-    if (this.renderer.shadowMap.enabled && (halfRateTick || shadowMoved || this.frameTick <= 2)) {
+    // 15Hz 1024px shadows in High, 30Hz 2048px shadows in Smart 4K, or 60Hz 4096px shadows in Locked Ultra
+    if (this.renderer.shadowMap.enabled && (shadowTick || shadowMoved)) {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    // Dynamic 3D Localized Ambient Audio Zones + Moving Ride Thrill Shouts driven by camera pose, crowd density & wind
-    this.ambientAudio.update(
-      this.camera,
-      t,
-      dt,
-      (x, z, r) => this.crowd.countGuestsInRadius(x, z, r),
-      this.eco,
-      rideThrills,
-      this.windWeather.getNormalizedWind()
-    );
+    // Dynamic 3D Localized Ambient Audio Zones (skip completely when audio is muted)
+    if (this.ambientAudio.isEnabled()) {
+      this.ambientAudio.update(
+        this.camera,
+        t,
+        dt,
+        (x, z, r) => this.crowd.countGuestsInRadius(x, z, r),
+        this.eco,
+        rideThrills,
+        this.windWeather.getNormalizedWind()
+      );
+    }
 
     // Project 3D Landmark Pins (cached DOM writes + cached viewport dims skip forced layout queries every frame)
     if (this.pinsOn && this.mode !== 'pov' && this.mode !== 'walk') {
@@ -6700,12 +6888,32 @@ export class TandangMythosEngine {
       }
     }
 
+    // Track camera motion (never resizes canvas!) and run DRS tick BEFORE render() so no frame is ever cleared blank
+    if (this.hasPrevCam) {
+      const posDelta = this.camera.position.distanceTo(this.prevCamPos);
+      const rotDelta = this.camera.quaternion.angleTo(this.prevCamQuat);
+      const isScrollIdle = this.mode === 'scroll' && Math.abs(this.tProg - this.sProg) < 0.0015;
+      const camMotion = isScrollIdle ? 0 : posDelta * 0.16 + rotDelta * 1.4;
+      const moving = this.drs.notifyCameraMotion(camMotion, frameNow);
+      if (moving && this.qualityPreset === 'ultra' && this.smart4k && !shadowMoved) {
+        // Relax shadow re-renders to 15Hz while camera is moving fast (zero visual blink, smoother GPU frame time)
+        if ((this.frameTick & 3) !== 0) {
+          this.renderer.shadowMap.needsUpdate = false;
+        }
+      }
+    } else {
+      this.hasPrevCam = true;
+    }
+    this.prevCamPos.copy(this.camera.position);
+    this.prevCamQuat.copy(this.camera.quaternion);
+
+    // Run Dynamic Resolution Controller BEFORE rendering so any canvas resize is painted immediately in this frame
+    this.drs.tick(frameNow);
     this.renderer.render(this.scene, this.camera);
 
-    // Live FPS, Dynamic Resolution Scaler & Proximity Beacon Tracker
+    // Live FPS & Proximity Beacon Tracker
     this.fpsN++;
     const now = performance.now();
-    this.drs.tick(now);
     if (now - this.fpsT >= 500) {
       const fps = Math.max(1, Math.min(120, Math.round((this.fpsN * 1000) / (now - this.fpsT))));
       if (this.dom.fpsBadge) {
@@ -6732,6 +6940,10 @@ export class TandangMythosEngine {
     this.ambientAudio.dispose();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.timerId);
+    if (this.smart4kPromoteTimer) {
+      window.clearTimeout(this.smart4kPromoteTimer);
+      this.smart4kPromoteTimer = 0;
+    }
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -6744,6 +6956,7 @@ export class TandangMythosEngine {
     this.dom.viewport.removeEventListener('pointerup', this.onPointerUpBound);
     window.removeEventListener('mousemove', this.onMouseMoveBound);
     window.removeEventListener('resize', this.onResizeBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
 
     if (this.controls) {
       this.controls.dispose();

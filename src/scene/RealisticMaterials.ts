@@ -123,8 +123,8 @@ function buildNormalMapFromHeightCanvas(
 }
 
 function buildBrickTextures(maxAniso: number): PbrTextureSet {
-  const w = 512;
-  const h = 512;
+  const w = 256;
+  const h = 256;
   const aC = document.createElement('canvas');
   const bC = document.createElement('canvas');
   const rC = document.createElement('canvas');
@@ -147,7 +147,7 @@ function buildBrickTextures(maxAniso: number): PbrTextureSet {
   const cols = 6;
   const rh = h / rows;
   const cw = w / cols;
-  const mortar = 4;
+  const mortar = 2;
 
   for (let row = 0; row < rows; row++) {
     const offset = row % 2 === 1 ? cw * 0.5 : 0;
@@ -170,26 +170,26 @@ function buildBrickTextures(maxAniso: number): PbrTextureSet {
       aCtx.fillRect(bx, by, bw, bh);
 
       // Subtle weathered specks & fired clay grain
-      for (let sp = 0; sp < 14; sp++) {
+      for (let sp = 0; sp < 8; sp++) {
         const sx = bx + rnd() * bw;
         const sy = by + rnd() * bh;
         const dark = rnd() > 0.45;
         aCtx.fillStyle = dark ? 'rgba(54,28,20,0.18)' : 'rgba(235,210,185,0.14)';
-        aCtx.fillRect(sx, sy, 2 + rnd() * 5, 1.5 + rnd() * 3);
+        aCtx.fillRect(sx, sy, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
       }
 
       // Raised brick face in bump map with slight bevel highlight
       const bVal = 175 + Math.floor(rnd() * 48);
       bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
-      bCtx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+      bCtx.fillRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
       bCtx.strokeStyle = 'rgba(235,235,235,0.45)';
-      bCtx.lineWidth = 1.5;
-      bCtx.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3);
+      bCtx.lineWidth = 1;
+      bCtx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
 
       // Slightly smoother fired clay face than mortar
       const rVal = 192 + Math.floor(rnd() * 34);
       rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
-      rCtx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+      rCtx.fillRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     }
   }
 
@@ -202,8 +202,8 @@ function buildBrickTextures(maxAniso: number): PbrTextureSet {
 }
 
 function buildConcreteTextures(maxAniso: number): PbrTextureSet {
-  const w = 512;
-  const h = 512;
+  const w = 256;
+  const h = 256;
   const aC = document.createElement('canvas');
   const bC = document.createElement('canvas');
   const rC = document.createElement('canvas');
@@ -232,45 +232,45 @@ function buildConcreteTextures(maxAniso: number): PbrTextureSet {
 
     // Subtle horizontal seam
     aCtx.fillStyle = 'rgba(92,88,82,0.28)';
-    aCtx.fillRect(0, py, w, 2);
+    aCtx.fillRect(0, py, w, 1.5);
     bCtx.fillStyle = 'rgba(42,42,42,0.75)';
-    bCtx.fillRect(0, py, w, 3);
+    bCtx.fillRect(0, py, w, 2);
     rCtx.fillStyle = 'rgba(242,242,242,0.75)';
-    rCtx.fillRect(0, py, w, 3);
+    rCtx.fillRect(0, py, w, 2);
 
     // Subtle rain staining near top of panel
-    const streak = aCtx.createLinearGradient(0, py, 0, py + 30);
+    const streak = aCtx.createLinearGradient(0, py, 0, py + 15);
     streak.addColorStop(0, 'rgba(84,82,76,0.16)');
     streak.addColorStop(1, 'rgba(84,82,76,0)');
     aCtx.fillStyle = streak;
-    aCtx.fillRect(0, py + 2, w, 28);
+    aCtx.fillRect(0, py + 1, w, 14);
 
     // Vertical panel joint & tie-rod dimples
     for (let c = 0; c < 2; c++) {
       const px = c * panelW;
       aCtx.fillStyle = 'rgba(95,90,85,0.22)';
-      aCtx.fillRect(px, py, 2, panelH);
+      aCtx.fillRect(px, py, 1.5, panelH);
       bCtx.fillStyle = 'rgba(50,50,50,0.65)';
-      bCtx.fillRect(px, py, 2, panelH);
+      bCtx.fillRect(px, py, 1.5, panelH);
 
-      for (const tx of [px + 42, px + panelW - 42]) {
+      for (const tx of [px + 21, px + panelW - 21]) {
         aCtx.fillStyle = 'rgba(105,100,94,0.34)';
         aCtx.beginPath();
-        aCtx.arc(tx, py + panelH * 0.5, 3, 0, Math.PI * 2);
+        aCtx.arc(tx, py + panelH * 0.5, 1.8, 0, Math.PI * 2);
         aCtx.fill();
         bCtx.fillStyle = '#3A3A3A';
         bCtx.beginPath();
-        bCtx.arc(tx, py + panelH * 0.5, 3.2, 0, Math.PI * 2);
+        bCtx.arc(tx, py + panelH * 0.5, 2, 0, Math.PI * 2);
         bCtx.fill();
       }
     }
   }
 
   // Fine mineral trowel aggregate & plaster pore relief
-  for (let i = 0; i < 3800; i++) {
+  for (let i = 0; i < 1400; i++) {
     const x = rnd() * w;
     const y = rnd() * h;
-    const rad = 0.8 + rnd() * 2.4;
+    const rad = 0.6 + rnd() * 1.6;
     const light = rnd() > 0.5;
     aCtx.fillStyle = light ? 'rgba(255,252,246,0.16)' : 'rgba(95,90,84,0.14)';
     aCtx.fillRect(x, y, rad, rad);
@@ -281,7 +281,7 @@ function buildConcreteTextures(maxAniso: number): PbrTextureSet {
 
     const rv = light ? 182 : 235;
     rCtx.fillStyle = `rgba(${rv},${rv},${rv},0.28)`;
-    rCtx.fillRect(x, y, rad * 1.4, rad * 1.4);
+    rCtx.fillRect(x, y, rad * 1.3, rad * 1.3);
   }
 
   return {
@@ -293,8 +293,8 @@ function buildConcreteTextures(maxAniso: number): PbrTextureSet {
 }
 
 function buildRoofShingleTextures(maxAniso: number): PbrTextureSet {
-  const w = 512;
-  const h = 512;
+  const w = 256;
+  const h = 256;
   const aC = document.createElement('canvas');
   const bC = document.createElement('canvas');
   const rC = document.createElement('canvas');
@@ -330,11 +330,11 @@ function buildRoofShingleTextures(maxAniso: number): PbrTextureSet {
       g.addColorStop(0.82, `rgb(${v - 8},${v - 10},${v - 10})`);
       g.addColorStop(1, `rgb(${v - 42},${v - 44},${v - 44})`);
       aCtx.fillStyle = g;
-      aCtx.fillRect(x, y, cw, ch - 3);
+      aCtx.fillRect(x, y, cw, ch - 1.5);
 
       // Overlap drop shadow at bottom of course
       aCtx.fillStyle = 'rgba(32,26,22,0.42)';
-      aCtx.fillRect(x, y + ch - 4, cw, 4);
+      aCtx.fillRect(x, y + ch - 2, cw, 2);
 
       // Matching curved bump ridge
       const bg = bCtx.createLinearGradient(x, y, x + cw, y);
@@ -342,14 +342,14 @@ function buildRoofShingleTextures(maxAniso: number): PbrTextureSet {
       bg.addColorStop(0.45, '#E4E4E4');
       bg.addColorStop(1, '#363636');
       bCtx.fillStyle = bg;
-      bCtx.fillRect(x, y, cw, ch - 4);
+      bCtx.fillRect(x, y, cw, ch - 2);
       bCtx.fillStyle = '#202020';
-      bCtx.fillRect(x, y + ch - 4, cw, 4);
+      bCtx.fillRect(x, y + ch - 2, cw, 2);
 
       // Subtle weathered glaze roughness
       const rv = 155 + Math.floor(rnd() * 48);
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-      rCtx.fillRect(x, y, cw, ch - 3);
+      rCtx.fillRect(x, y, cw, ch - 1.5);
     }
   }
 
@@ -395,7 +395,7 @@ function buildAsphaltDetailTextures(maxAniso: number): {
   }
 
   // Crushed mineral aggregate grit
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 2200; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
     const v = 50 + Math.floor(rnd() * 175);
