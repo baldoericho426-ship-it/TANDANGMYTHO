@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  computeTerrainBiomeWeights,
+  computeTerrainHeight,
+  createTerrainPbrTextures,
+  fbm2D,
+} from './TerrainSystem';
+import {
+  createSkyPmremEnvironment,
+  getRealisticMaterialLibrary,
+} from './RealisticMaterials';
 import {
   ALL_NODES,
   ATTRACTIONS,
@@ -52,6 +61,7 @@ import {
   DynamicResolutionController,
   InstancedGlowBatch,
   markDynamicSubtree,
+  markEcoDetail,
   optimizeStaticScene,
 } from './SceneOptimizer';
 import { CinematicLightingController, SkyMoodUniforms } from './CinematicLighting';
@@ -139,6 +149,9 @@ export class TandangMythosEngine {
   private povRide: RideId = 'bakunawa';
   private pinsOn = true;
   private eco = false;
+  private shadowsEnabled = true;
+  private glowsVisible = true;
+  private baseFov = 46;
   private orbit = false;
   private guideOpen = false;
   private tProg = 0;
@@ -179,6 +192,7 @@ export class TandangMythosEngine {
   private optGlows: THREE.Sprite[] = [];
   private bumpMats: { mat: THREE.MeshStandardMaterial; base: number }[] = [];
   private detailMeshes: THREE.Object3D[] = [];
+  private detailBatchRoot: THREE.Group | null = null;
   private crowd!: ParkCrowdSystem;
   private ticketBooth: TicketBoothRuntime | null = null;
   private cobbleMat!: THREE.MeshStandardMaterial;
@@ -194,6 +208,10 @@ export class TandangMythosEngine {
   private drs!: DynamicResolutionController;
   private lightPool: DynamicPointLightPool | null = null;
   private player: PlayerWalkController | null = null;
+  private skyEnvCache: Partial<Record<LightingMood, THREE.Texture>> = {};
+  private maxAniso = 4;
+  private viewW = 1280;
+  private viewH = 720;
   private frameTick = 0;
   private lightFocusPos = new THREE.Vector3();
   private ambientAudio = new ParkAmbientAudio();
@@ -313,9 +331,10 @@ export class TandangMythosEngine {
       this.buildRides();
       this.buildLightsFoliageGuests();
       this.markDynamicObjects();
-      optimizeStaticScene(this.scene);
-      // Collapse 18+ static PointLights into 6 dynamic camera-tracked GPU light slots (~3x faster PBR shading)
-      this.lightPool = new DynamicPointLightPool(this.scene, 6);
+      const batchStats = optimizeStaticScene(this.scene);
+      this.detailBatchRoot = batchStats.detailBatchRoot;
+      // Collapse 18+ static PointLights into 4 dynamic camera-tracked GPU light slots (much faster PBR fragment shading)
+      this.lightPool = new DynamicPointLightPool(this.scene, 4);
       this.player = new PlayerWalkController(
         this.scene,
         this.renderer.domElement,
@@ -354,6 +373,8 @@ export class TandangMythosEngine {
 
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
+    this.viewW = w;
+    this.viewH = h;
     const aspect = w / h;
     const fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : 46;
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.4, 660);
@@ -361,6 +382,7 @@ export class TandangMythosEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
+      stencil: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(w, h);
@@ -370,17 +392,20 @@ export class TandangMythosEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Render crisp 2048x2048 shadows on an adaptive 30Hz schedule + immediate trigger on mood/frustum shift (cuts shadow GPU pass by 50%!)
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = !this.isSoftwareGl;
     this.dom.viewport.appendChild(this.renderer.domElement);
 
-    // Procedural studio environment for crisp metallic gold, brass & water specular highlights
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.38;
-    pmremGenerator.dispose();
+    // Procedural sky-dome PMREM environment for authentic sky, sun & warm park reflections on glass, brass & water
+    this.skyEnvCache.twilight = createSkyPmremEnvironment(this.renderer, 'twilight');
+    this.scene.environment = this.skyEnvCache.twilight;
+    this.scene.environmentIntensity = 0.72;
 
     const maxAniso = this.isSoftwareGl
       ? 1
       : Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAniso = maxAniso;
     this.tex = createTextures(maxAniso);
 
     // Zero-lag Additive Glow Sprite Materials
@@ -458,50 +483,17 @@ export class TandangMythosEngine {
   }
 
   private groundY(x: number, z: number): number {
-    const d = Math.hypot(x / 64, (z - 2) / 56);
-    let y = 0;
-    if (d > 0.92) {
-      const b = THREE.MathUtils.smoothstep(d, 0.92, 1.85);
-      const urbanHillFactor = computeUrbanTerrainFactor(x, z);
-      y =
-        urbanHillFactor *
-        Math.max(
-          0,
-          b *
-            ((d - 0.92) * 18 +
-              Math.sin(x * 0.036) * Math.cos(z * 0.034) * 10 +
-              Math.cos((x + z) * 0.022) * 8 +
-              5)
-        );
-      if (z > 48 && Math.abs(x) < 38) y *= 0.15;
-    }
-    // Keep the Takilya ng San Pedro Ticket Booth Forecourt & South Approach dead-flat at y = 0
-    if (z > 44 && z < 72 && Math.abs(x) < 20) {
-      const fx = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 13.5, 20.0);
-      const fz =
-        THREE.MathUtils.smoothstep(z, 44.0, 48.0) * (1 - THREE.MathUtils.smoothstep(z, 66.0, 72.0));
-      y *= 1 - fx * fz;
-    }
-    const ld = Math.hypot((x + 36) / 14.5, (z - 18) / 9.5);
-    if (ld < 1.15) y -= (1.15 - ld) * 1.15;
-    const hd = Math.hypot((x + 34) / 19, (z + 32) / 14);
-    if (hd < 1.15) y += Math.pow(1.15 - hd, 1.5) * 6.0;
-    // Backdrop canyon mountain ridges positioned strictly behind Agos ng Diwata's northern & eastern cliffs
-    const cdNorth = Math.hypot((x - 38) / 18, (z + 27.5) / 10.5);
-    if (cdNorth < 1.15) y += Math.pow(1.15 - cdNorth, 1.45) * 7.8;
-    const cdEast = Math.hypot((x - 53) / 9.5, (z + 10.5) / 12.5);
-    if (cdEast < 1.15) y += Math.pow(1.15 - cdEast, 1.45) * 5.8;
-
-    // Smoothly carve the Agos ng Diwata river channel & splash lagoon below riverbed so ZERO terrain/bushes bury the ride!
+    const urbanFactor = computeUrbanTerrainFactor(x, z);
     const dc = sampleDiwataCorridor(x, z);
-    const carveOuter = dc.halfW + 4.4;
-    if (dc.dist < carveOuter) {
-      const carveInner = dc.halfW + 1.85;
-      const bedTarget = dc.inLagoon ? -0.45 : dc.riverY - 0.72;
-      const blend = 1 - THREE.MathUtils.smoothstep(dc.dist, carveInner, carveOuter);
-      y = THREE.MathUtils.lerp(y, Math.min(y, bedTarget), blend);
-    }
-    return y;
+    const diwataSample =
+      dc.dist < dc.halfW + 4.4
+        ? {
+            dist: dc.dist,
+            width: dc.halfW * 2,
+            floorY: dc.inLagoon ? -0.45 : dc.riverY - 0.72,
+          }
+        : null;
+    return computeTerrainHeight(x, z, urbanFactor, diwataSample);
   }
 
   private buildEnvironment() {
@@ -537,22 +529,83 @@ export class TandangMythosEngine {
       this.mist.push({ m: p, bx: x, sp: 0.15 + (i % 3) * 0.05, ph: i * 1.4 });
     });
 
-    // Graded Laguna Valley & Suburban Horizon Terrain
-    const geo = new THREE.PlaneGeometry(520, 520, 112, 112);
+    // Register Hub-and-Spoke pathway geometry first so the 256x256 terrain blends dirt verges smoothly along walkways
+    this.spokes = [
+      [0, 14, 0, 49.5, 7.0], // Main Entrance Avenue (Central Plaza -> Entrance Arch Court -> Takilya Ticket Plaza)
+      [0, -13.5, 0, -18.6, 5.4], // North Sunrise Hub Spoke
+      [6.8, -12.6, 13.8, -28.6, 3.6], // Drop Tower Spoke -> Boarding Arch
+      [12.6, -6.4, 23.0, -9.9, 3.6], // Diwata Rapids Spoke -> Timber Dock Arch
+      [12.0, 5.2, 19.6, 10.0, 4.2], // Grand Carousel Spoke -> Entry Arch
+      [9.5, 10.5, 22.4, 34.8, 3.5], // Southeast Spoke -> Klinika Forecourt
+      [-9.5, 10.5, -22.4, 34.8, 3.5], // Southwest Spoke -> Agimat Forecourt
+      [-13.6, -3.2, -25.8, -4.4, 3.6], // West Spoke -> Bakunawa Boarding Station
+      [-9.8, -10.6, -19.2, -20.8, 3.5], // Northwest Spoke -> Sarimanok Sky-Station
+      [-23.2, 35.6, -20.4, 50.6, 3.2], // South Exit Walkway through South Exit Gate
+      [13.9, 2.76, 16.0, 3.18, 2.2], // Central Plaza Restroom Spur
+      [-18.2, -3.65, -18.2, 0.8, 2.4], // Left Wing Restroom Spur
+      [32.6, 18.05, 35.4, 19.75, 2.4], // Right Wing Restroom Spur
+      [4.2, 36.2, 22.6, 35.6, 2.8], // Southeast Cross-Connector -> Klinika Forecourt
+      [-4.2, 36.2, -22.6, 35.6, 2.8], // Southwest Cross-Connector -> Agimat Forecourt
+      [-16.2, 15.5, -12.15, 15.5, 2.6], // Lakeside Boardwalk Pier Branch -> Southwest Spoke
+    ];
+
+    // High-Resolution 256x256 Simplex/Perlin fBM Terrain with Procedural PBR Albedo, Bump & Roughness Maps
+    const geo = new THREE.PlaneGeometry(520, 520, 256, 256);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       pos.setY(i, this.groundY(pos.getX(i), pos.getZ(i)));
     }
     geo.computeVertexNormals();
-    const ter = new THREE.Mesh(
-      geo,
+
+    // Smooth per-vertex biome splat tinting blending lush grass, earthy dirt paths, weathered asphalt & hillside rock
+    const norm = geo.attributes.normal;
+    const colors = new Float32Array(pos.count * 3);
+    const cGrassRich = new THREE.Color(0x2a5428);
+    const cGrassSun = new THREE.Color(0x3f6e33);
+    const cDirt = new THREE.Color(0x6e5942);
+    const cAsphalt = new THREE.Color(0x343942);
+    const cRock = new THREE.Color(0x4c524b);
+    const cMix = new THREE.Color();
+    const cGrassVar = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const ny = Math.max(0, Math.min(1, norm.getY(i)));
+      const slope = 1 - ny;
+      const w = computeTerrainBiomeWeights(vx, vz, vy, slope, this.spokes);
+
+      // Organic sunlit meadow variation across grass zones
+      const patch = 0.5 + 0.5 * fbm2D(vx * 0.042 + 2.1, vz * 0.042 - 1.4, 3, 0.5, 2.0);
+      cGrassVar.copy(cGrassRich).lerp(cGrassSun, patch);
+
+      cMix.setRGB(
+        cGrassVar.r * w.grass + cDirt.r * w.dirt + cAsphalt.r * w.asphalt + cRock.r * w.rock,
+        cGrassVar.g * w.grass + cDirt.g * w.dirt + cAsphalt.g * w.asphalt + cRock.g * w.rock,
+        cGrassVar.b * w.grass + cDirt.b * w.dirt + cAsphalt.b * w.asphalt + cRock.b * w.rock
+      );
+      colors[i * 3] = cMix.r;
+      colors[i * 3 + 1] = cMix.g;
+      colors[i * 3 + 2] = cMix.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const terrainPbr = createTerrainPbrTextures(this.maxAniso);
+    const terMat = this.regBump(
       new THREE.MeshStandardMaterial({
-        map: this.tex.lawn(),
+        map: terrainPbr.map,
+        bumpMap: terrainPbr.bumpMap,
+        roughnessMap: terrainPbr.roughnessMap,
+        vertexColors: true,
         color: 0xffffff,
-        roughness: 0.91,
-      })
+        roughness: 0.94,
+        metalness: 0.02,
+      }),
+      0.11
     );
+    const ter = new THREE.Mesh(geo, terMat);
     ter.receiveShadow = true;
     this.scene.add(ter);
 
@@ -626,27 +679,18 @@ export class TandangMythosEngine {
       this.scene.add(fc);
     }
 
-    this.spokes = [
-      [0, 14, 0, 66.5, 7.0], // Main Entrance Avenue -> Takilya Ticket Plaza -> Approach
-      [0, -13.5, 0, -18.6, 5.4], // North Sunrise Hub Spoke
-      [6.8, -12.6, 13.8, -28.6, 3.6], // Drop Tower Spoke -> Boarding Arch
-      [12.6, -6.4, 23.0, -9.9, 3.6], // Diwata Rapids Spoke -> Timber Dock Arch
-      [12.0, 5.2, 19.6, 10.0, 4.2], // Grand Carousel Spoke -> Entry Arch
-      [9.5, 10.5, 22.4, 34.8, 3.5], // Southeast Spoke -> Klinika Forecourt
-      [-9.5, 10.5, -22.4, 34.8, 3.5], // Southwest Spoke -> Agimat Forecourt
-      [-13.6, -3.2, -25.8, -4.4, 3.6], // West Spoke -> Bakunawa Boarding Station
-      [-9.8, -10.6, -19.2, -20.8, 3.5], // Northwest Spoke -> Sarimanok Sky-Station
-      [-23.2, 35.6, -20.4, 50.6, 3.2], // South Exit Walkway through South Exit Gate
-      [13.9, 2.76, 16.0, 3.18, 2.2], // Central Plaza Restroom Spur
-      [-18.2, -3.65, -18.2, 0.8, 2.4], // Left Wing Restroom Spur
-      [32.6, 18.05, 35.4, 19.75, 2.4], // Right Wing Restroom Spur
-      [4.2, 36.2, 22.6, 35.6, 2.8], // Southeast Cross-Connector -> Klinika Forecourt
-      [-4.2, 36.2, -22.6, 35.6, 2.8], // Southwest Cross-Connector -> Agimat Forecourt
-      [23.2, 35.6, 19.2, 24.8, 3.2], // Southeast Garden Promenade Loop (Klinika -> Mid-Garden)
-      [19.2, 24.8, 23.6, 16.8, 3.2], // Southeast Garden Promenade Loop (Mid-Garden -> Carousel Plaza)
-      [-23.2, 35.6, -20.5, 24.2, 3.2], // Southwest Lakeside Promenade Loop (Agimat -> Lakeside)
-      [-20.5, 24.2, -21.2, 18.2, 3.2], // Southwest Lakeside Promenade Loop (-> Lakeside Boardwalk Pier)
+    // Seamless circular cobblestone paving hub at Lakeside Boardwalk Landing
+    const bendPads: [number, number, number][] = [
+      [-16.2, 15.5, 2.05], // Lakeside Boardwalk Pier cobblestone landing
     ];
+    for (const [bx, bz, br] of bendPads) {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(br, br + 0.14, 0.14, 20), pM);
+      pad.position.set(bx, 0.052, bz);
+      pad.receiveShadow = true;
+      this.scene.add(pad);
+    }
+
+    // Spokes already populated above for terrain biome verge blending
 
     const plazaCircles: [number, number, number][] = [
       [0, 0, 14.55], // Central Sunrise Plaza
@@ -654,6 +698,7 @@ export class TandangMythosEngine {
       [26, 14, 9.05], // Grand Carousel Plaza
       [-23.2, 35.6, 4.75], // Agimat Forecourt
       [23.2, 35.6, 4.75], // Klinika Forecourt
+      [-16.2, 15.5, 2.0], // Lakeside Boardwalk Pier landing
     ];
 
     const ptDistToSeg = (
@@ -677,7 +722,7 @@ export class TandangMythosEngine {
         if (Math.hypot(px - cx, pz - cz) < cr) return true;
       }
       // Takilya Ticket Forecourt & Security Apron widening zone
-      if (Math.abs(px) < 11.4 && pz > 50.0 && pz < 69.5) return true;
+      if (Math.abs(px) < 11.4 && pz > 48.35 && pz < 69.6) return true;
       for (let j = 0; j < this.spokes.length; j++) {
         if (j === skipIdx) continue;
         const [ox1, oz1, ox2, oz2, ow] = this.spokes[j];
@@ -751,12 +796,14 @@ export class TandangMythosEngine {
       rInner: number,
       rOuter: number,
       yPos: number,
-      segs: number
+      segs: number,
+      extraOpen?: (px: number, pz: number) => boolean
     ) => {
       const rMid = (rInner + rOuter) * 0.5;
       const isOpenAt = (a: number) => {
         const px = cx + Math.cos(a) * rMid;
         const pz = cz + Math.sin(a) * rMid;
+        if (extraOpen && extraOpen(px, pz)) return true;
         for (let j = 0; j < this.spokes.length; j++) {
           const [ox1, oz1, ox2, oz2, ow] = this.spokes[j];
           if (ptDistToSeg(px, pz, ox1, oz1, ox2, oz2) < ow * 0.5 + 0.12) return true;
@@ -797,8 +844,11 @@ export class TandangMythosEngine {
     };
 
     addClippedPlazaRingCurb(0, 0, 14.4, 15.0, 0.16, 72);
+    addClippedPlazaRingCurb(0, 44, 9.25, 9.65, 0.145, 56, (_px, pz) => pz > 48.25);
+    addClippedPlazaRingCurb(26, 14, 9.05, 9.45, 0.145, 56);
     addClippedPlazaRingCurb(-23.2, 35.6, 4.72, 5.05, 0.145, 44);
     addClippedPlazaRingCurb(23.2, 35.6, 4.72, 5.05, 0.145, 44);
+    addClippedPlazaRingCurb(-16.2, 15.5, 1.92, 2.2, 0.14, 28, (px, pz) => px < -16.8 && Math.abs(pz - 15.5) < 1.35);
   }
 
   private buildArchitecture() {
@@ -898,13 +948,35 @@ export class TandangMythosEngine {
         emissiveMap: capizTex,
         bumpMap: this.tex.capizBump(),
         emissive: 0xffc666,
-        emissiveIntensity: 1.38,
-        roughness: 0.3,
+        emissiveIntensity: 1.32,
+        roughness: 0.14,
+        metalness: 0.14,
+        envMapIntensity: 1.65,
       }),
       0.045
     );
+    const pbrLib = getRealisticMaterialLibrary(this.maxAniso);
+    const archGlassMat = pbrLib.createReflectiveGlass({
+      tint: 0x2a3f59,
+      emissive: 0xffc46b,
+      emissiveIntensity: 0.34,
+      transparent: true,
+      opacity: 0.56,
+    });
+    const brickM = new THREE.MeshStandardMaterial({
+      map: pbrLib.brick.map,
+      normalMap: pbrLib.brick.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: pbrLib.brick.roughnessMap,
+      color: 0xe6c8b6,
+      roughness: 0.88,
+    });
+    const recessBackM = new THREE.MeshStandardMaterial({
+      color: 0x161210,
+      roughness: 0.92,
+    });
 
-    // Shared Filipino Heritage Bahay-na-Bato Architectural Detail Helpers
+    // Shared Filipino Heritage Bahay-na-Bato Architectural Detail Helpers (physically recessed windows + sky-reflective glass)
     const addFramedCapizWindow = (
       parent: THREE.Object3D,
       x: number,
@@ -919,34 +991,55 @@ export class TandangMythosEngine {
       wg.position.set(x, y, z);
       wg.rotation.y = ry;
 
+      const frameT = 0.105;
+      const frameD = 0.19;
+      // Recessed backing cavity + glowing Capiz lattice set back inside deep timber surround
+      const backing = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, h + 0.04, 0.04), recessBackM);
+      backing.position.z = 0.015;
+      wg.add(backing);
+
       const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), capizWinMat);
-      pane.position.z = 0.025;
+      pane.position.z = 0.042;
       wg.add(pane);
 
-      const frameT = 0.095;
-      const frameD = 0.13;
-      // Top header lintel & gold crown molding
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 2.4, frameT * 1.25, frameD), timberM);
-      topBar.position.set(0, h * 0.5 + frameT * 0.5, 0.03);
+      // Exterior reflective glass glazing pane catching procedural sky-dome PMREM highlights
+      const glaze = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.04, h - 0.04), archGlassMat);
+      glaze.position.z = 0.068;
+      wg.add(glaze);
+
+      // Raised timber mullions dividing the recessed window bay
+      const vMullion = new THREE.Mesh(new THREE.BoxGeometry(0.045, h, 0.05), timberM);
+      vMullion.position.set(0, 0, 0.082);
+      wg.add(vMullion);
+      const hMullion = new THREE.Mesh(new THREE.BoxGeometry(w, 0.045, 0.05), timberM);
+      hMullion.position.set(0, h * 0.14, 0.082);
+      wg.add(hMullion);
+
+      // Deep beveled header lintel & gold crown molding
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 2.5, frameT * 1.35, frameD), timberM);
+      topBar.position.set(0, h * 0.5 + frameT * 0.55, 0.075);
       wg.add(topBar);
-      const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 1.8, 0.045, frameD + 0.03), gdM);
-      goldTrim.position.set(0, h * 0.5 + frameT * 1.22, 0.04);
+      const crownCornice = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 3.1, 0.065, frameD + 0.07), stM);
+      crownCornice.position.set(0, h * 0.5 + frameT * 1.32, 0.095);
+      wg.add(crownCornice);
+      const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 1.9, 0.045, frameD + 0.04), gdM);
+      goldTrim.position.set(0, h * 0.5 + frameT * 1.12, 0.085);
       wg.add(goldTrim);
-      // Projecting carved timber sill ledge
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 3.0, frameT * 1.15, frameD + 0.08), timberM);
-      sill.position.set(0, -h * 0.5 - frameT * 0.45, 0.06);
+      // Projecting beveled stone & timber sill ledge
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(w + frameT * 3.2, frameT * 1.25, frameD + 0.1), stM);
+      sill.position.set(0, -h * 0.5 - frameT * 0.48, 0.095);
       wg.add(sill);
-      // Left & right window jambs
+      // Deep recessed left & right window jambs
       for (const sx of [-1, 1]) {
         const jamb = new THREE.Mesh(new THREE.BoxGeometry(frameT, h + frameT, frameD), timberM);
-        jamb.position.set(sx * (w * 0.5 + frameT * 0.45), 0, 0.03);
+        jamb.position.set(sx * (w * 0.5 + frameT * 0.45), 0, 0.075);
         wg.add(jamb);
         if (withShutters) {
-          const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.22, h * 0.96, 0.06), timberM);
-          shutter.position.set(sx * (w * 0.5 + frameT + 0.14), 0, 0.04);
+          const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.24, h * 0.96, 0.07), timberM);
+          shutter.position.set(sx * (w * 0.5 + frameT + 0.15), 0, 0.06);
           wg.add(shutter);
-          const slatAcc = new THREE.Mesh(new THREE.BoxGeometry(0.14, h * 0.84, 0.075), wdM);
-          slatAcc.position.set(sx * (w * 0.5 + frameT + 0.14), 0, 0.045);
+          const slatAcc = new THREE.Mesh(new THREE.BoxGeometry(0.15, h * 0.84, 0.085), wdM);
+          slatAcc.position.set(sx * (w * 0.5 + frameT + 0.15), 0, 0.065);
           wg.add(slatAcc);
         }
       }
@@ -1383,64 +1476,58 @@ export class TandangMythosEngine {
       }
     }
 
-    // Sculpted Canted / Tilted Swept Pagoda-Hip Pavilion Roof (Unified assembly: zero protruding inner wood)
-    // Helper builds a smooth multi-ring concave tiled hip roof with gently upturned corner eaves
-    const buildSweptHipRoof = (
+    // Classic Filipino Bahay-na-Bato Straight Four-Slope Hip Roof (Level, Square & Flat-Eaved)
+    // Generates 4 crisp flat planar terracotta roof slopes with zero corner lift and distortion-free horizontal tile UVs
+    const buildStraightHipRoof = (
       baseHx: number,
       baseHz: number,
       topHx: number,
       topHz: number,
       height: number,
-      cornerLift: number,
-      rings = 8,
-      uSegs = 8
+      rings = 4,
+      uSegs = 6
     ): THREE.BufferGeometry => {
       const positions: number[] = [];
       const uvs: number[] = [];
       const indices: number[] = [];
 
-      const evalCorner = (s: number, sx: number, sz: number, out: THREE.Vector3) => {
-        const shrink = Math.pow(s, 0.86);
-        const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
-        const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
-        const y = height * Math.pow(s, 1.22) + cornerLift * Math.pow(1 - s, 2.2);
-        out.set(sx * hx, y, sz * hz);
-      };
-
-      const evalSidePoint = (
-        side: number,
-        s: number,
-        u: number, // [-1, 1]
-        out: THREE.Vector3
-      ) => {
-        const shrink = Math.pow(s, 0.86);
-        const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
-        const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
-        const lift = cornerLift * Math.pow(1 - s, 2.2) * (u * u);
-        const y = height * Math.pow(s, 1.22) + lift;
-        if (side === 0) out.set(u * hx, y, hz); // +Z front
-        else if (side === 1) out.set(hx, y, -u * hz); // +X right
-        else if (side === 2) out.set(-u * hx, y, -hz); // -Z back
-        else out.set(-hx, y, u * hz); // -X left
-      };
-
-      const p = new THREE.Vector3();
-      const sideWidths = [baseHx * 2, baseHz * 2, baseHx * 2, baseHz * 2];
+      const sideRuns = [baseHz - topHz, baseHx - topHx, baseHz - topHz, baseHx - topHx];
+      const tileW = 3.2;
+      const tileH = 2.1;
       let vertOffset = 0;
 
       for (let side = 0; side < 4; side++) {
-        const uRepeat = Math.max(1.2, sideWidths[side] / 4.8);
-        const vRepeat = Math.max(0.85, height / 2.4);
+        const slopeLen = Math.hypot(Math.max(0.01, sideRuns[side]), height);
         for (let r = 0; r <= rings; r++) {
           const s = r / rings;
+          const hx = THREE.MathUtils.lerp(baseHx, topHx, s);
+          const hz = THREE.MathUtils.lerp(baseHz, topHz, s);
+          const y = height * s;
+          const halfSpan = side === 0 || side === 2 ? hx : hz;
+
           for (let c = 0; c <= uSegs; c++) {
-            const frac = c / uSegs;
-            const u = frac * 2 - 1;
-            evalSidePoint(side, s, u, p);
-            positions.push(p.x, p.y, p.z);
-            uvs.push(frac * uRepeat, s * vRepeat);
+            const u = (c / uSegs) * 2 - 1; // [-1, 1]
+            let px = 0;
+            let pz = 0;
+            if (side === 0) {
+              px = u * hx;
+              pz = hz;
+            } else if (side === 1) {
+              px = hx;
+              pz = -u * hz;
+            } else if (side === 2) {
+              px = -u * hx;
+              pz = -hz;
+            } else {
+              px = -hx;
+              pz = u * hz;
+            }
+            positions.push(px, y, pz);
+            // World-proportional UVs keep horizontal clay tile courses straight across the trapezoid
+            uvs.push((u * halfSpan) / tileW + 0.5, (s * slopeLen) / tileH);
           }
         }
+
         const stride = uSegs + 1;
         for (let r = 0; r < rings; r++) {
           for (let c = 0; c < uSegs; c++) {
@@ -1454,9 +1541,6 @@ export class TandangMythosEngine {
         vertOffset += (rings + 1) * stride;
       }
 
-      // Keep evalCorner referenced for identical profile symmetry
-      void evalCorner;
-
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -1465,171 +1549,136 @@ export class TandangMythosEngine {
       return geo;
     };
 
-    // Matching curved underside soffit geometry (y = cornerLift * u^2 * v^2) hugs the upturned eaves seamlessly
-    const buildSweptSoffit = (
-      baseHx: number,
-      baseHz: number,
-      cornerLift: number,
-      segs = 8
-    ): THREE.BufferGeometry => {
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-      for (let iz = 0; iz <= segs; iz++) {
-        const fv = iz / segs;
-        const v = fv * 2 - 1;
-        for (let ix = 0; ix <= segs; ix++) {
-          const fu = ix / segs;
-          const u = fu * 2 - 1;
-          const y = cornerLift * (u * u) * (v * v) - 0.02;
-          positions.push(u * baseHx, y, v * baseHz);
-          uvs.push(fu * 3, fv * 2);
-        }
-      }
-      const stride = segs + 1;
-      for (let iz = 0; iz < segs; iz++) {
-        for (let ix = 0; ix < segs; ix++) {
-          const i00 = iz * stride + ix;
-          const i10 = i00 + 1;
-          const i01 = i00 + stride;
-          const i11 = i01 + 1;
-          // Winding faces -Y (downward, visible from below in Walk Mode)
-          indices.push(i00, i10, i11, i00, i11, i01);
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      return geo;
-    };
-
-    const addSweptRoofTrim = (
+    // Level flat wood soffit, crisp horizontal dark-timber fascia, gold drip molding & straight diagonal hip-ridge caps
+    const addStraightHipRoofTrim = (
       parent: THREE.Group,
       baseHx: number,
       baseHz: number,
       topHx: number,
       topHz: number,
       height: number,
-      cornerLift: number,
-      hipRadius: number,
-      eaveRadius: number,
-      finialScale: number
+      fasciaH: number,
+      hipSize: number
     ) => {
-      // 4 Curved Antique-Gold Hip Ridge Ribs hugging the exact roof corner sweeps
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const pts: THREE.Vector3[] = [];
-          for (let k = 0; k <= 8; k++) {
-            const s = k / 8;
-            const shrink = Math.pow(s, 0.86);
-            const hx = THREE.MathUtils.lerp(baseHx, topHx, shrink);
-            const hz = THREE.MathUtils.lerp(baseHz, topHz, shrink);
-            const y = height * Math.pow(s, 1.22) + cornerLift * Math.pow(1 - s, 2.2) + hipRadius * 0.6;
-            pts.push(new THREE.Vector3(sx * hx, y, sz * hz));
-          }
-          const hipCurve = new THREE.CatmullRomCurve3(pts);
-          const hipMesh = new THREE.Mesh(
-            new THREE.TubeGeometry(hipCurve, 12, hipRadius, 6, false),
-            gdM
-          );
-          parent.add(hipMesh);
+      // 1. Flat level warm-wood underside soffit ceiling (clean & solid when viewed from beneath in Walk Mode)
+      const soffit = new THREE.Mesh(
+        new THREE.BoxGeometry(baseHx * 2 - 0.08, 0.08, baseHz * 2 - 0.08),
+        wdM
+      );
+      soffit.position.y = -0.02;
+      parent.add(soffit);
 
-          // Upturned gilded eaves corner finial
-          addRoofFinial(parent, sx * baseHx, cornerLift + 0.04, sz * baseHz, finialScale);
-        }
-      }
+      // 2. Crisp horizontal perimeter dark-timber fascia boards + antique-gold eaves drip trim (level at every corner)
+      const trimThick = 0.14;
+      const goldH = Math.max(0.05, fasciaH * 0.34);
+      for (const sz of [-1, 1]) {
+        const fasciaFB = new THREE.Mesh(
+          new THREE.BoxGeometry(baseHx * 2 + trimThick, fasciaH, trimThick),
+          timberM
+        );
+        fasciaFB.position.set(0, -fasciaH * 0.35, sz * baseHz);
+        parent.add(fasciaFB);
 
-      // 4 Swept Curved Perimeter Eaves Fascia Rails (Gold outer + Dark Narra underside bead)
-      for (let side = 0; side < 4; side++) {
-        const edgePts: THREE.Vector3[] = [];
-        for (let c = 0; c <= 8; c++) {
-          const u = (c / 8) * 2 - 1;
-          const y = cornerLift * (u * u);
-          if (side === 0) edgePts.push(new THREE.Vector3(u * baseHx, y, baseHz));
-          else if (side === 1) edgePts.push(new THREE.Vector3(baseHx, y, -u * baseHz));
-          else if (side === 2) edgePts.push(new THREE.Vector3(-u * baseHx, y, -baseHz));
-          else edgePts.push(new THREE.Vector3(-baseHx, y, u * baseHz));
-        }
-        const edgeCurve = new THREE.CatmullRomCurve3(edgePts);
-        const goldEdge = new THREE.Mesh(
-          new THREE.TubeGeometry(edgeCurve, 12, eaveRadius, 6, false),
+        const goldFB = new THREE.Mesh(
+          new THREE.BoxGeometry(baseHx * 2 + trimThick + 0.06, goldH, trimThick + 0.05),
           gdM
         );
-        parent.add(goldEdge);
+        goldFB.position.set(0, 0.04, sz * baseHz);
+        parent.add(goldFB);
+      }
+      for (const sx of [-1, 1]) {
+        const fasciaLR = new THREE.Mesh(
+          new THREE.BoxGeometry(trimThick, fasciaH, baseHz * 2 + trimThick),
+          timberM
+        );
+        fasciaLR.position.set(sx * baseHx, -fasciaH * 0.35, 0);
+        parent.add(fasciaLR);
+
+        const goldLR = new THREE.Mesh(
+          new THREE.BoxGeometry(trimThick + 0.05, goldH, baseHz * 2 + trimThick + 0.06),
+          gdM
+        );
+        goldLR.position.set(sx * baseHx, 0.04, 0);
+        parent.add(goldLR);
+      }
+
+      // 3. Four straight diagonal antique-gold hip-ridge cap beams (no upward curve, no corner spires)
+      const p0 = new THREE.Vector3();
+      const p1 = new THREE.Vector3();
+      const mid = new THREE.Vector3();
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          p0.set(sx * baseHx, 0.04, sz * baseHz);
+          p1.set(sx * topHx, height + 0.04, sz * topHz);
+          const len = p0.distanceTo(p1);
+          mid.addVectors(p0, p1).multiplyScalar(0.5);
+
+          const hipCap = new THREE.Mesh(new THREE.BoxGeometry(hipSize, hipSize * 0.85, len + 0.06), gdM);
+          hipCap.position.copy(mid);
+          hipCap.lookAt(p1);
+          parent.add(hipCap);
+        }
       }
     };
 
-    // Clean recessed shadow-reveal collar bridging rectangular hall walls to the tilted canopy (sealed all around, never pokes outside)
-    const hallRoofCollar = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.62, 6.0), timberM);
-    hallRoofCollar.position.y = 4.4;
+    // Flush dark-timber frieze collar & exposed wooden eaves brackets supporting the level soffit cleanly
+    const hallRoofCollar = new THREE.Mesh(new THREE.BoxGeometry(13.56, 0.24, 6.36), timberM);
+    hallRoofCollar.position.y = 4.2;
     hall.add(hallRoofCollar);
     addEavesBrackets(hall, 13.6, 6.4, 3.88, 7, 3);
 
-    // Unified Tilted & Canted Canopy Group (Preserves signature angled roof silhouette with 100% flush geometry)
+    // Squared, Level Bahay-na-Bato Main Hip Roof Assembly (Zero Tilt, Zero Twist, Zero Lifted Corners)
     const roofGroup = new THREE.Group();
-    roofGroup.position.set(0, 4.44, 0);
-    roofGroup.rotation.y = 0.24; // Deliberate artistic cant harmonized with circular plaza
-    roofGroup.rotation.z = 0.024; // Graceful subtle pavilion tilt (clears all wall corners cleanly)
+    roofGroup.position.set(0, 4.3, 0);
+    roofGroup.rotation.set(0, 0, 0);
 
-    const mainBaseHx = 9.05;
-    const mainBaseHz = 5.95;
-    const mainTopHx = 2.05;
-    const mainTopHz = 1.05;
-    const mainRoofH = 3.15;
-    const mainLift = 0.34;
+    const mainBaseHx = 8.45;
+    const mainBaseHz = 4.95;
+    const mainTopHx = 2.45;
+    const mainTopHz = 1.2;
+    const mainRoofH = 2.85;
 
     const mainRoofMesh = new THREE.Mesh(
-      buildSweptHipRoof(mainBaseHx, mainBaseHz, mainTopHx, mainTopHz, mainRoofH, mainLift, 8, 8),
+      buildStraightHipRoof(mainBaseHx, mainBaseHz, mainTopHx, mainTopHz, mainRoofH, 4, 6),
       rfM
     );
     mainRoofMesh.castShadow = true;
     mainRoofMesh.receiveShadow = true;
     roofGroup.add(mainRoofMesh);
 
-    // Finished curved warm-wood underside soffit ceiling hugging the upturned eaves seamlessly
-    const soffitPlane = new THREE.Mesh(
-      buildSweptSoffit(mainBaseHx * 0.995, mainBaseHz * 0.995, mainLift, 8),
-      wdM
-    );
-    roofGroup.add(soffitPlane);
-
-    addSweptRoofTrim(
+    addStraightHipRoofTrim(
       roofGroup,
       mainBaseHx,
       mainBaseHz,
       mainTopHx,
       mainTopHz,
       mainRoofH,
-      mainLift,
-      0.11,
-      0.1,
-      0.56
+      0.22,
+      0.16
     );
 
-    // Elevated Bahay-na-Bato Ventilated Capiz Clerestory Cupola seated flush on top of the tilted roof ridge
+    // Elevated Bahay-na-Bato Ventilated Capiz Clerestory Cupola seated level and square on top of the main hip roof
     const cupola = new THREE.Group();
     cupola.position.set(0, mainRoofH - 0.02, 0);
 
-    // Flared gold & terracotta saddle base seals seamlessly against the upper roof opening
+    // Flared gold & maroon saddle base seals seamlessly against the upper roof ridge opening
     const cupCollar = new THREE.Mesh(
-      new THREE.BoxGeometry(mainTopHx * 2.08, 0.2, mainTopHz * 2.12),
+      new THREE.BoxGeometry(mainTopHx * 2.06, 0.2, mainTopHz * 2.1),
       gdM
     );
     cupCollar.position.y = 0.06;
     cupola.add(cupCollar);
 
     const hallCupPlinth = new THREE.Mesh(
-      new THREE.BoxGeometry(mainTopHx * 1.94, 0.16, mainTopHz * 1.96),
+      new THREE.BoxGeometry(mainTopHx * 1.92, 0.16, mainTopHz * 1.94),
       marM
     );
     hallCupPlinth.position.y = 0.22;
     cupola.add(hallCupPlinth);
 
-    const cupW = mainTopHx * 1.8;
-    const cupD = mainTopHz * 1.76;
-    const cupH = 1.05;
+    const cupW = mainTopHx * 1.78;
+    const cupD = mainTopHz * 1.74;
+    const cupH = 1.04;
     for (const cx of [-cupW * 0.48, 0, cupW * 0.48]) {
       for (const cz of [-cupD * 0.48, cupD * 0.48]) {
         const cPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, cupH, 0.16), timberM);
@@ -1654,62 +1703,52 @@ export class TandangMythosEngine {
       cupola.add(cSide);
     }
 
-    // Upper cupola gilded cornice & matching mini swept concave terracotta roof
-    const cupRim = new THREE.Mesh(new THREE.BoxGeometry(cupW + 0.48, 0.14, cupD + 0.48), gdM);
+    // Upper cupola gilded cornice & matching straight flat-eave terracotta hip roof
+    const cupRim = new THREE.Mesh(new THREE.BoxGeometry(cupW + 0.42, 0.14, cupD + 0.42), gdM);
     cupRim.position.y = 0.3 + cupH + 0.06;
     cupola.add(cupRim);
 
     const cupRoofGroup = new THREE.Group();
-    cupRoofGroup.position.y = 0.3 + cupH + 0.12;
-    const cupBaseHx = cupW * 0.68;
-    const cupBaseHz = cupD * 0.78;
-    const cupRoofH = 1.24;
-    const cupLift = 0.16;
+    cupRoofGroup.position.y = 0.3 + cupH + 0.14;
+    const cupBaseHx = cupW * 0.65;
+    const cupBaseHz = cupD * 0.76;
+    const cupTopHx = 0.62;
+    const cupTopHz = 0.06;
+    const cupRoofH = 1.18;
+
     const cupRoofMesh = new THREE.Mesh(
-      buildSweptHipRoof(cupBaseHx, cupBaseHz, 0.42, 0.16, cupRoofH, cupLift, 6, 6),
+      buildStraightHipRoof(cupBaseHx, cupBaseHz, cupTopHx, cupTopHz, cupRoofH, 3, 4),
       rfM
     );
     cupRoofMesh.castShadow = true;
     cupRoofGroup.add(cupRoofMesh);
 
-    const cupSoffit = new THREE.Mesh(
-      buildSweptSoffit(cupBaseHx * 0.99, cupBaseHz * 0.99, cupLift, 6),
-      wdM
-    );
-    cupRoofGroup.add(cupSoffit);
-
-    addSweptRoofTrim(
+    addStraightHipRoofTrim(
       cupRoofGroup,
       cupBaseHx,
       cupBaseHz,
-      0.42,
-      0.16,
+      cupTopHx,
+      cupTopHz,
       cupRoofH,
-      cupLift,
-      0.06,
-      0.065,
-      0.34
+      0.14,
+      0.1
     );
 
-    // Gilded crest bar & twin + center lotus spires crowning the cupola
-    const cupCrest = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.22), gdM);
+    // Clean straight horizontal Filipino heritage ridge cap & central brass finial crowning the cupola
+    const cupCrest = new THREE.Mesh(new THREE.BoxGeometry(cupTopHx * 2 + 0.16, 0.14, 0.2), gdM);
     cupCrest.position.y = cupRoofH + 0.04;
     cupRoofGroup.add(cupCrest);
-    addRoofFinial(cupRoofGroup, 0, cupRoofH + 0.12, 0, 1.05);
-    addRoofFinial(cupRoofGroup, -0.44, cupRoofH + 0.08, 0, 0.56);
-    addRoofFinial(cupRoofGroup, 0.44, cupRoofH + 0.08, 0, 0.56);
+    addRoofFinial(cupRoofGroup, 0, cupRoofH + 0.12, 0, 0.78);
 
     cupola.add(cupRoofGroup);
     roofGroup.add(cupola);
 
-    // Warm hanging eaves pendant lanterns suspended cleanly from the tilted overhanging roof soffit
+    // Warm hanging eaves pendant lanterns suspended at a uniform level height from the flat wooden soffit
     const roofDetail = new THREE.Group();
     const lanternZ = mainBaseHz - 0.65;
-    const vLantern = lanternZ / mainBaseHz;
+    const soffitY = -0.05;
     for (const sz of [-1, 1]) {
       for (const lx of [-6.4, -2.8, 2.8, 6.4]) {
-        const uLantern = lx / mainBaseHx;
-        const soffitY = mainLift * (uLantern * uLantern) * (vLantern * vLantern) - 0.01;
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 5), gdM);
         rod.position.set(lx, soffitY - 0.21, sz * lanternZ);
         roofDetail.add(rod);
@@ -2314,67 +2353,108 @@ export class TandangMythosEngine {
       entryStep.position.set(0, 0.11, d * 0.5 + 0.24);
       g.add(entryStep);
 
+      // Textured brick lower wainscot + upper heritage stucco/timber facade
       const wallMat = badge === 'wc' ? stM : badge === 'cross' ? wlM : wdM;
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 3.4, d), wallMat);
-      b.position.y = 1.85;
+      const lowerWainscot = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 1.04, d + 0.08), brickM);
+      lowerWainscot.position.y = 0.82;
+      lowerWainscot.castShadow = true;
+      lowerWainscot.receiveShadow = true;
+      g.add(lowerWainscot);
+
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 2.52, d), wallMat);
+      b.position.y = 2.34;
       b.castShadow = true;
+      b.receiveShadow = true;
       g.add(b);
 
-      // Dark-timber corner pilasters, waist belt molding & eaves frieze
+      // Dark-timber corner pilasters, waist belt molding & beveled eaves frieze
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          const pil = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.48, 0.24), timberM);
+          const pil = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.48, 0.26), timberM);
           pil.position.set(sx * (w * 0.5 - 0.04), 1.86, sz * (d * 0.5 - 0.04));
           g.add(pil);
         }
       }
-      const belt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.22, 0.13, d + 0.22), timberM);
-      belt.position.y = 0.92;
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.14, d + 0.24), stM);
+      belt.position.y = 1.32;
       g.add(belt);
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.22, d + 0.28), timberM);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.24, d + 0.34), timberM);
       frieze.position.y = 3.5;
       g.add(frieze);
-      const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.07, d + 0.34), gdM);
+      const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.07, d + 0.4), gdM);
       goldTrim.position.y = 3.63;
       g.add(goldTrim);
 
-      // Backlit Capiz-grid storefront window with timber frame & flanking wall sconces
+      // Recessed Timber & Glass Entrance Doorway + Flanking Backlit Capiz Windows
       const isCompact = badge === 'wc';
-      addFramedCapizWindow(
-        g,
-        0,
-        1.88,
-        d * 0.5,
-        w * (isCompact ? 0.56 : 0.64),
-        isCompact ? 1.45 : 1.72,
-        0,
-        !isCompact
-      );
+      const doorW = isCompact ? 1.12 : 1.56;
+      const doorH = 2.28;
+      const doorGrp = new THREE.Group();
+      doorGrp.position.set(0, 0.38 + doorH * 0.5, d * 0.5);
+      // Recessed dark surround reveal
+      const doorReveal = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.26, doorH + 0.18, 0.22), timberM);
+      doorReveal.position.z = 0.05;
+      doorGrp.add(doorReveal);
+      const doorCavity = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.06), recessBackM);
+      doorCavity.position.z = 0.09;
+      doorGrp.add(doorCavity);
+      // Double wooden door leaves with reflective upper glass lites & brass pulls
+      const leafW = doorW * 0.48;
+      for (const sx of [-1, 1]) {
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, doorH - 0.08, 0.06), timberM);
+        leaf.position.set(sx * (leafW * 0.5 + 0.015), -0.02, 0.12);
+        doorGrp.add(leaf);
+        const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(leafW * 0.66, doorH * 0.46), archGlassMat);
+        doorGlass.position.set(sx * (leafW * 0.5 + 0.015), doorH * 0.15, 0.155);
+        doorGrp.add(doorGlass);
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 6), gdM);
+        handle.position.set(sx * 0.08, -0.06, 0.17);
+        doorGrp.add(handle);
+      }
+      // Stone threshold & lintel header
+      const doorLintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.48, 0.16, 0.28), stM);
+      doorLintel.position.set(0, doorH * 0.5 + 0.12, 0.08);
+      doorGrp.add(doorLintel);
+      g.add(doorGrp);
+
       if (!isCompact) {
-        addWallSconce(g, -w * 0.41, 2.22, d * 0.5, 0);
-        addWallSconce(g, w * 0.41, 2.22, d * 0.5, 0);
+        // Twin recessed Capiz showcase windows flanking the entrance doorway
+        const sideFrontW = Math.max(1.05, (w - doorW) * 0.34);
+        addFramedCapizWindow(g, -(doorW * 0.5 + sideFrontW * 0.5 + 0.34), 1.98, d * 0.5, sideFrontW, 1.48, 0, true);
+        addFramedCapizWindow(g, doorW * 0.5 + sideFrontW * 0.5 + 0.34, 1.98, d * 0.5, sideFrontW, 1.48, 0, true);
+        addWallSconce(g, -doorW * 0.5 - 0.2, 2.38, d * 0.5, 0);
+        addWallSconce(g, doorW * 0.5 + 0.2, 2.38, d * 0.5, 0);
       } else {
-        addWallSconce(g, 0, 2.94, d * 0.5, 0);
+        addWallSconce(g, 0, 2.98, d * 0.5, 0);
       }
 
       // Framed Capiz side windows & rear window for 360-degree architectural polish
       const sideWinW = Math.max(0.92, d * 0.44);
       const sideWinH = isCompact ? 1.1 : 1.45;
       for (const sx of [-1, 1]) {
-        addFramedCapizWindow(g, sx * (w * 0.5), 1.92, 0, sideWinW, sideWinH, sx > 0 ? Math.PI / 2 : -Math.PI / 2, false);
+        addFramedCapizWindow(g, sx * (w * 0.5), 1.96, 0, sideWinW, sideWinH, sx > 0 ? Math.PI / 2 : -Math.PI / 2, false);
       }
       addFramedCapizWindow(g, 0, 2.02, -d * 0.5, w * 0.44, isCompact ? 0.96 : 1.35, Math.PI, false);
 
-      // Overhanging scalloped-tile hip roof, carved eaves brackets & gilded peak finial
+      // Multi-part Pitched Overhanging Clay-Tile Hip Roof with Deep Eaves Soffit, Ridge Beam & Finial
       addEavesBrackets(g, w, d, 3.44, isCompact ? 3 : 4, 2);
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(w + 1.05, 0.14, d + 1.05), timberM);
+      soffit.position.y = 3.66;
+      soffit.castShadow = true;
+      soffit.receiveShadow = true;
+      g.add(soffit);
       const roofH = isCompact ? 1.85 : 2.25;
-      const r = new THREE.Mesh(new THREE.ConeGeometry(w * 0.86, roofH, 4), rfM);
+      const r = new THREE.Mesh(new THREE.ConeGeometry(w * 0.88, roofH, 4), rfM);
       r.rotation.y = Math.PI / 4;
-      r.scale.set(1.16, 1, (d / w) * 1.24);
-      r.position.y = 3.58 + roofH * 0.5;
+      r.scale.set(1.18, 1, (d / w) * 1.26);
+      r.position.y = 3.68 + roofH * 0.5;
       r.castShadow = true;
+      r.receiveShadow = true;
       g.add(r);
-      addRoofFinial(g, 0, 3.58 + roofH - 0.04, 0, isCompact ? 0.72 : 0.92);
+      const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.45, w * 0.28), 0.14, 0.2), gdM);
+      ridgeCap.position.y = 3.66 + roofH;
+      g.add(ridgeCap);
+      addRoofFinial(g, 0, 3.68 + roofH - 0.02, 0, isCompact ? 0.72 : 0.92);
 
       if (awning) {
         const awMat = this.regBump(
@@ -5506,6 +5586,10 @@ export class TandangMythosEngine {
       const trI = new THREE.InstancedMesh(geoSet.trunkGeo, perimTrunkMat, list.length);
       const caI = new THREE.InstancedMesh(geoSet.canopyGeo, perimCanopyMat, list.length);
       const spI = new THREE.InstancedMesh(geoSet.sprigGeo, perimSprigMat, list.length);
+      trI.castShadow = false;
+      trI.receiveShadow = true;
+      caI.castShadow = true;
+      caI.receiveShadow = true;
       const col = new THREE.Color();
 
       list.forEach((t, i) => {
@@ -5551,6 +5635,7 @@ export class TandangMythosEngine {
     // Park Infill: Twin Fountains, Lakeside Boardwalk, Fiesta Carts, Sculptures, Gazebos, Palms & Fireflies
     this.infill = buildParkInfill({
       scene: this.scene,
+      collisionWorld: this.collisionWorld,
       tex: this.tex,
       spokes: this.spokes,
       groundY: (x, z) => this.groundY(x, z),
@@ -5624,8 +5709,8 @@ export class TandangMythosEngine {
     this.eyes.forEach((e) => markDynamicSubtree(e));
     this.mist.forEach((m) => markDynamicSubtree(m.m));
     this.sprays.forEach((s) => markDynamicSubtree(s.sp));
-    this.detailMeshes.forEach((o) => markDynamicSubtree(o));
-    this.optGlows.forEach((g) => markDynamicSubtree(g));
+    this.detailMeshes.forEach((o) => markEcoDetail(o));
+    this.optGlows.forEach((g) => markEcoDetail(g));
     markDynamicSubtree(this.capizShellMesh);
     markDynamicSubtree(this.capizFrameMesh);
     markDynamicSubtree(this.capizHaloBatch?.mesh);
@@ -5659,9 +5744,8 @@ export class TandangMythosEngine {
       btn.type = 'button';
       btn.className = 'pin-pill';
       const dot = document.createElement('span');
-      dot.className = 'w-2 h-2 rounded-full shrink-0';
+      dot.className = 'pin-dot';
       dot.style.background = n.color;
-      dot.style.boxShadow = `0 0 8px ${n.color}`;
       const label = document.createElement('span');
       label.textContent = n.name;
       btn.appendChild(dot);
@@ -5780,7 +5864,9 @@ export class TandangMythosEngine {
 
   private handleResize() {
     if (!this.camera || !this.renderer) return;
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.viewW = window.innerWidth;
+    this.viewH = Math.max(1, window.innerHeight);
+    const aspect = this.viewW / this.viewH;
     this.camera.aspect = aspect;
     this.camera.fov = aspect < 0.85 ? Math.min(66, 46 / Math.pow(aspect, 0.36)) : 46;
     this.camera.updateProjectionMatrix();
@@ -5825,7 +5911,7 @@ export class TandangMythosEngine {
     }
     if ((prev === 'pov' || prev === 'walk') && m !== 'pov' && m !== 'walk') {
       this.camera.up.set(0, 1, 0);
-      this.camera.fov = 46;
+      this.camera.fov = this.baseFov;
       this.camera.updateProjectionMatrix();
     }
     if (m !== 'explore' && this.orbit) {
@@ -5889,12 +5975,13 @@ export class TandangMythosEngine {
     this.eco = eco;
     this.drs.setEco(eco);
     this.lightPool?.setEco(eco);
-    const shadows = !eco && !this.isSoftwareGl;
+    const shadows = !eco && this.shadowsEnabled && !this.isSoftwareGl;
     this.renderer.shadowMap.enabled = shadows;
     this.duskKey.castShadow = shadows;
+    if (shadows) this.renderer.shadowMap.needsUpdate = true;
     this.crowd.setEcoMode(eco);
     this.optGlows.forEach((s) => {
-      s.visible = !eco;
+      s.visible = !eco && this.glowsVisible;
     });
     this.bumpMats.forEach((b) => {
       b.mat.bumpScale = eco ? b.base * 0.2 : b.base;
@@ -5902,6 +5989,9 @@ export class TandangMythosEngine {
     this.detailMeshes.forEach((obj) => {
       obj.visible = !eco;
     });
+    if (this.detailBatchRoot) {
+      this.detailBatchRoot.visible = !eco;
+    }
     this.infill?.setEco(eco);
     this.ticketBooth?.setEco(eco);
     this.diwataRuntime?.setEco(eco);
@@ -5911,8 +6001,74 @@ export class TandangMythosEngine {
     this.cinematicLighting.setEco(eco);
   }
 
+  public setShadowsEnabled(enabled: boolean) {
+    this.shadowsEnabled = enabled;
+    const shadows = enabled && !this.eco && !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = shadows;
+    this.duskKey.castShadow = shadows;
+    if (shadows) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public setCrowdVisible(visible: boolean) {
+    this.crowd.setCrowdVisible(visible);
+  }
+
+  public setAmbientGlowsVisible(visible: boolean) {
+    this.glowsVisible = visible;
+    this.optGlows.forEach((s) => {
+      s.visible = visible && !this.eco;
+    });
+  }
+
+  public setCameraFov(fov: number) {
+    const clamped = Math.min(76, Math.max(36, Math.round(fov)));
+    this.baseFov = clamped;
+    this.player?.setWalkFov(clamped + 14);
+    if (this.mode === 'walk') {
+      this.camera.fov = Math.min(86, clamped + 14);
+      this.camera.updateProjectionMatrix();
+    } else if (this.mode !== 'pov') {
+      this.camera.fov = clamped;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public setCameraSpeed(multiplier: number) {
+    const clamped = Math.min(2.0, Math.max(0.5, multiplier));
+    this.controls.rotateSpeed = clamped;
+    this.controls.zoomSpeed = clamped;
+    this.controls.panSpeed = clamped;
+    this.controls.autoRotateSpeed = 0.65 * clamped;
+    this.player?.setSpeedMultiplier(clamped);
+  }
+
+  public getCameraSnapshot(): { pos: [number, number, number]; tgt: [number, number, number] } {
+    const p = this.camera.position;
+    let tx = this.controls.target.x;
+    let ty = this.controls.target.y;
+    let tz = this.controls.target.z;
+    if (this.mode !== 'explore') {
+      this.camera.getWorldDirection(this._v0);
+      tx = p.x + this._v0.x * 22;
+      ty = Math.max(1.2, p.y + this._v0.y * 22);
+      tz = p.z + this._v0.z * 22;
+    }
+    const r = (v: number) => Math.round(v * 100) / 100;
+    return {
+      pos: [r(p.x), r(p.y), r(p.z)],
+      tgt: [r(tx), r(ty), r(tz)],
+    };
+  }
+
   public setLightingMood(mood: LightingMood) {
     this.cinematicLighting.setMood(mood);
+    if (!this.skyEnvCache[mood]) {
+      this.skyEnvCache[mood] = createSkyPmremEnvironment(this.renderer, mood);
+    }
+    this.scene.environment = this.skyEnvCache[mood] ?? this.scene.environment;
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   public setAudioEnabled(enabled: boolean) {
@@ -6284,9 +6440,11 @@ export class TandangMythosEngine {
     } else {
       this.lightFocusPos.copy(this.camera.position);
     }
-    this.lightPool?.update(this.lightFocusPos);
+    if ((this.frameTick & 3) === 0 || this.frameTick < 4) {
+      this.lightPool?.update(this.lightFocusPos, dt * 4);
+    }
     const atm = this.windWeather.getAtmosphereState();
-    this.cinematicLighting.update(
+    const shadowMoved = this.cinematicLighting.update(
       t,
       dt,
       atm.keyScale,
@@ -6295,6 +6453,10 @@ export class TandangMythosEngine {
       this.mode === 'walk' ? this.lightFocusPos : null,
       this.mode === 'walk'
     );
+    // Adaptive 30Hz shadow pass (or immediate on shadow frustum/direction shift) — 4x sharper 2048px shadows at 50% shadow GPU cost!
+    if (this.renderer.shadowMap.enabled && (halfRateTick || shadowMoved || this.frameTick <= 2)) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     // Dynamic 3D Localized Ambient Audio Zones + Moving Ride Thrill Shouts driven by camera pose, crowd density & wind
     this.ambientAudio.update(
@@ -6307,10 +6469,10 @@ export class TandangMythosEngine {
       this.windWeather.getNormalizedWind()
     );
 
-    // Project 3D Landmark Pins (cached DOM writes skip unchanged transforms & skipped in POV/Walk)
+    // Project 3D Landmark Pins (cached DOM writes + cached viewport dims skip forced layout queries every frame)
     if (this.pinsOn && this.mode !== 'pov' && this.mode !== 'walk') {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = this.viewW;
+      const h = this.viewH;
       for (const p of this.pins) {
         this._vp.copy(p.w).project(this.camera);
         const vis =
@@ -6398,9 +6560,11 @@ export class TandangMythosEngine {
           });
         }
       });
-      if (this.scene.environment) {
-        this.scene.environment.dispose();
+      for (const envTex of Object.values(this.skyEnvCache)) {
+        envTex?.dispose();
       }
+      this.skyEnvCache = {};
+      this.scene.environment = null;
     }
 
     if (this.renderer) {

@@ -9,6 +9,15 @@ import {
   getTreeBarkTextures,
   getTreeFoliageTextures,
 } from './RealisticTreeBuilder';
+import { getRealisticMaterialLibrary } from './RealisticMaterials';
+import {
+  ALL_VEHICLE_KINDS,
+  VEHICLE_DIMENSIONS,
+  VehicleDesignKind,
+  buildCombinedLightsGeometry,
+  createVehicleMaterials,
+  getVehiclePrototype,
+} from './RealisticVehicleBuilder';
 
 /* ============================================================================
  *  LAGUNA / SLEX SUBURBAN HORIZON, EXPRESSWAY, OVERPASS & GREENBELT BUILDER
@@ -21,8 +30,9 @@ import {
  *    - North & East suburban perimeter boulevards
  *    - Composite multi-part Laguna lifestyle malls, mid-rise condos, BPO office
  *      blocks, Filipino townhouses/shophouses & distant Alabang horizon towers
- *    - Live 92-vehicle instanced traffic (sedans, SUVs, jeepneys, buses, trucks)
- *      with headlights, taillights & zero per-frame allocations
+ *    - Live 120+ vehicle instanced traffic across 12 sculpted designs (sedans,
+ *      hatchbacks, sports coupes, SUVs, pickups, vans, jeepneys, buses, trucks,
+ *      commuter scooters, sportbikes & cruisers with riders) and zero per-frame GC
  *    - 250+ extra wind-swayed roadside broadleaf trees & tropical palms
  * ========================================================================== */
 
@@ -573,7 +583,6 @@ if ( vLampIntensity > 0.001 ) {
  *  LIVE TRAFFIC DESCRIPTOR & RUNTIME INTERFACE
  * -------------------------------------------------------------------------- */
 
-type VehicleKind = 'sedan' | 'suv' | 'jeepney' | 'bus' | 'truck';
 type LaneAxis = 'x' | 'z';
 
 interface TrafficLane {
@@ -590,15 +599,10 @@ interface VehicleAgent {
   laneIdx: number;
   pos: number;
   speed: number;
-  kind: VehicleKind;
-  len: number;
-  wid: number;
-  bodyH: number;
-  cabLen: number;
-  cabH: number;
-  cabOffsetZ: number;
+  kind: VehicleDesignKind;
+  lateralOffset: number;
+  phase: number;
   colorHex: number;
-  cabColorHex: number;
 }
 
 export interface SuburbanHorizonRuntime {
@@ -636,99 +640,231 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   root.name = 'LagunaSuburbanHorizon';
   scene.add(root);
 
-  // ---- Shared Pooled Materials (Auto-Batched by SceneOptimizer) ----
+  // ---- Shared Pooled PBR Materials (Auto-Batched by SceneOptimizer) ----
+  const pbrLib = getRealisticMaterialLibrary(maxAniso);
+
   const slexAsphaltTex = makeAsphaltTexture(3, true, maxAniso);
   slexAsphaltTex.repeat.set(1, 26);
   const slexAsphaltMat = new THREE.MeshStandardMaterial({
     map: slexAsphaltTex,
-    roughness: 0.84,
-    metalness: 0.06,
+    normalMap: pbrLib.asphaltPbr.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: pbrLib.asphaltPbr.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.05,
   });
 
   const overpassAsphaltTex = makeAsphaltTexture(2, true, maxAniso);
   overpassAsphaltTex.repeat.set(1, 22);
   const overpassAsphaltMat = new THREE.MeshStandardMaterial({
     map: overpassAsphaltTex,
-    roughness: 0.82,
-    metalness: 0.06,
+    normalMap: pbrLib.asphaltPbr.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: pbrLib.asphaltPbr.roughnessMap,
+    roughness: 0.86,
+    metalness: 0.05,
   });
 
   const blvdAsphaltTex = makeAsphaltTexture(2, false, maxAniso);
   blvdAsphaltTex.repeat.set(1, 18);
   const blvdAsphaltMat = new THREE.MeshStandardMaterial({
     map: blvdAsphaltTex,
-    roughness: 0.85,
-    metalness: 0.05,
+    normalMap: pbrLib.asphaltPbr.normalMap,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughnessMap: pbrLib.asphaltPbr.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.04,
   });
 
   const parkwayAsphaltTex = makeAsphaltTexture(1, false, maxAniso);
   parkwayAsphaltTex.repeat.set(1, 2.2);
   const parkwayAsphaltMat = new THREE.MeshStandardMaterial({
     map: parkwayAsphaltTex,
-    roughness: 0.82,
-    metalness: 0.05,
-  });
-
-  const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x7b818a,
-    roughness: 0.88,
-    metalness: 0.06,
-  });
-  const concreteDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x4f5560,
-    roughness: 0.9,
-    metalness: 0.08,
-  });
-  const sidewalkMat = new THREE.MeshStandardMaterial({
-    color: 0x8e9298,
+    normalMap: pbrLib.asphaltPbr.normalMap,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughnessMap: pbrLib.asphaltPbr.roughnessMap,
     roughness: 0.86,
     metalness: 0.04,
   });
+
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.58, 0.58),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0x9aa0a8,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const concreteDarkMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.62, 0.62),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0x626872,
+    roughness: 0.92,
+    metalness: 0.06,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xb2b6bc,
+    roughness: 0.88,
+    metalness: 0.03,
+  });
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0x9aa4b2,
-    roughness: 0.36,
-    metalness: 0.72,
+    roughness: 0.3,
+    metalness: 0.78,
+    envMapIntensity: 1.35,
   });
   const poleDarkMat = new THREE.MeshStandardMaterial({
     color: 0x3b424d,
-    roughness: 0.44,
-    metalness: 0.68,
+    roughness: 0.4,
+    metalness: 0.72,
   });
 
-  const stuccoWarmMat = new THREE.MeshStandardMaterial({ color: 0xd7c9b2, roughness: 0.86 });
-  const stuccoCreamMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.84 });
-  const stuccoStoneMat = new THREE.MeshStandardMaterial({ color: 0x9aa1ab, roughness: 0.85 });
+  const brickWarmMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.brick.map,
+    normalMap: pbrLib.brick.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: pbrLib.brick.roughnessMap,
+    color: 0xe6c9b8,
+    roughness: 0.88,
+  });
+  const brickTerracottaMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.brick.map,
+    normalMap: pbrLib.brick.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: pbrLib.brick.roughnessMap,
+    color: 0xc99c84,
+    roughness: 0.88,
+  });
+  const stuccoWarmMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.52, 0.52),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xe6d7be,
+    roughness: 0.88,
+  });
+  const stuccoCreamMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.48, 0.48),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xf2e8d5,
+    roughness: 0.86,
+  });
+  const stuccoStoneMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.62, 0.62),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xb2b8c2,
+    roughness: 0.88,
+  });
+  const trimTimberMat = new THREE.MeshStandardMaterial({
+    color: 0x4b2e1e,
+    roughness: 0.72,
+  });
+  const recessDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x151a22,
+    roughness: 0.9,
+  });
   const mallGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x22384c,
-    emissive: 0xffca7a,
-    emissiveIntensity: 0.62,
-    roughness: 0.22,
-    metalness: 0.45,
+    color: 0x1e364f,
+    emissive: 0xffc670,
+    emissiveIntensity: 0.42,
+    roughness: 0.08,
+    metalness: 0.28,
+    envMapIntensity: 1.9,
   });
-  const awningMaroonMat = new THREE.MeshStandardMaterial({ color: 0x7e2228, roughness: 0.62 });
-  const awningTealMat = new THREE.MeshStandardMaterial({ color: 0x1b5c61, roughness: 0.62 });
-  const awningAmberMat = new THREE.MeshStandardMaterial({ color: 0x9e5e1f, roughness: 0.62 });
+  const reflectiveWinGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x223d58,
+    emissive: 0xffbe63,
+    emissiveIntensity: 0.28,
+    roughness: 0.08,
+    metalness: 0.26,
+    envMapIntensity: 1.85,
+  });
+  const awningMaroonMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: 0x8e272e,
+    roughness: 0.65,
+  });
+  const awningTealMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: 0x1f696e,
+    roughness: 0.65,
+  });
+  const awningAmberMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: 0xb06a24,
+    roughness: 0.65,
+  });
   const storefrontGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xffe4b2,
-    emissive: 0xffb85c,
-    emissiveIntensity: 0.85,
-    roughness: 0.3,
+    color: 0x453b2c,
+    emissive: 0xffc26b,
+    emissiveIntensity: 0.72,
+    roughness: 0.1,
+    metalness: 0.22,
+    envMapIntensity: 1.65,
   });
-  const roofTerracottaMat = new THREE.MeshStandardMaterial({ color: 0x8c3c2b, roughness: 0.78 });
-  const roofSlateMat = new THREE.MeshStandardMaterial({ color: 0x384a5c, roughness: 0.68, metalness: 0.22 });
-  const roofGreenMat = new THREE.MeshStandardMaterial({ color: 0x2b5743, roughness: 0.72, metalness: 0.18 });
-  const waterTankMat = new THREE.MeshStandardMaterial({ color: 0xb7c2cc, roughness: 0.32, metalness: 0.75 });
+  const roofTerracottaMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: pbrLib.roofShingle.roughnessMap,
+    color: 0xa84b36,
+    roughness: 0.76,
+  });
+  const roofSlateMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughnessMap: pbrLib.roofShingle.roughnessMap,
+    color: 0x465b70,
+    roughness: 0.62,
+    metalness: 0.24,
+  });
+  const roofGreenMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    normalMap: pbrLib.roofShingle.normalMap,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughnessMap: pbrLib.roofShingle.roughnessMap,
+    color: 0x356950,
+    roughness: 0.68,
+    metalness: 0.18,
+  });
+  const waterTankMat = new THREE.MeshStandardMaterial({
+    color: 0xb7c2cc,
+    roughness: 0.28,
+    metalness: 0.8,
+    envMapIntensity: 1.4,
+  });
 
-  // Procedural twilight window facade material pairs
+  // Procedural twilight window facade material pairs with concrete normal relief & reflective glazing response
   const condoMats = [0, 1, 2].map((seed) => {
     const p = makeWindowFacadePair('condo', seed, maxAniso);
     return new THREE.MeshStandardMaterial({
       map: p.map,
+      normalMap: pbrLib.concrete.normalMap,
+      normalScale: new THREE.Vector2(0.38, 0.38),
       emissive: 0xffffff,
       emissiveMap: p.emissiveMap,
-      emissiveIntensity: 0.92,
-      roughness: 0.62,
-      metalness: 0.12,
+      emissiveIntensity: 0.88,
+      roughness: 0.42,
+      metalness: 0.18,
+      envMapIntensity: 1.25,
     });
   });
   const officeMats = [0, 1].map((seed) => {
@@ -737,20 +873,24 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       map: p.map,
       emissive: 0xffffff,
       emissiveMap: p.emissiveMap,
-      emissiveIntensity: 0.98,
-      roughness: 0.26,
-      metalness: 0.52,
+      emissiveIntensity: 0.92,
+      roughness: 0.14,
+      metalness: 0.58,
+      envMapIntensity: 1.85,
     });
   });
   const townhouseMats = [0, 1, 2].map((seed) => {
     const p = makeWindowFacadePair('townhouse', seed, maxAniso);
     return new THREE.MeshStandardMaterial({
       map: p.map,
+      normalMap: pbrLib.concrete.normalMap,
+      normalScale: new THREE.Vector2(0.42, 0.42),
       emissive: 0xffffff,
       emissiveMap: p.emissiveMap,
-      emissiveIntensity: 0.82,
-      roughness: 0.78,
-      metalness: 0.05,
+      emissiveIntensity: 0.8,
+      roughness: 0.68,
+      metalness: 0.08,
+      envMapIntensity: 1.1,
     });
   });
   const horizonMats = [0, 1].map((seed) => {
@@ -853,20 +993,28 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     root.add(gGrp);
   }
 
-  // 1B. Tandang Mythos Parkway Access Avenue (Connects Takilya Plaza z=66.5 -> SLEX z=87)
-  const pkwyDeck = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.28, 22.5), parkwayAsphaltMat);
-  pkwyDeck.position.set(0, 0.06, 77.2);
+  // 1B. Tandang Mythos Parkway Access Avenue (Connects Security Forecourt curb z=69.4 -> SLEX z=88.6)
+  const pkwyDeck = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.28, 19.2), parkwayAsphaltMat);
+  pkwyDeck.position.set(0, 0.0, 79.0);
   pkwyDeck.receiveShadow = true;
   root.add(pkwyDeck);
 
-  // Landscaped tropical center island median & sidewalks along Parkway Access
-  const pkwyMedian = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.34, 14.5), concreteMat);
-  pkwyMedian.position.set(0, 0.19, 77.0);
+  // Center vehicle gatehouse island median (z = 81.2..86.6), leaving Lot A/B turning lanes & drop-off zone open
+  const pkwyMedian = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 5.4), concreteMat);
+  pkwyMedian.position.set(0, 0.11, 83.9);
   root.add(pkwyMedian);
+
+  // Raised pedestrian sidewalks flanking Parkway Access, breaking cleanly at the Lot A & Lot B driveway openings (z = 74.4..82.0)
   for (const sx of [-6.6, 6.6]) {
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.32, 22.2), sidewalkMat);
-    sw.position.set(sx, 0.14, 77.0);
-    root.add(sw);
+    const swNorth = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.24, 5.2), sidewalkMat);
+    swNorth.position.set(sx, 0.06, 71.8);
+    swNorth.receiveShadow = true;
+    root.add(swNorth);
+
+    const swSouth = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.24, 6.2), sidewalkMat);
+    swSouth.position.set(sx, 0.06, 85.1);
+    swSouth.receiveShadow = true;
+    root.add(swSouth);
   }
 
   // 1C. North Suburban Boulevard (z = -92, x in [-86, 218])
@@ -1476,68 +1624,181 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
 
   const aviationBeacons: { sp: THREE.Sprite; ph: number }[] = [];
 
+  // Shared Architectural Detail Helpers: Recessed Reflective Windows & Framed Doorways
+  const addRecessedWindow = (
+    parent: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    rotY: number,
+    glassMat: THREE.Material = reflectiveWinGlassMat
+  ) => {
+    const wg = new THREE.Group();
+    wg.position.set(x, y, z);
+    wg.rotation.y = rotY;
+    // Recessed dark frame surround
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.26, h + 0.24, 0.22), trimTimberMat);
+    frame.position.z = 0.06;
+    wg.add(frame);
+    // Recessed sky-reflective glass pane inset inside frame
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
+    pane.position.z = 0.175;
+    wg.add(pane);
+    // Mullion crosshair
+    const vMul = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.05), poleDarkMat);
+    vMul.position.z = 0.185;
+    wg.add(vMul);
+    const hMul = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, 0.05), poleDarkMat);
+    hMul.position.set(0, h * 0.12, 0.185);
+    wg.add(hMul);
+    // Projecting beveled stone sill & lintel
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.42, 0.14, 0.34), stuccoCreamMat);
+    sill.position.set(0, -h * 0.5 - 0.1, 0.12);
+    wg.add(sill);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(w + 0.38, 0.15, 0.3), stuccoCreamMat);
+    lintel.position.set(0, h * 0.5 + 0.1, 0.1);
+    wg.add(lintel);
+    parent.add(wg);
+  };
+
+  const addRecessedDoorway = (
+    parent: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    rotY: number
+  ) => {
+    const dg = new THREE.Group();
+    dg.position.set(x, y, z);
+    dg.rotation.y = rotY;
+    // Deep masonry surround & recessed dark alcove
+    const surround = new THREE.Mesh(new THREE.BoxGeometry(w + 0.44, h + 0.28, 0.32), stuccoCreamMat);
+    surround.position.set(0, h * 0.5 + 0.08, 0.08);
+    dg.add(surround);
+    const cavity = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), recessDarkMat);
+    cavity.position.set(0, h * 0.5, 0.21);
+    dg.add(cavity);
+    // Recessed double glazed door panels with transom
+    const glassDoor = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.88, h * 0.88), mallGlassMat);
+    glassDoor.position.set(0, h * 0.5, 0.26);
+    dg.add(glassDoor);
+    const centerBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, h, 0.08), steelMat);
+    centerBar.position.set(0, h * 0.5, 0.27);
+    dg.add(centerBar);
+    // Stone entry step
+    const step = new THREE.Mesh(new THREE.BoxGeometry(w + 0.72, 0.22, 0.68), concreteMat);
+    step.position.set(0, 0.11, 0.36);
+    dg.add(step);
+    parent.add(dg);
+  };
+
   for (let i = 0; i < BUILDING_PLOTS.length; i++) {
     const p = BUILDING_PLOTS[i];
     const gy = groundY(p.x, p.z);
     const bGrp = new THREE.Group();
     bGrp.position.set(p.x, gy, p.z);
     bGrp.rotation.y = p.rotY;
+    const nearPark = Math.hypot(p.x, p.z) < 108;
 
-    // Deep grounded plinth prevents any floating edges on subtle terrain transitions
+    // Deep grounded concrete foundation plinth prevents any floating edges on subtle terrain transitions
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(p.w + 1.2, 2.6, p.d + 1.2),
       concreteDarkMat
     );
     plinth.position.y = -1.0;
+    plinth.receiveShadow = nearPark;
     bGrp.add(plinth);
 
     if (p.kind === 'mall') {
-      // Composite Laguna Lifestyle Mall: stepped stucco body, glowing glass atrium, canopy, HVAC & signage
+      // Composite Laguna Lifestyle Mall: textured brick/concrete body, beveled cornice, recessed reflective glass atrium, pitched skylight & doorway
+      const baseClad = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w + 0.25, 3.6, p.d + 0.25),
+        p.variant === 0 ? brickWarmMat : concreteMat
+      );
+      baseClad.position.y = 1.8;
+      baseClad.castShadow = nearPark;
+      baseClad.receiveShadow = nearPark;
+      bGrp.add(baseClad);
+
       const mainBody = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w, p.h, p.d),
+        new THREE.BoxGeometry(p.w, p.h - 3.2, p.d),
         p.variant === 0 ? stuccoWarmMat : stuccoCreamMat
       );
-      mainBody.position.y = p.h * 0.5;
+      mainBody.position.y = 3.2 + (p.h - 3.2) * 0.5;
+      mainBody.castShadow = nearPark;
+      mainBody.receiveShadow = nearPark;
       bGrp.add(mainBody);
 
-      // Upper stepped architectural parapet crown
+      // Projecting belt cornice & stepped beveled roof parapet crown
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.65, 0.34, p.d + 0.65), stuccoStoneMat);
+      belt.position.y = 3.65;
+      bGrp.add(belt);
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.9, 0.42, p.d + 0.9), stuccoCreamMat);
+      cornice.position.y = p.h + 0.1;
+      bGrp.add(cornice);
       const crown = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.96, 1.35, p.d * 0.96),
+        new THREE.BoxGeometry(p.w * 0.95, 1.35, p.d * 0.95),
         p.variant === 1 ? awningTealMat : awningMaroonMat
       );
-      crown.position.y = p.h + 0.55;
+      crown.position.y = p.h + 0.82;
+      crown.castShadow = nearPark;
       bGrp.add(crown);
 
-      // Front glowing glass entrance atrium + cantilevered shaded drop-off canopy
+      // Pitched glazed skylight atrium ridge on roof
+      const skylight = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.2, 4), mallGlassMat);
+      skylight.rotation.y = Math.PI / 4;
+      skylight.scale.set(p.w * 0.34, 1, p.d * 0.26);
+      skylight.position.set(0, p.h + 2.45, -p.d * 0.08);
+      bGrp.add(skylight);
+
+      // Recessed reflective glass entrance atrium with structural steel mullions & framed lobby doorway
+      const atriumFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w * 0.5, p.h * 0.74, 0.9),
+        stuccoStoneMat
+      );
+      atriumFrame.position.set(0, p.h * 0.37, -p.d * 0.5 - 0.12);
+      bGrp.add(atriumFrame);
       const atrium = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.48, p.h * 0.72, 1.2),
+        new THREE.BoxGeometry(p.w * 0.45, p.h * 0.68, 0.95),
         mallGlassMat
       );
-      atrium.position.set(0, p.h * 0.36, -p.d * 0.5 - 0.15);
+      atrium.position.set(0, p.h * 0.37, -p.d * 0.5 - 0.22);
       bGrp.add(atrium);
-      glow(bGrp, 0, p.h * 0.45, -p.d * 0.5 - 1.0, 9.5, gWht, true);
+      for (let m = -2; m <= 2; m++) {
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.16, p.h * 0.7, 0.22), steelMat);
+        mullion.position.set(m * (p.w * 0.095), p.h * 0.37, -p.d * 0.5 - 0.68);
+        bGrp.add(mullion);
+      }
+      addRecessedDoorway(bGrp, 0, 0.1, -p.d * 0.5 - 0.52, 4.4, 3.1, Math.PI);
+      glow(bGrp, 0, p.h * 0.45, -p.d * 0.5 - 1.1, 9.5, gWht, true);
 
       const canopy = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.56, 0.45, 3.6),
+        new THREE.BoxGeometry(p.w * 0.56, 0.42, 3.8),
         p.variant === 2 ? awningAmberMat : awningMaroonMat
       );
-      canopy.position.set(0, 3.6, -p.d * 0.5 - 1.6);
+      canopy.position.set(0, 3.7, -p.d * 0.5 - 1.7);
+      canopy.castShadow = nearPark;
       bGrp.add(canopy);
+      for (const cx of [-p.w * 0.23, p.w * 0.23]) {
+        const cCol = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 3.6, 8), concreteMat);
+        cCol.position.set(cx, 1.8, -p.d * 0.5 - 3.2);
+        bGrp.add(cCol);
+      }
 
-      // Glowing ground-floor retail display windows flanking the atrium
+      // Recessed ground-floor retail display windows & upper windows flanking the atrium
       for (const sx of [-1, 1]) {
-        const shopWin = new THREE.Mesh(
-          new THREE.BoxGeometry(p.w * 0.2, 2.4, 0.4),
-          storefrontGlowMat
-        );
-        shopWin.position.set(sx * p.w * 0.36, 1.8, -p.d * 0.5 - 0.1);
-        bGrp.add(shopWin);
+        addRecessedWindow(bGrp, sx * p.w * 0.36, 2.0, -p.d * 0.5 - 0.06, p.w * 0.19, 2.35, Math.PI, storefrontGlowMat);
+        addRecessedWindow(bGrp, sx * p.w * 0.36, p.h * 0.66, -p.d * 0.5 - 0.04, p.w * 0.18, 2.1, Math.PI, reflectiveWinGlassMat);
       }
 
       // Rooftop mechanical HVAC housings
-      for (const rx of [-p.w * 0.25, p.w * 0.22]) {
-        const hvac = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.7, 3.4), stuccoStoneMat);
-        hvac.position.set(rx, p.h + 1.5, 1.2);
+      for (const rx of [-p.w * 0.28, p.w * 0.28]) {
+        const hvac = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.65, 3.2), stuccoStoneMat);
+        hvac.position.set(rx, p.h + 1.9, 2.0);
         bGrp.add(hvac);
       }
 
@@ -1553,26 +1814,36 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
           roughness: 0.38,
         });
         const signBoard = new THREE.Mesh(new THREE.BoxGeometry(12.8, 2.2, 0.35), sMat);
-        signBoard.position.set(0, p.h + 0.5, -p.d * 0.5 - 0.25);
+        signBoard.position.set(0, p.h + 0.82, -p.d * 0.5 - 0.25);
         bGrp.add(signBoard);
       }
     } else if (p.kind === 'condo') {
-      // Composite Laguna Mid-Rise Condo: 2-story podium + lit window tower + balcony cornices + roof tank
+      // Composite Laguna Mid-Rise Condo: brick/concrete podium + recessed lobby + architectural cornice tower + pitched penthouse
       const podH = 5.4;
       const podium = new THREE.Mesh(
         new THREE.BoxGeometry(p.w + 2.2, podH, p.d + 2.2),
-        stuccoWarmMat
+        p.variant % 2 === 0 ? brickWarmMat : stuccoWarmMat
       );
       podium.position.y = podH * 0.5;
+      podium.castShadow = nearPark;
+      podium.receiveShadow = nearPark;
       bGrp.add(podium);
 
-      // Warm lit ground-floor lobby band
+      const podCornice = new THREE.Mesh(new THREE.BoxGeometry(p.w + 2.75, 0.38, p.d + 2.75), stuccoCreamMat);
+      podCornice.position.y = podH + 0.14;
+      bGrp.add(podCornice);
+
+      // Recessed reflective glass ground-floor lobby + entrance canopy & doorway
       const lobby = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.65, 2.6, p.d + 2.45),
+        new THREE.BoxGeometry(p.w * 0.68, 2.8, p.d + 2.38),
         mallGlassMat
       );
-      lobby.position.y = 1.6;
+      lobby.position.y = 1.65;
       bGrp.add(lobby);
+      addRecessedDoorway(bGrp, 0, 0.1, -(p.d + 2.2) * 0.5 - 0.04, 3.2, 2.7, Math.PI);
+      const podCanopy = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.28, 2.2), steelMat);
+      podCanopy.position.set(0, 3.3, -(p.d + 2.2) * 0.5 - 1.05);
+      bGrp.add(podCanopy);
 
       const towerH = p.h - podH;
       const tower = new THREE.Mesh(
@@ -1580,113 +1851,219 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
         condoMats[p.variant % condoMats.length]
       );
       tower.position.y = podH + towerH * 0.5;
+      tower.castShadow = nearPark;
+      tower.receiveShadow = nearPark;
       bGrp.add(tower);
 
-      // Decorative recessed roof parapet + elevator core penthouse + cylindrical water tank
+      // Structural corner pilasters & horizontal balcony slab bands creating realistic depth
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const pil = new THREE.Mesh(new THREE.BoxGeometry(1.15, towerH + 0.8, 1.15), stuccoCreamMat);
+          pil.position.set(sx * (p.w * 0.5 - 0.08), podH + towerH * 0.5, sz * (p.d * 0.5 - 0.08));
+          bGrp.add(pil);
+        }
+      }
+      const bandSteps = Math.max(2, Math.floor(towerH / 5.5));
+      for (let b = 1; b < bandSteps; b++) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.78, 0.36, p.d + 0.78), stuccoCreamMat);
+        band.position.y = podH + (towerH * b) / bandSteps;
+        bGrp.add(band);
+      }
+
+      // Stepped beveled roof cornice + overhanging architectural crown + elevator core penthouse with pitched hip cap
       const parapet = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w + 0.7, 1.1, p.d + 0.7),
+        new THREE.BoxGeometry(p.w + 1.25, 1.2, p.d + 1.25),
         stuccoCreamMat
       );
-      parapet.position.y = p.h + 0.5;
+      parapet.position.y = p.h + 0.55;
       bGrp.add(parapet);
-
-      const penthouse = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.44, 3.2, p.d * 0.44),
+      const upperEave = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w + 1.75, 0.38, p.d + 1.75),
         stuccoStoneMat
       );
-      penthouse.position.set(-p.w * 0.12, p.h + 2.1, 0);
+      upperEave.position.y = p.h + 1.25;
+      bGrp.add(upperEave);
+
+      const penthouse = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w * 0.54, 3.6, p.d * 0.54),
+        stuccoWarmMat
+      );
+      penthouse.position.set(-p.w * 0.08, p.h + 2.8, 0);
       bGrp.add(penthouse);
+      const pentRoof = new THREE.Mesh(
+        new THREE.ConeGeometry(1.0, 2.2, 4),
+        p.variant % 2 === 0 ? roofTerracottaMat : roofSlateMat
+      );
+      pentRoof.rotation.y = Math.PI / 4;
+      pentRoof.scale.set(p.w * 0.44, 1, p.d * 0.44);
+      pentRoof.position.set(-p.w * 0.08, p.h + 5.65, 0);
+      bGrp.add(pentRoof);
 
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 2.8, 10), waterTankMat);
-      tank.position.set(p.w * 0.24, p.h + 2.0, p.d * 0.16);
+      tank.position.set(p.w * 0.28, p.h + 2.5, p.d * 0.18);
       bGrp.add(tank);
 
       // Subtle pulsing red aviation beacon on taller condos (height >= 28m)
       if (p.h >= 28) {
         const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 3.4, 5), steelMat);
-        mast.position.set(-p.w * 0.12, p.h + 5.2, 0);
+        mast.position.set(-p.w * 0.12, p.h + 6.4, 0);
         bGrp.add(mast);
-        const beacon = glow(root, p.x, gy + p.h + 7.0, p.z, 2.8, gFire, false);
+        const beacon = glow(root, p.x, gy + p.h + 8.2, p.z, 2.8, gFire, false);
         aviationBeacons.push({ sp: beacon, ph: i * 0.91 });
       }
     } else if (p.kind === 'office') {
-      // Composite Laguna Tech-Park / BPO Office Block: dark glass facade + vertical concrete sun fins + crown
+      // Composite Laguna Tech-Park / BPO Office Block: reflective curtain wall + projecting concrete sun fins + recessed lobby
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(p.w, p.h, p.d),
         officeMats[p.variant % officeMats.length]
       );
       body.position.y = p.h * 0.5;
+      body.castShadow = nearPark;
+      body.receiveShadow = nearPark;
       bGrp.add(body);
 
-      // Vertical architectural concrete corner piers & rooftop crown
+      // Projecting vertical architectural concrete fins creating recessed glazed bays
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          const pier = new THREE.Mesh(new THREE.BoxGeometry(1.1, p.h + 0.8, 1.1), stuccoStoneMat);
-          pier.position.set(sx * (p.w * 0.5 - 0.2), (p.h + 0.8) * 0.5, sz * (p.d * 0.5 - 0.2));
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(1.15, p.h + 0.9, 1.15), stuccoStoneMat);
+          pier.position.set(sx * (p.w * 0.5 - 0.15), (p.h + 0.9) * 0.5, sz * (p.d * 0.5 - 0.15));
           bGrp.add(pier);
         }
       }
+      for (const fx of [-p.w * 0.2, p.w * 0.2]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.45, p.h, p.d + 0.65), concreteMat);
+        fin.position.set(fx, p.h * 0.5, 0);
+        bGrp.add(fin);
+      }
       const crown = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w + 0.9, 1.2, p.d + 0.9),
+        new THREE.BoxGeometry(p.w + 1.25, 1.35, p.d + 1.25),
         stuccoCreamMat
       );
-      crown.position.y = p.h + 0.5;
+      crown.position.y = p.h + 0.62;
       bGrp.add(crown);
+      const crownTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w + 1.75, 0.4, p.d + 1.75),
+        stuccoStoneMat
+      );
+      crownTrim.position.y = p.h + 1.42;
+      bGrp.add(crownTrim);
+      const roofCap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.0, 4), roofSlateMat);
+      roofCap.rotation.y = Math.PI / 4;
+      roofCap.scale.set(p.w * 0.46, 1, p.d * 0.46);
+      roofCap.position.y = p.h + 2.55;
+      bGrp.add(roofCap);
 
-      const lobbyCanopy = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.45, 0.35, 2.8), steelMat);
-      lobbyCanopy.position.set(0, 3.2, -p.d * 0.5 - 1.2);
+      // Recessed reflective glass lobby entrance + cantilevered steel canopy
+      addRecessedDoorway(bGrp, 0, 0.1, -p.d * 0.5 - 0.04, 3.6, 3.0, Math.PI);
+      const lobbyCanopy = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.5, 0.35, 3.1), steelMat);
+      lobbyCanopy.position.set(0, 3.45, -p.d * 0.5 - 1.35);
       bGrp.add(lobbyCanopy);
     } else if (p.kind === 'shophouse') {
-      // 2-3 Story Corner Shophouse with glowing ground-floor retail & sloped awning
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w, p.h, p.d),
+      // 2-3 Story Corner Shophouse: brick ground floor, stucco upper floor, recessed retail/windows, framed doorway & pitched overhanging roof
+      const groundH = 3.2;
+      const lowerBox = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w + 0.12, groundH, p.d + 0.12),
+        p.variant === 0 ? brickWarmMat : brickTerracottaMat
+      );
+      lowerBox.position.y = groundH * 0.5;
+      lowerBox.castShadow = nearPark;
+      lowerBox.receiveShadow = nearPark;
+      bGrp.add(lowerBox);
+
+      const upperH = Math.max(2.6, p.h - groundH);
+      const upperBox = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w, upperH, p.d),
         townhouseMats[p.variant % townhouseMats.length]
       );
-      body.position.y = p.h * 0.5;
-      bGrp.add(body);
+      upperBox.position.y = groundH + upperH * 0.5;
+      upperBox.castShadow = nearPark;
+      upperBox.receiveShadow = nearPark;
+      bGrp.add(upperBox);
 
-      const shopStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.84, 2.1, p.d + 0.28),
-        storefrontGlowMat
-      );
-      shopStrip.position.y = 1.4;
-      bGrp.add(shopStrip);
+      // Recessed ground-floor doorway + flanking glowing reflective storefront windows
+      addRecessedDoorway(bGrp, -p.w * 0.24, 0.08, -p.d * 0.5 - 0.05, 1.55, 2.35, Math.PI);
+      addRecessedWindow(bGrp, p.w * 0.18, 1.55, -p.d * 0.5 - 0.05, p.w * 0.36, 1.9, Math.PI, storefrontGlowMat);
+      // Recessed upper-floor reflective windows
+      for (const wx of [-p.w * 0.24, p.w * 0.24]) {
+        addRecessedWindow(bGrp, wx, groundH + upperH * 0.5, -p.d * 0.5 - 0.02, 1.55, 1.45, Math.PI, reflectiveWinGlassMat);
+      }
 
       const awnMat = p.variant === 0 ? awningMaroonMat : p.variant === 1 ? awningTealMat : awningAmberMat;
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.4, 0.35, 2.1), awnMat);
-      awning.position.set(0, 2.95, -p.d * 0.5 - 0.85);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.28, 2.2), awnMat);
+      awning.position.set(0, 3.08, -p.d * 0.5 - 0.92);
       awning.rotation.x = 0.26;
+      awning.castShadow = nearPark;
       bGrp.add(awning);
 
-      const parapet = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w + 0.5, 0.75, p.d + 0.5),
-        stuccoWarmMat
-      );
-      parapet.position.y = p.h + 0.35;
-      bGrp.add(parapet);
+      // Overhanging soffit + pitched tiled hip roof (replaces flat parapet box!)
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(p.w + 1.1, 0.24, p.d + 1.1), trimTimberMat);
+      soffit.position.y = p.h + 0.12;
+      bGrp.add(soffit);
+      const shRoofMat = p.variant === 0 ? roofTerracottaMat : p.variant === 1 ? roofSlateMat : roofGreenMat;
+      const shRoof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.15, 4), shRoofMat);
+      shRoof.rotation.y = Math.PI / 4;
+      shRoof.scale.set((p.w + 1.35) * 0.72, 1, (p.d + 1.35) * 0.72);
+      shRoof.position.y = p.h + 1.25;
+      shRoof.castShadow = nearPark;
+      bGrp.add(shRoof);
     } else if (p.kind === 'townhouse') {
-      // Filipino Subdivision 2-Story Townhouse with pitched terracotta/slate hip roof
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w, p.h, p.d),
-        townhouseMats[p.variant % townhouseMats.length]
+      // Filipino Subdivision 2-Story Townhouse: textured brick base + stucco upper + pitched tiled hip roof + recessed windows & front porch doorway
+      const groundH = p.h * 0.48;
+      const baseWall = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w + 0.1, groundH, p.d + 0.1),
+        p.variant === 1 ? brickTerracottaMat : brickWarmMat
       );
-      body.position.y = p.h * 0.5;
-      bGrp.add(body);
+      baseWall.position.y = groundH * 0.5;
+      baseWall.castShadow = nearPark;
+      baseWall.receiveShadow = nearPark;
+      bGrp.add(baseWall);
 
-      // 4-sided hipped roof scaled to match rectangular house footprint
+      const upperWall = new THREE.Mesh(
+        new THREE.BoxGeometry(p.w, p.h - groundH, p.d),
+        p.variant === 0 ? stuccoWarmMat : stuccoCreamMat
+      );
+      upperWall.position.y = groundH + (p.h - groundH) * 0.5;
+      upperWall.castShadow = nearPark;
+      upperWall.receiveShadow = nearPark;
+      bGrp.add(upperWall);
+
+      // Belt cornice dividing ground & second story
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.36, 0.2, p.d + 0.36), stuccoCreamMat);
+      belt.position.y = groundH;
+      bGrp.add(belt);
+
+      // Recessed doorway + ground & second-story recessed reflective windows
+      addRecessedDoorway(bGrp, -p.w * 0.18, 0.08, -p.d * 0.5 - 0.04, 1.35, 2.25, Math.PI);
+      addRecessedWindow(bGrp, p.w * 0.22, 1.55, -p.d * 0.5 - 0.04, 1.45, 1.35, Math.PI, reflectiveWinGlassMat);
+      for (const wx of [-p.w * 0.22, p.w * 0.22]) {
+        addRecessedWindow(bGrp, wx, groundH + (p.h - groundH) * 0.54, -p.d * 0.5 - 0.02, 1.4, 1.35, Math.PI, reflectiveWinGlassMat);
+      }
+
+      // Overhanging timber soffit eaves + 4-sided pitched tiled hip roof + ridge cap
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(p.w + 1.25, 0.22, p.d + 1.25), trimTimberMat);
+      soffit.position.y = p.h + 0.1;
+      bGrp.add(soffit);
       const roofMat = p.variant === 0 ? roofTerracottaMat : p.variant === 1 ? roofSlateMat : roofGreenMat;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.6, 4), roofMat);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.75, 4), roofMat);
       roof.rotation.y = Math.PI / 4;
-      roof.scale.set((p.w + 1.4) * 0.71, 1, (p.d + 1.4) * 0.71);
-      roof.position.y = p.h + 1.25;
+      roof.scale.set((p.w + 1.65) * 0.72, 1, (p.d + 1.65) * 0.72);
+      roof.position.y = p.h + 1.45;
+      roof.castShadow = nearPark;
+      roof.receiveShadow = nearPark;
       bGrp.add(roof);
 
-      // Warm front porch canopy
-      const porch = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.45, 0.25, 1.5), stuccoCreamMat);
-      porch.position.set(0, 2.8, -p.d * 0.5 - 0.65);
+      // Pitched front porch canopy with twin columns
+      const porch = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.52, 0.22, 1.65), roofMat);
+      porch.position.set(-p.w * 0.14, 2.85, -p.d * 0.5 - 0.78);
+      porch.rotation.x = 0.16;
       bGrp.add(porch);
+      for (const px of [-p.w * 0.36, p.w * 0.08]) {
+        const pCol = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.7, 0.18), stuccoCreamMat);
+        pCol.position.set(px, 1.35, -p.d * 0.5 - 1.42);
+        bGrp.add(pCol);
+      }
     } else {
-      // Distant South-Metro / Alabang Horizon High-Rise Silhouette
+      // Distant South-Metro / Alabang Horizon High-Rise Silhouette with beveled cornice crown
       const shaft = new THREE.Mesh(
         new THREE.BoxGeometry(p.w, p.h, p.d),
         horizonMats[p.variant % horizonMats.length]
@@ -1694,12 +2071,22 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       shaft.position.y = p.h * 0.5;
       bGrp.add(shaft);
 
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(p.w + 1.3, 0.9, p.d + 1.3), stuccoStoneMat);
+      collar.position.y = p.h + 0.3;
+      bGrp.add(collar);
+
       const setback = new THREE.Mesh(
-        new THREE.BoxGeometry(p.w * 0.68, 5.5, p.d * 0.68),
+        new THREE.BoxGeometry(p.w * 0.68, 5.6, p.d * 0.68),
         horizonMats[(p.variant + 1) % horizonMats.length]
       );
-      setback.position.y = p.h + 2.75;
+      setback.position.y = p.h + 2.8;
       bGrp.add(setback);
+
+      const spireCap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 3.2, 4), roofSlateMat);
+      spireCap.rotation.y = Math.PI / 4;
+      spireCap.scale.set(p.w * 0.48, 1, p.d * 0.48);
+      spireCap.position.y = p.h + 7.1;
+      bGrp.add(spireCap);
 
       if (p.h >= 44) {
         const beacon = glow(root, p.x, gy + p.h + 6.4, p.z, 3.2, gFire, true);
@@ -1752,8 +2139,8 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     pushBroadleaf(x, z, 1.05 + (i % 6) * 0.16);
   }
 
-  // 5D. Tall Tropical Roadside Palms lining the outer curbs of Parkway Access Avenue (keeping crosswalk & Vehicle Gate clear)
-  for (const pz of [70.6, 74.4]) {
+  // 5D. Tall Tropical Roadside Palms lining the outer curbs of Parkway Access Avenue (keeping driveways, crosswalks & Vehicle Gate clear)
+  for (const pz of [71.2, 84.4]) {
     palmList.push({ x: -9.4, y: groundY(-9.4, pz), z: pz, s: 1.08, yaw: pz * 0.7 });
     palmList.push({ x: 9.4, y: groundY(9.4, pz), z: pz, s: 1.08, yaw: -pz * 0.7 });
   }
@@ -1989,90 +2376,115 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   root.add(pTrunkInst, pCrownInst);
 
   /* ==========================================================================
-   *  6. LIVE MULTI-TYPE HIGHWAY TRAFFIC (Sedans, SUVs, Jeepneys, Buses, Trucks)
+   *  6. LIVE MULTI-DESIGN STREET & EXPRESSWAY TRAFFIC
+   *     (Cars: Sedan, Hatchback, Sports, SUV, Pickup, Van |
+   *      Motorcycles w/ Riders: Scooter, Sportbike, Cruiser |
+   *      Transit & Freight: Jeepney, Tour Bus, Delivery Truck)
    * ========================================================================== */
 
   const lanes: TrafficLane[] = [
-    // SLEX 3 Eastbound lanes (fast inner -> steady outer)
+    // SLEX 3 Eastbound lanes (fast inner -> steady middle -> outer)
     { axis: 'x', fixedCoord: SLEX_Z + 2.6, minPos: -242, maxPos: 242, dir: 1, baseSpeed: 28, isOverpass: false },
-    { axis: 'x', fixedCoord: SLEX_Z + 5.7, minPos: -242, maxPos: 242, dir: 1, baseSpeed: 23, isOverpass: false },
-    { axis: 'x', fixedCoord: SLEX_Z + 8.8, minPos: -242, maxPos: 242, dir: 1, baseSpeed: 18, isOverpass: false },
+    { axis: 'x', fixedCoord: SLEX_Z + 5.7, minPos: -242, maxPos: 242, dir: 1, baseSpeed: 22.5, isOverpass: false },
+    { axis: 'x', fixedCoord: SLEX_Z + 8.8, minPos: -242, maxPos: 242, dir: 1, baseSpeed: 17.5, isOverpass: false },
     // SLEX 3 Westbound lanes
     { axis: 'x', fixedCoord: SLEX_Z - 2.6, minPos: -242, maxPos: 242, dir: -1, baseSpeed: 27, isOverpass: false },
-    { axis: 'x', fixedCoord: SLEX_Z - 5.7, minPos: -242, maxPos: 242, dir: -1, baseSpeed: 22, isOverpass: false },
-    { axis: 'x', fixedCoord: SLEX_Z - 8.8, minPos: -242, maxPos: 242, dir: -1, baseSpeed: 17.5, isOverpass: false },
+    { axis: 'x', fixedCoord: SLEX_Z - 5.7, minPos: -242, maxPos: 242, dir: -1, baseSpeed: 21.5, isOverpass: false },
+    { axis: 'x', fixedCoord: SLEX_Z - 8.8, minPos: -242, maxPos: 242, dir: -1, baseSpeed: 17, isOverpass: false },
     // West Elevated Viaduct Overpass (2 Northbound, 2 Southbound)
     { axis: 'z', fixedCoord: OVERPASS_X + 2.1, minPos: -182, maxPos: 220, dir: -1, baseSpeed: 19, isOverpass: true },
-    { axis: 'z', fixedCoord: OVERPASS_X + 4.9, minPos: -182, maxPos: 220, dir: -1, baseSpeed: 15.5, isOverpass: true },
+    { axis: 'z', fixedCoord: OVERPASS_X + 4.9, minPos: -182, maxPos: 220, dir: -1, baseSpeed: 15.2, isOverpass: true },
     { axis: 'z', fixedCoord: OVERPASS_X - 2.1, minPos: -182, maxPos: 220, dir: 1, baseSpeed: 18.5, isOverpass: true },
-    { axis: 'z', fixedCoord: OVERPASS_X - 4.9, minPos: -182, maxPos: 220, dir: 1, baseSpeed: 15, isOverpass: true },
-    // North Suburban Boulevard (2 lanes)
-    { axis: 'x', fixedCoord: NORTH_BLVD_Z - 2.6, minPos: -80, maxPos: 210, dir: -1, baseSpeed: 14, isOverpass: false },
-    { axis: 'x', fixedCoord: NORTH_BLVD_Z + 2.6, minPos: -80, maxPos: 210, dir: 1, baseSpeed: 13.5, isOverpass: false },
-    // East Suburban Boulevard (North & South segments)
-    { axis: 'z', fixedCoord: EAST_BLVD_X - 2.5, minPos: -82, maxPos: 82, dir: 1, baseSpeed: 12.5, isOverpass: false },
-    { axis: 'z', fixedCoord: EAST_BLVD_X + 2.5, minPos: -82, maxPos: 82, dir: -1, baseSpeed: 13, isOverpass: false },
-    { axis: 'z', fixedCoord: EAST_BLVD_X - 2.5, minPos: 114, maxPos: 212, dir: 1, baseSpeed: 12, isOverpass: false },
-    { axis: 'z', fixedCoord: EAST_BLVD_X + 2.5, minPos: 114, maxPos: 212, dir: -1, baseSpeed: 12.5, isOverpass: false },
+    { axis: 'z', fixedCoord: OVERPASS_X - 4.9, minPos: -182, maxPos: 220, dir: 1, baseSpeed: 14.8, isOverpass: true },
+    // North Suburban Boulevard (2 local city lanes)
+    { axis: 'x', fixedCoord: NORTH_BLVD_Z - 2.6, minPos: -80, maxPos: 210, dir: -1, baseSpeed: 13.8, isOverpass: false },
+    { axis: 'x', fixedCoord: NORTH_BLVD_Z + 2.6, minPos: -80, maxPos: 210, dir: 1, baseSpeed: 13.2, isOverpass: false },
+    // East Suburban Boulevard (North & South local city segments)
+    { axis: 'z', fixedCoord: EAST_BLVD_X - 2.5, minPos: -82, maxPos: 82, dir: 1, baseSpeed: 12.6, isOverpass: false },
+    { axis: 'z', fixedCoord: EAST_BLVD_X + 2.5, minPos: -82, maxPos: 82, dir: -1, baseSpeed: 13.0, isOverpass: false },
+    { axis: 'z', fixedCoord: EAST_BLVD_X - 2.5, minPos: 114, maxPos: 212, dir: 1, baseSpeed: 12.2, isOverpass: false },
+    { axis: 'z', fixedCoord: EAST_BLVD_X + 2.5, minPos: 114, maxPos: 212, dir: -1, baseSpeed: 12.6, isOverpass: false },
   ];
 
-  const sedanColors = [0xe8ecf2, 0x9aa4b2, 0x263448, 0xa8252d, 0x2f353d, 0xd4b672, 0x265985];
+  const carColors = [
+    0xf2f4f7, // Pearl White
+    0xa9b3c0, // Metallic Silver
+    0x27364c, // Midnight Navy
+    0xa9232c, // Crimson Red
+    0x333942, // Graphite Gray
+    0xcfb373, // Champagne Gold
+    0x205d88, // Ocean Blue
+    0x285a43, // Forest Metallic
+    0x5d2534, // Royal Maroon
+    0xdce3ec, // Ice Silver
+  ];
+  const sportsColors = [0xd6242b, 0xf2b718, 0x1678c2, 0xe85d1a, 0xf4f6f9, 0x229972];
+  const motoColors = [0xd92626, 0x1e60b5, 0xf2b705, 0x222730, 0x26a67e, 0xe8ecf2, 0xe85a1c];
   const jeepColors = [0xff4b3e, 0x1ea8d8, 0xf7b924, 0x2ec474, 0xd83b92];
   const busColors = [0x1c5aa6, 0x9c1e28, 0x1e6f48, 0xe8b52c];
+  const truckCabColors = [0xe8edf2, 0x28568a, 0xb8302c, 0x2d6b4c];
+
+  // Curated lane vehicle mixes: expressway fast lanes get sports cars & big-bike cruisers/sportbikes,
+  // outer lanes get jeepneys, buses & trucks, and suburban boulevards bustle with scooters, motorcycles & city cars!
+  const slexFastMix: VehicleDesignKind[] = [
+    'sedan', 'sports', 'suv', 'sportbike', 'sedan', 'hatchback', 'cruiser', 'suv', 'pickup', 'sports',
+  ];
+  const slexMidMix: VehicleDesignKind[] = [
+    'suv', 'sedan', 'van', 'hatchback', 'pickup', 'sportbike', 'sedan', 'suv', 'cruiser', 'van',
+  ];
+  const slexOuterMix: VehicleDesignKind[] = [
+    'bus', 'pickup', 'jeepney', 'truck', 'van', 'cruiser', 'suv', 'sedan', 'jeepney',
+  ];
+  const overpassInnerMix: VehicleDesignKind[] = [
+    'sedan', 'sportbike', 'hatchback', 'suv', 'sports', 'van', 'cruiser', 'pickup',
+  ];
+  const overpassOuterMix: VehicleDesignKind[] = [
+    'scooter', 'jeepney', 'pickup', 'bus', 'scooter', 'truck', 'van',
+  ];
+  const boulevardMix: VehicleDesignKind[] = [
+    'scooter', 'hatchback', 'sedan', 'sportbike', 'jeepney', 'suv', 'scooter', 'pickup', 'cruiser', 'van', 'truck', 'sports',
+  ];
 
   const vehicles: VehicleAgent[] = [];
-  const perLaneCounts = [8, 8, 7, 8, 8, 7, 6, 5, 6, 5, 5, 5, 4, 4, 3, 3];
+  const perLaneCounts = [10, 10, 9, 10, 10, 9, 8, 7, 8, 7, 7, 7, 6, 6, 4, 4];
 
   lanes.forEach((lane, laneIdx) => {
-    const count = perLaneCounts[laneIdx] ?? 4;
+    const count = perLaneCounts[laneIdx] ?? 5;
     const span = lane.maxPos - lane.minPos;
-    const isOuterLane = laneIdx === 2 || laneIdx === 5 || laneIdx === 7 || laneIdx === 9 || laneIdx >= 10;
+
+    let mix: VehicleDesignKind[];
+    if (laneIdx === 0 || laneIdx === 3) mix = slexFastMix;
+    else if (laneIdx === 1 || laneIdx === 4) mix = slexMidMix;
+    else if (laneIdx === 2 || laneIdx === 5) mix = slexOuterMix;
+    else if (laneIdx === 6 || laneIdx === 8) mix = overpassInnerMix;
+    else if (laneIdx === 7 || laneIdx === 9) mix = overpassOuterMix;
+    else mix = boulevardMix;
 
     for (let k = 0; k < count; k++) {
-      const slot = (k + 0.25 + ((laneIdx * 3 + k * 7) % 5) * 0.11) / count;
+      // Even slot spacing with small deterministic jitter; uniform lane speed prevents any rear-end clipping
+      const slot = (k + 0.22 + ((laneIdx * 3 + k * 7) % 5) * 0.09) / count;
       const pos = lane.minPos + slot * span;
-      const pick = (laneIdx * 11 + k * 5) % 12;
+      const kind = mix[(k + laneIdx * 3) % mix.length];
+      const dims = VEHICLE_DIMENSIONS[kind];
 
-      let kind: VehicleKind = 'sedan';
-      if (isOuterLane && pick === 0) kind = 'bus';
-      else if (isOuterLane && pick === 1) kind = 'truck';
-      else if (isOuterLane && (pick === 2 || pick === 3)) kind = 'jeepney';
-      else if (pick >= 7 && pick <= 9) kind = 'suv';
+      let colorHex = carColors[(laneIdx * 5 + k * 3) % carColors.length];
+      if (kind === 'sports') colorHex = sportsColors[(laneIdx + k) % sportsColors.length];
+      else if (dims.isMoto) colorHex = motoColors[(laneIdx * 2 + k * 3) % motoColors.length];
+      else if (kind === 'jeepney') colorHex = jeepColors[(laneIdx + k) % jeepColors.length];
+      else if (kind === 'bus') colorHex = busColors[(laneIdx + k) % busColors.length];
+      else if (kind === 'truck') colorHex = truckCabColors[(laneIdx + k) % truckCabColors.length];
 
-      let len = 4.2, wid = 1.85, bodyH = 0.72, cabLen = 2.1, cabH = 0.62, cabOffsetZ = -0.15;
-      let colorHex = sedanColors[(laneIdx + k) % sedanColors.length];
-      let cabColorHex = 0x1c2533;
-
-      if (kind === 'suv') {
-        len = 4.7; wid = 2.02; bodyH = 0.88; cabLen = 2.85; cabH = 0.76; cabOffsetZ = -0.3;
-        colorHex = sedanColors[(laneIdx * 2 + k + 2) % sedanColors.length];
-      } else if (kind === 'jeepney') {
-        len = 5.4; wid = 1.96; bodyH = 0.92; cabLen = 4.1; cabH = 0.95; cabOffsetZ = -0.55;
-        colorHex = jeepColors[(laneIdx + k) % jeepColors.length];
-        cabColorHex = 0xf4f0e4; // Iconic bright jeepney roof canopy
-      } else if (kind === 'bus') {
-        len = 10.2; wid = 2.45; bodyH = 1.35; cabLen = 9.7; cabH = 1.55; cabOffsetZ = 0;
-        colorHex = busColors[(laneIdx + k) % busColors.length];
-        cabColorHex = 0xdbe6f2;
-      } else if (kind === 'truck') {
-        len = 7.4; wid = 2.35; bodyH = 0.95; cabLen = 5.2; cabH = 1.9; cabOffsetZ = -0.95;
-        colorHex = 0xd8dee6;
-        cabColorHex = 0xe8edf2;
-      }
+      // Motorcycles ride in a natural staggered left/right lane tire track
+      const lateralOffset = dims.isMoto ? ((k + laneIdx) % 2 === 0 ? 0.38 : -0.38) : 0;
 
       vehicles.push({
         laneIdx,
         pos,
-        speed: lane.baseSpeed * (0.94 + ((k * 13 + laneIdx) % 5) * 0.03),
+        speed: lane.baseSpeed,
         kind,
-        len,
-        wid,
-        bodyH,
-        cabLen,
-        cabH,
-        cabOffsetZ,
+        lateralOffset,
+        phase: laneIdx * 1.7 + k * 2.3,
         colorHex,
-        cabColorHex,
       });
     }
   });
@@ -2081,29 +2493,9 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   const trafficGroup = new THREE.Group();
   trafficGroup.name = 'LagunaHighwayTraffic';
 
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  // Shared PBR automotive material set (clearcoat car paint, tinted glass, matte rubber, alloy chrome, live lamps)
+  const vMats = createVehicleMaterials({ lightsOn: true });
 
-  // Dual headlight & taillight geometry (unit-normalized along local X width & +Z forward)
-  const hlLeft = new THREE.BoxGeometry(0.22, 0.18, 0.12);
-  hlLeft.translate(-0.34, 0, 0);
-  const hlRight = new THREE.BoxGeometry(0.22, 0.18, 0.12);
-  hlRight.translate(0.34, 0, 0);
-  const lightPairGeo = mergeGeometries([hlLeft, hlRight], false) || hlLeft;
-  hlLeft.dispose();
-  hlRight.dispose();
-
-  const chassisMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.34,
-    metalness: 0.45,
-  });
-  const cabinMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.24,
-    metalness: 0.35,
-  });
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff6d4 });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff2828 });
   const beamMat = new THREE.MeshBasicMaterial({
     color: 0xffe9aa,
     transparent: true,
@@ -2112,37 +2504,86 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-
-  const beamGeo = new THREE.PlaneGeometry(1.15, 1.0);
+  const beamGeo = new THREE.PlaneGeometry(1.0, 1.0);
   beamGeo.rotateX(-Math.PI / 2);
-  beamGeo.translate(0, 0.06, 0.5);
-
-  const chassisInst = new THREE.InstancedMesh(unitBox, chassisMat, vCount);
-  const cabinInst = new THREE.InstancedMesh(unitBox, cabinMat, vCount);
-  const headlightInst = new THREE.InstancedMesh(lightPairGeo, headlightMat, vCount);
-  const taillightInst = new THREE.InstancedMesh(lightPairGeo, taillightMat, vCount);
+  beamGeo.translate(0, 0.05, 0.5);
   const beamInst = new THREE.InstancedMesh(beamGeo, beamMat, vCount);
+  beamInst.frustumCulled = false;
+  beamInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  trafficGroup.add(beamInst);
 
-  [chassisInst, cabinInst, headlightInst, taillightInst, beamInst].forEach((m) => {
-    m.frustumCulled = false;
-    trafficGroup.add(m);
-  });
+  // Collapse all 12 vehicle designs (72 InstancedMeshes) into 5 THREE.BatchedMeshes
+  // (body w/ clearcoat paint color, glass, trim, chrome, combined lights) — 93% fewer draw calls, ZERO detail loss!
+  const protoByKind = new Map<VehicleDesignKind, ReturnType<typeof getVehiclePrototype>>();
+  const lightsGeoByKind = new Map<VehicleDesignKind, THREE.BufferGeometry>();
+  let bodyVerts = 0;
+  let glassVerts = 0;
+  let trimVerts = 0;
+  let chromeVerts = 0;
+  let lightsVerts = 0;
 
-  vehicles.forEach((v, i) => {
+  for (const kind of ALL_VEHICLE_KINDS) {
+    const proto = getVehiclePrototype(kind, { includeRider: true });
+    const lGeo = buildCombinedLightsGeometry(proto, true);
+    protoByKind.set(kind, proto);
+    lightsGeoByKind.set(kind, lGeo);
+    bodyVerts += proto.bodyGeo.getAttribute('position').count;
+    glassVerts += proto.glassGeo.getAttribute('position').count;
+    trimVerts += proto.trimGeo.getAttribute('position').count;
+    chromeVerts += proto.chromeGeo.getAttribute('position').count;
+    lightsVerts += lGeo.getAttribute('position').count;
+  }
+
+  const bodyBatch = new THREE.BatchedMesh(vCount, bodyVerts, 0, vMats.bodyMat);
+  const glassBatch = new THREE.BatchedMesh(vCount, glassVerts, 0, vMats.glassMat);
+  const trimBatch = new THREE.BatchedMesh(vCount, trimVerts, 0, vMats.trimMat);
+  const chromeBatch = new THREE.BatchedMesh(vCount, chromeVerts, 0, vMats.chromeMat);
+  const lightsBatch = new THREE.BatchedMesh(vCount, lightsVerts, 0, vMats.lightsMat);
+
+  const geoIds = new Map<
+    VehicleDesignKind,
+    { body: number; glass: number; trim: number; chrome: number; lights: number }
+  >();
+  for (const kind of ALL_VEHICLE_KINDS) {
+    const proto = protoByKind.get(kind)!;
+    const lGeo = lightsGeoByKind.get(kind)!;
+    geoIds.set(kind, {
+      body: bodyBatch.addGeometry(proto.bodyGeo),
+      glass: glassBatch.addGeometry(proto.glassGeo),
+      trim: trimBatch.addGeometry(proto.trimGeo),
+      chrome: chromeBatch.addGeometry(proto.chromeGeo),
+      lights: lightsBatch.addGeometry(lGeo),
+    });
+    lGeo.dispose();
+  }
+
+  const instIds: number[] = new Array(vCount);
+  for (let i = 0; i < vCount; i++) {
+    const v = vehicles[i];
+    const gids = geoIds.get(v.kind)!;
+    const bId = bodyBatch.addInstance(gids.body);
+    glassBatch.addInstance(gids.glass);
+    trimBatch.addInstance(gids.trim);
+    chromeBatch.addInstance(gids.chrome);
+    lightsBatch.addInstance(gids.lights);
     colScratch.setHex(v.colorHex);
-    chassisInst.setColorAt(i, colScratch);
-    colScratch.setHex(v.cabColorHex);
-    cabinInst.setColorAt(i, colScratch);
+    bodyBatch.setColorAt(bId, colScratch);
+    instIds[i] = bId;
+  }
+
+  [bodyBatch, glassBatch, trimBatch, chromeBatch, lightsBatch].forEach((bm) => {
+    bm.frustumCulled = false;
+    bm.perObjectFrustumCulled = false;
+    bm.sortObjects = false;
+    trafficGroup.add(bm);
   });
-  if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
-  if (cabinInst.instanceColor) cabinInst.instanceColor.needsUpdate = true;
 
   root.add(trafficGroup);
 
   // Zero-GC reusable scratch helper for per-frame traffic transforms
   const scratch = new THREE.Object3D();
 
-  const updateTrafficMatrices = (dt: number) => {
+  const updateTrafficMatrices = (t: number, dt: number) => {
     for (let i = 0; i < vCount; i++) {
       const v = vehicles[i];
       const lane = lanes[v.laneIdx];
@@ -2152,6 +2593,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       if (lane.dir === 1 && v.pos > lane.maxPos) v.pos -= span;
       else if (lane.dir === -1 && v.pos < lane.minPos) v.pos += span;
 
+      const dims = VEHICLE_DIMENSIONS[v.kind];
       let wx: number;
       let wz: number;
       let wy = 0.25;
@@ -2160,10 +2602,10 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
 
       if (lane.axis === 'x') {
         wx = v.pos;
-        wz = lane.fixedCoord;
+        wz = lane.fixedCoord + v.lateralOffset;
         yaw = lane.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
       } else {
-        wx = lane.fixedCoord;
+        wx = lane.fixedCoord + v.lateralOffset;
         wz = v.pos;
         yaw = lane.dir === 1 ? 0 : Math.PI;
         if (lane.isOverpass) {
@@ -2173,67 +2615,36 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
         }
       }
 
-      // 1. Lower Vehicle Chassis
-      scratch.position.set(wx, wy + v.bodyH * 0.5 + 0.16, wz);
-      scratch.rotation.set(pitch, yaw, 0, 'YXZ');
-      scratch.scale.set(v.wid, v.bodyH, v.len);
-      scratch.updateMatrix();
-      chassisInst.setMatrixAt(i, scratch.matrix);
+      // Subtle realistic lean sway for moving motorcycles
+      const roll = dims.isMoto ? Math.sin(t * 1.55 + v.phase) * 0.045 : 0;
 
-      // 2. Upper Cabin / Roof / Cargo Box
+      scratch.position.set(wx, wy, wz);
+      scratch.rotation.set(pitch, yaw, roll, 'YXZ');
+      scratch.scale.set(1, 1, 1);
+      scratch.updateMatrix();
+
+      const id = instIds[i];
+      bodyBatch.setMatrixAt(id, scratch.matrix);
+      glassBatch.setMatrixAt(id, scratch.matrix);
+      trimBatch.setMatrixAt(id, scratch.matrix);
+      chromeBatch.setMatrixAt(id, scratch.matrix);
+      lightsBatch.setMatrixAt(id, scratch.matrix);
+
+      // Soft warm ground headlight pool projected ahead of front bumper
       const fwdX = Math.sin(yaw);
       const fwdZ = Math.cos(yaw);
-      scratch.position.set(
-        wx + fwdX * v.cabOffsetZ,
-        wy + v.bodyH + v.cabH * 0.5 + 0.14,
-        wz + fwdZ * v.cabOffsetZ
-      );
+      scratch.position.set(wx + fwdX * dims.frontZ, wy + 0.04, wz + fwdZ * dims.frontZ);
       scratch.rotation.set(pitch, yaw, 0, 'YXZ');
-      scratch.scale.set(v.wid * 0.88, v.cabH, v.cabLen);
-      scratch.updateMatrix();
-      cabinInst.setMatrixAt(i, scratch.matrix);
-
-      // 3. Front Dual Headlights
-      const frontOff = v.len * 0.5 + 0.03;
-      scratch.position.set(
-        wx + fwdX * frontOff,
-        wy + v.bodyH * 0.62 + 0.16,
-        wz + fwdZ * frontOff
-      );
-      scratch.rotation.set(pitch, yaw, 0, 'YXZ');
-      scratch.scale.set(v.wid, 1.0, 1.0);
-      scratch.updateMatrix();
-      headlightInst.setMatrixAt(i, scratch.matrix);
-
-      // 4. Rear Dual Ruby Taillights
-      const rearOff = -v.len * 0.5 - 0.03;
-      scratch.position.set(
-        wx + fwdX * rearOff,
-        wy + v.bodyH * 0.68 + 0.16,
-        wz + fwdZ * rearOff
-      );
-      scratch.rotation.set(pitch, yaw, 0, 'YXZ');
-      scratch.scale.set(v.wid, 1.0, 1.0);
-      scratch.updateMatrix();
-      taillightInst.setMatrixAt(i, scratch.matrix);
-
-      // 5. Soft Warm Ground Headlight Pool ahead of vehicle
-      scratch.position.set(wx + fwdX * frontOff, wy + 0.04, wz + fwdZ * frontOff);
-      scratch.rotation.set(pitch, yaw, 0, 'YXZ');
-      scratch.scale.set(v.wid * 1.15, 1.0, 6.2);
+      scratch.scale.set(dims.beamWidth, 1.0, dims.beamLen);
       scratch.updateMatrix();
       beamInst.setMatrixAt(i, scratch.matrix);
     }
 
-    chassisInst.instanceMatrix.needsUpdate = true;
-    cabinInst.instanceMatrix.needsUpdate = true;
-    headlightInst.instanceMatrix.needsUpdate = true;
-    taillightInst.instanceMatrix.needsUpdate = true;
     beamInst.instanceMatrix.needsUpdate = true;
   };
 
   // Seed initial positions immediately
-  updateTrafficMatrices(0);
+  updateTrafficMatrices(0, 0);
 
   return {
     markDynamic: () => {
@@ -2243,7 +2654,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       aviationBeacons.forEach((b) => markDynamicSubtree(b.sp));
     },
     update: (t: number, dt: number, eco: boolean) => {
-      updateTrafficMatrices(dt);
+      updateTrafficMatrices(t, dt);
       beamInst.visible = !eco;
       lightConeInst.visible = !eco;
 

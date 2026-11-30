@@ -1,7 +1,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { markDynamicSubtree } from './SceneOptimizer';
-import { ParkCollisionWorld } from './CollisionSystem';
+import { InstancedGlowBatch, markDynamicSubtree } from './SceneOptimizer';
+import {
+  getDapAyStools,
+  PARK_BENCHES,
+  ParkCollisionWorld,
+} from './CollisionSystem';
+import {
+  dampValue,
+  evaluateStaffDutyPulse,
+  GaitStepResult,
+  stepDistanceSyncedGait,
+} from './HumanAnimationKinematics';
+import {
+  getCrowdHumanGeometries,
+  getHumanContactShadowMaterial,
+} from './RealisticHumanBuilder';
 
 export type GuestState =
   | 'walk'
@@ -75,15 +89,8 @@ interface RideQueueDef {
   kioskIdx?: 0 | 1;
 }
 
-interface BenchDef {
-  x: number;
-  z: number;
-  yaw: number; // Direction bench faces (+Z in local bench space)
-  seats: number;
-}
-
 interface GuestAgent {
-  role: 'stroller' | 'diner' | 'bench' | 'queuer' | 'routine';
+  role: 'stroller' | 'routine' | 'queuer' | 'bench' | 'diner';
   pathIdx: number;
   t: number;
   speed: number;
@@ -106,11 +113,9 @@ interface GuestAgent {
   partnerIdx: number;
   lookTargetY: number;
   flashAge: number;
-  // Seated (diner / bench)
   seatX: number;
   seatZ: number;
   seatYaw: number;
-  // Queue fields
   queueIdx: number;
   queueSlot: number;
   stepFromX: number;
@@ -118,40 +123,31 @@ interface GuestAgent {
   stepToX: number;
   stepToZ: number;
   stepProgress: number;
-  // Routine waypoint fields
   routineIdx: number;
   wpIdx: number;
   routineAction: RoutineAction | null;
   moveSpeed: number;
+  prevX: number;
+  prevZ: number;
+  gaitDist: number;
+  moveBlend: number;
+  curLegSwing: number;
+  curLeftArmX: number;
+  curLeftArmZ: number;
+  curRightArmX: number;
+  curRightArmZ: number;
+  curTorsoPitch: number;
+  curTorsoYaw: number;
+  curTorsoRoll: number;
+  curHopY: number;
+  curSeatLegL: number;
+  curSeatLegR: number;
+  isWalking: boolean;
+  showPhone: boolean;
+  slideSign: 1 | -1;
 }
 
-const DAP_AY_TABLES: [number, number][] = [
-  [-6.5, 4.0],
-  [-3.2, 4.3],
-  [3.2, 4.3],
-  [6.5, 4.0],
-  [-7.2, 7.2],
-  [-3.8, 7.6],
-  [3.8, 7.6],
-  [7.2, 7.2],
-  [-4.5, 10.2],
-  [0, 10.5],
-  [4.5, 10.2],
-];
-
-const PARK_BENCHES: BenchDef[] = [
-  // Main Entrance Avenue flanking benches (facing inward)
-  { x: -3.05, z: 25.5, yaw: Math.PI / 2, seats: 2 },
-  { x: 3.05, z: 25.5, yaw: -Math.PI / 2, seats: 2 },
-  { x: -3.05, z: 34.8, yaw: Math.PI / 2, seats: 2 },
-  { x: 3.05, z: 34.8, yaw: -Math.PI / 2, seats: 2 },
-  // Central Plaza rim benches (facing inward toward plaza)
-  { x: -12.6, z: 5.2, yaw: Math.atan2(12.6, -3.2), seats: 2 },
-  { x: 12.2, z: -1.4, yaw: Math.atan2(-12.2, 1.4), seats: 2 },
-  { x: -11.4, z: -7.6, yaw: Math.atan2(11.4, 7.6), seats: 1 },
-  // Sunrise Hub promenade bench
-  { x: -3.1, z: -17.4, yaw: Math.PI / 2, seats: 1 },
-];
+const AGENT_COLLISION_RADIUS = 0.36;
 
 const RIDE_QUEUES: RideQueueDef[] = [
   {
@@ -249,15 +245,16 @@ const RIDE_QUEUES: RideQueueDef[] = [
   },
 ];
 
-// Purpose-built doorway & infrastructure waypoint routines (strictly on cobblestone)
+// Purpose-built doorway & infrastructure waypoint routines (strictly on cobblestone & clear of all colliders)
 const BUILDING_ROUTINES: RoutineDef[] = [
   // 0: West Parking Lot A -> Main Security Bag-Check -> West Takilya Pay -> Lane 0 Turnstile -> Main Promenade
   {
     initialProp: 'none',
     loopBackJump: true,
     points: [
-      { x: -16.5, z: 67.2, grantProp: 'none' },
-      { x: -3.0, z: 67.0, grantProp: 'none' },
+      { x: -21.2, z: 67.6, grantProp: 'none' },
+      { x: -13.0, z: 67.6, grantProp: 'none' },
+      { x: -3.0, z: 67.4, grantProp: 'none' },
       {
         x: -3.0,
         z: 65.8,
@@ -267,10 +264,10 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         duration: 1.4,
         grantProp: 'none',
       },
-      { x: -3.15, z: 63.4, grantProp: 'none' },
-      { x: -3.45, z: 57.6 },
+      { x: -3.0, z: 63.4, grantProp: 'none' },
+      { x: -3.2, z: 57.6 },
       {
-        x: -3.55,
+        x: -3.22,
         z: 55.2,
         action: 'pay',
         faceX: -5.6,
@@ -279,7 +276,7 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         grantProp: 'ticket',
         kioskIdx: 0,
       },
-      { x: -2.55, z: 54.0, grantProp: 'ticket' },
+      { x: -2.55, z: 54.15, grantProp: 'ticket' },
       {
         x: -2.55,
         z: 53.35,
@@ -290,10 +287,11 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         grantProp: 'ticket',
         turnstileLane: 0,
       },
-      { x: -2.2, z: 48.0, grantProp: 'ticket' },
-      { x: -1.55, z: 42.0, grantProp: 'ticket' },
-      { x: -1.45, z: 27.0, grantProp: 'none' },
-      { x: -1.8, z: 14.4 },
+      { x: -2.1, z: 48.0, grantProp: 'ticket' },
+      { x: -1.25, z: 44.2, grantProp: 'ticket' },
+      { x: -1.25, z: 41.5, grantProp: 'ticket' },
+      { x: -1.35, z: 27.0, grantProp: 'none' },
+      { x: -1.65, z: 14.4 },
     ],
   },
   // 1: East Parking Lot B -> Main Security Bag-Check -> East Takilya Pay -> Lane 3 Turnstile -> Main Promenade
@@ -301,8 +299,9 @@ const BUILDING_ROUTINES: RoutineDef[] = [
     initialProp: 'none',
     loopBackJump: true,
     points: [
-      { x: 16.5, z: 67.2, grantProp: 'none' },
-      { x: 3.0, z: 67.0, grantProp: 'none' },
+      { x: 21.2, z: 67.6, grantProp: 'none' },
+      { x: 13.0, z: 67.6, grantProp: 'none' },
+      { x: 3.0, z: 67.4, grantProp: 'none' },
       {
         x: 3.0,
         z: 65.8,
@@ -312,10 +311,10 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         duration: 1.4,
         grantProp: 'none',
       },
-      { x: 3.15, z: 63.4, grantProp: 'none' },
-      { x: 3.45, z: 57.6 },
+      { x: 3.0, z: 63.4, grantProp: 'none' },
+      { x: 3.2, z: 57.6 },
       {
-        x: 3.55,
+        x: 3.22,
         z: 55.2,
         action: 'pay',
         faceX: 5.6,
@@ -324,7 +323,7 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         grantProp: 'ticket',
         kioskIdx: 1,
       },
-      { x: 2.55, z: 54.0, grantProp: 'ticket' },
+      { x: 2.55, z: 54.15, grantProp: 'ticket' },
       {
         x: 2.55,
         z: 53.35,
@@ -335,10 +334,11 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         grantProp: 'ticket',
         turnstileLane: 3,
       },
-      { x: 2.2, z: 48.0, grantProp: 'ticket' },
-      { x: 1.55, z: 42.0, grantProp: 'ticket' },
-      { x: 1.45, z: 27.0, grantProp: 'none' },
-      { x: 1.8, z: 14.4 },
+      { x: 2.1, z: 48.0, grantProp: 'ticket' },
+      { x: 1.25, z: 44.2, grantProp: 'ticket' },
+      { x: 1.25, z: 41.5, grantProp: 'ticket' },
+      { x: 1.35, z: 27.0, grantProp: 'none' },
+      { x: 1.65, z: 14.4 },
     ],
   },
   // 2: Tindahan ng Agimat Browsing (Window 1) -> Pick Up Bag -> South Exit Gate -> West Parking Lot A
@@ -346,11 +346,11 @@ const BUILDING_ROUTINES: RoutineDef[] = [
     initialProp: 'none',
     loopBackJump: true,
     points: [
-      { x: -10.5, z: 12.2, grantProp: 'none' },
-      { x: -16.8, z: 24.2 },
-      { x: -22.2, z: 34.4 },
+      { x: -10.0, z: 12.6, grantProp: 'none' },
+      { x: -15.8, z: 24.4 },
+      { x: -21.6, z: 34.4 },
       {
-        x: -24.2,
+        x: -24.05,
         z: 34.1,
         action: 'browse',
         faceX: -28.0,
@@ -358,7 +358,7 @@ const BUILDING_ROUTINES: RoutineDef[] = [
         duration: 4.0,
         grantProp: 'agimatBag',
       },
-      { x: -23.1, z: 36.2, grantProp: 'agimatBag' },
+      { x: -23.0, z: 36.2, grantProp: 'agimatBag' },
       { x: -22.0, z: 42.0, grantProp: 'agimatBag' },
       { x: -20.6, z: 49.6, grantProp: 'agimatBag' },
       { x: -20.4, z: 55.0, grantProp: 'agimatBag' },
@@ -369,60 +369,62 @@ const BUILDING_ROUTINES: RoutineDef[] = [
     initialProp: 'none',
     loopBackJump: true,
     points: [
-      { x: -11.4, z: 13.8, grantProp: 'none' },
-      { x: -17.8, z: 26.0 },
-      { x: -23.0, z: 35.4 },
+      { x: -10.8, z: 13.8, grantProp: 'none' },
+      { x: -16.4, z: 26.2 },
+      { x: -22.2, z: 35.4 },
       {
-        x: -25.0,
-        z: 35.5,
+        x: -24.05,
+        z: 35.6,
         action: 'browse',
         faceX: -28.0,
         faceZ: 33.0,
         duration: 3.6,
         grantProp: 'agimatBag',
       },
-      { x: -23.0, z: 36.8, grantProp: 'agimatBag' },
+      { x: -22.8, z: 36.8, grantProp: 'agimatBag' },
       { x: -22.0, z: 42.0, grantProp: 'agimatBag' },
       { x: -20.5, z: 49.8, grantProp: 'agimatBag' },
       { x: -20.4, z: 55.0, grantProp: 'agimatBag' },
     ],
   },
-  // 4: Dap-ay Feast Hall Order -> Carry Food Tray to West Courtyard
+  // 4: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down center aisle to West Courtyard
   {
     initialProp: 'none',
     points: [
-      { x: -0.4, z: 3.4, grantProp: 'none' },
+      { x: -0.45, z: 3.4, grantProp: 'none' },
       { x: 0.0, z: 1.9, action: 'order', faceX: 0, faceZ: -2, duration: 3.0, grantProp: 'tray' },
-      { x: -1.6, z: 3.4, grantProp: 'tray' },
-      { x: -5.0, z: 5.7, action: 'deliver', faceX: -6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
-      { x: -2.0, z: 6.2, grantProp: 'none' },
+      { x: -0.85, z: 3.8, grantProp: 'tray' },
+      { x: -0.85, z: 6.22, grantProp: 'tray' },
+      { x: -5.0, z: 6.22, action: 'deliver', faceX: -6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
+      { x: -0.85, z: 6.22, grantProp: 'none' },
     ],
   },
-  // 5: Dap-ay Feast Hall Order -> Carry Food Tray to East Courtyard
+  // 5: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down center aisle to East Courtyard
   {
     initialProp: 'none',
     points: [
-      { x: 0.4, z: 3.4, grantProp: 'none' },
+      { x: 0.45, z: 3.4, grantProp: 'none' },
       { x: 0.0, z: 1.9, action: 'order', faceX: 0, faceZ: -2, duration: 3.0, grantProp: 'tray' },
-      { x: 1.6, z: 3.4, grantProp: 'tray' },
-      { x: 5.0, z: 5.7, action: 'deliver', faceX: 6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
-      { x: 2.0, z: 6.2, grantProp: 'none' },
+      { x: 0.85, z: 3.8, grantProp: 'tray' },
+      { x: 0.85, z: 6.22, grantProp: 'tray' },
+      { x: 5.0, z: 6.22, action: 'deliver', faceX: 6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
+      { x: 0.85, z: 6.22, grantProp: 'none' },
     ],
   },
-  // 6: Klinika ng Babaylan & Info Hub Inquiry Loop (strictly on SE Spoke, Forecourt & SE Cross-Connector)
+  // 6: Klinika ng Babaylan & Info Hub Inquiry Loop (clear of wayfinding totem & benches)
   {
     initialProp: 'none',
     points: [
-      { x: 10.5, z: 12.2 },
-      { x: 16.8, z: 24.2 },
-      { x: 22.6, z: 34.8 },
-      { x: 24.8, z: 34.7, action: 'info', faceX: 28.0, faceZ: 33.0, duration: 4.2 },
-      { x: 22.4, z: 35.6 },
-      { x: 13.5, z: 35.9 },
-      { x: 5.5, z: 36.1 },
-      { x: 15.5, z: 35.8 },
-      { x: 22.4, z: 35.4 },
-      { x: 16.5, z: 23.6 },
+      { x: 10.0, z: 12.6 },
+      { x: 15.2, z: 24.2 },
+      { x: 21.8, z: 34.8 },
+      { x: 24.05, z: 34.7, action: 'info', faceX: 28.0, faceZ: 33.0, duration: 4.2 },
+      { x: 22.0, z: 36.2 },
+      { x: 13.5, z: 36.35 },
+      { x: 5.5, z: 36.35 },
+      { x: 15.5, z: 36.35 },
+      { x: 21.8, z: 35.6 },
+      { x: 15.0, z: 23.6 },
     ],
   },
   // 7: Central Plaza Restroom Pavilion Visit (dedicated East Plaza WC Spur)
@@ -430,9 +432,9 @@ const BUILDING_ROUTINES: RoutineDef[] = [
     initialProp: 'none',
     points: [
       { x: 11.4, z: 2.2 },
-      { x: 13.6, z: 2.7 },
-      { x: 14.9, z: 2.96, action: 'wc', faceX: 17.2, faceZ: 3.4, duration: 3.4 },
-      { x: 13.4, z: 2.65 },
+      { x: 13.4, z: 2.7 },
+      { x: 14.55, z: 2.96, action: 'wc', faceX: 17.2, faceZ: 3.4, duration: 3.4 },
+      { x: 13.2, z: 2.65 },
       { x: 11.0, z: 4.2 },
       { x: 11.0, z: 0.2 },
     ],
@@ -443,21 +445,20 @@ const BUILDING_ROUTINES: RoutineDef[] = [
     points: [
       { x: -13.8, z: -3.2 },
       { x: -18.2, z: -3.65 },
-      { x: -18.2, z: -0.3, action: 'wc', faceX: -18.2, faceZ: 2.2, duration: 3.5 },
+      { x: -18.2, z: -0.35, action: 'wc', faceX: -18.2, faceZ: 2.2, duration: 3.5 },
       { x: -18.2, z: -3.65 },
       { x: -15.5, z: -3.4 },
     ],
   },
-  // 9: Right Wing Restroom Pavilion Visit (dedicated Carousel Plaza WC Spur)
+  // 9: Right Wing Restroom Pavilion Visit (cleanly outside Grand Carousel perimeter & WC wall)
   {
     initialProp: 'none',
     points: [
-      { x: 30.5, z: 16.8 },
       { x: 33.2, z: 18.4 },
-      { x: 34.4, z: 19.15, action: 'wc', faceX: 36.6, faceZ: 20.5, duration: 3.5 },
-      { x: 33.0, z: 18.3 },
-      { x: 31.2, z: 15.2 },
-      { x: 31.8, z: 17.5 },
+      { x: 33.95, z: 19.15, action: 'wc', faceX: 36.6, faceZ: 20.5, duration: 3.5 },
+      { x: 33.2, z: 18.4 },
+      { x: 34.4, z: 15.2 },
+      { x: 33.9, z: 17.3 },
     ],
   },
 ];
@@ -473,79 +474,89 @@ const LANDMARK_TARGETS: LandmarkTarget[] = [
   { x: 16, y: 24.0, z: -34, radius: 22.0, kind: 'cheer' },
 ];
 
-// Obstacle-safe strolling paths (stay strictly centered on active cobblestone walkways)
+// Obstacle-safe strolling paths (stay strictly centered on active cobblestone walkways & real-life sidewalks)
 const WALK_PATHS: PathDef[] = [
   {
-    // Main Entrance Promenade (between benches & arch opening)
-    fn: (t, o) => o.set(Math.sin(t * Math.PI * 3) * 1.15, 0, THREE.MathUtils.lerp(42.0, 14.5, t)),
+    // Main Entrance Royal Promenade (smooth straight flow under Welcome Arch between Takilya Plaza & Central Plaza)
+    fn: (t, o) => o.set(Math.sin(t * Math.PI) * 0.35, 0, THREE.MathUtils.lerp(46.2, 14.5, t)),
     closed: false,
     zone: 'entrance',
   },
   {
-    // Outer Central Plaza Promenade Ring (cleanly clear of Feast Hall & umbrella tables)
-    fn: (t, o) => o.set(Math.cos(t * Math.PI * 2) * 11.4, 0, Math.sin(t * Math.PI * 2) * 11.4),
+    // Outer Central Plaza Promenade Ring (bulges gently south to stay clear of Dap-ay tables, stools & east bench)
+    fn: (t, o) => {
+      const a = t * Math.PI * 2;
+      const south = Math.max(0, Math.sin(a));
+      const r = 10.7 + 2.95 * Math.pow(south, 1.45);
+      o.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    },
     closed: true,
     zone: 'plaza',
   },
   {
     // North Sunrise Hub Spoke (stops cleanly before Sunrise Hub arched doorway)
-    fn: (t, o) => o.set(Math.sin(t * Math.PI) * 1.1, 0, THREE.MathUtils.lerp(-11.0, -17.4, t)),
+    fn: (t, o) => o.set(Math.sin(t * Math.PI) * 0.45, 0, THREE.MathUtils.lerp(-11.0, -17.4, t)),
     closed: false,
     zone: 'sunrise',
   },
   {
-    // Southwest Spoke -> Agimat Forecourt
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-10.2, -22.2, t), 0, THREE.MathUtils.lerp(11.6, 34.4, t)),
+    // Southwest Spoke -> Agimat Forecourt (strictly centered on SW cobblestone avenue)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-9.6, -21.4, t), 0, THREE.MathUtils.lerp(11.4, 33.8, t)),
     closed: false,
     zone: 'agimat',
   },
   {
-    // Southeast Spoke -> Klinika Forecourt
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(10.2, 22.2, t), 0, THREE.MathUtils.lerp(11.6, 34.4, t)),
+    // Southeast Spoke -> Klinika Forecourt (strictly centered on SE cobblestone avenue)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(9.6, 21.4, t), 0, THREE.MathUtils.lerp(11.4, 33.8, t)),
     closed: false,
     zone: 'klinika',
   },
   {
-    // Northwest Spoke -> Sarimanok Sky-Station Entrance
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-10.2, -18.6, t), 0, THREE.MathUtils.lerp(-11.0, -20.2, t)),
+    // Northwest Spoke -> Sarimanok Sky-Station Entrance (aligned strictly to NW cobblestone avenue centerline)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-10.4, -18.6, t), 0, THREE.MathUtils.lerp(-11.2, -20.1, t)),
     closed: false,
     zone: 'sunrise',
   },
   {
-    // South Cross-Connector (Agimat Forecourt <-> Entrance Avenue <-> Klinika Forecourt)
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-22.0, 22.0, t), 0, 35.9),
+    // South Cross-Connector (cleanly south of entrance benches at z = 34.8 and signposts at z = 34.0)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-21.8, 21.8, t), 0, 36.25),
     closed: false,
     zone: 'entrance',
   },
   {
-    // South Exit Walkway (Agimat Forecourt through South Exit Gate to West Parking Lot A)
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-23.0, -20.4, t), 0, THREE.MathUtils.lerp(36.4, 54.4, t)),
+    // Entrance Security Forecourt & Lot A/B Sidewalk Promenade (replaces unrealistic two-way walking in one-way Exit Gate)
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-17.0, 17.0, t), 0, 67.65),
     closed: false,
-    zone: 'agimat',
+    zone: 'entrance',
   },
   {
-    // New Southeast Garden Promenade Loop (Klinika Forecourt <-> Grand Carousel Plaza)
+    // Southeast Spoke -> Central Plaza Ring -> Grand Carousel Spoke (100% on active cobblestone)
     fn: (t, o) => {
-      if (t < 0.5) {
-        const u = t * 2;
-        o.set(THREE.MathUtils.lerp(23.2, 19.2, u), 0, THREE.MathUtils.lerp(35.6, 24.8, u));
+      if (t < 0.54) {
+        const u = t / 0.54;
+        o.set(THREE.MathUtils.lerp(21.6, 9.5, u), 0, THREE.MathUtils.lerp(33.3, 10.5, u));
+      } else if (t < 0.74) {
+        const u = (t - 0.54) / 0.2;
+        const a = THREE.MathUtils.lerp(0.835, 0.409, u);
+        const r = THREE.MathUtils.lerp(13.6, 13.1, u);
+        o.set(Math.cos(a) * r, 0, Math.sin(a) * r);
       } else {
-        const u = (t - 0.5) * 2;
-        o.set(THREE.MathUtils.lerp(19.2, 23.6, u), 0, THREE.MathUtils.lerp(24.8, 16.8, u));
+        const u = (t - 0.74) / 0.26;
+        o.set(THREE.MathUtils.lerp(12.0, 18.6, u), 0, THREE.MathUtils.lerp(5.2, 9.4, u));
       }
     },
     closed: false,
     zone: 'carousel',
   },
   {
-    // New Southwest Lakeside Promenade Loop (Agimat Forecourt <-> Lakeside Boardwalk Pier)
+    // Southwest Spoke -> Lakeside Boardwalk Pier Branch (Agimat -> SW Spoke -> Pier Landing)
     fn: (t, o) => {
-      if (t < 0.65) {
-        const u = t / 0.65;
-        o.set(THREE.MathUtils.lerp(-23.2, -20.5, u), 0, THREE.MathUtils.lerp(35.6, 24.2, u));
+      if (t < 0.76) {
+        const u = t / 0.76;
+        o.set(THREE.MathUtils.lerp(-21.8, -12.15, u), 0, THREE.MathUtils.lerp(33.7, 15.5, u));
       } else {
-        const u = (t - 0.65) / 0.35;
-        o.set(THREE.MathUtils.lerp(-20.5, -21.2, u), 0, THREE.MathUtils.lerp(24.2, 18.2, u));
+        const u = (t - 0.76) / 0.24;
+        o.set(THREE.MathUtils.lerp(-12.15, -16.2, u), 0, 15.5);
       }
     },
     closed: false,
@@ -574,27 +585,6 @@ function normalizeAngle(a: number): number {
 
 function lerpAngle(current: number, target: number, alpha: number): number {
   return current + normalizeAngle(target - current) * alpha;
-}
-
-function buildCapGeometry(): THREE.BufferGeometry {
-  const dome = new THREE.SphereGeometry(0.155, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.54);
-  const brim = new THREE.BoxGeometry(0.19, 0.025, 0.14);
-  brim.translate(0, 0.012, 0.13);
-  const merged = mergeGeometries([dome, brim], false);
-  dome.dispose();
-  brim.dispose();
-  return merged || new THREE.SphereGeometry(0.155, 8, 6);
-}
-
-function buildSunhatGeometry(): THREE.BufferGeometry {
-  const crown = new THREE.ConeGeometry(0.15, 0.13, 10);
-  crown.translate(0, 0.095, 0);
-  const brim = new THREE.CylinderGeometry(0.14, 0.3, 0.035, 12);
-  brim.translate(0, 0.02, 0);
-  const merged = mergeGeometries([crown, brim], false);
-  crown.dispose();
-  brim.dispose();
-  return merged || new THREE.ConeGeometry(0.28, 0.14, 10);
 }
 
 function buildAgimatBagGeometry(): THREE.BufferGeometry {
@@ -664,14 +654,19 @@ export class ParkCrowdSystem {
   private headMesh!: THREE.InstancedMesh;
   private leftLegMesh!: THREE.InstancedMesh;
   private rightLegMesh!: THREE.InstancedMesh;
+  private seatedLeftLegMesh!: THREE.InstancedMesh;
+  private seatedRightLegMesh!: THREE.InstancedMesh;
   private leftArmMesh!: THREE.InstancedMesh;
   private rightArmMesh!: THREE.InstancedMesh;
 
-  // Headgear & Accessories InstancedMeshes
+  // Headgear, Hair & Accessories InstancedMeshes
   private hairMesh!: THREE.InstancedMesh;
+  private hairFullMesh!: THREE.InstancedMesh;
   private capMesh!: THREE.InstancedMesh;
   private sunhatMesh!: THREE.InstancedMesh;
   private backpackMesh!: THREE.InstancedMesh;
+  private shadowMesh!: THREE.InstancedMesh;
+  private updateTick = 0;
 
   // Hand-held Props InstancedMeshes
   private lanternMesh!: THREE.InstancedMesh;
@@ -682,14 +677,19 @@ export class ParkCrowdSystem {
   private trayMesh!: THREE.InstancedMesh;
   private ticketPropMesh!: THREE.InstancedMesh;
 
-  // Pooled Sprites (Camera Flashes & Lantern Halos)
+  // Pooled Sprites (Camera Flashes) & 1-draw-call GPU Lantern Halo Batch
   private flashSprites: THREE.Sprite[] = [];
-  private lanternSprites: THREE.Sprite[] = [];
-  private lanternOwnerIndices: number[] = [];
+  private lanternGlowBatch: InstancedGlowBatch | null = null;
+  private lanternOwnerCount = 0;
+  private lanternColorR = 1.0;
+  private lanternColorG = 0.82;
+  private lanternColorB = 0.46;
+  private lanternOpacity = 0.78;
   private seedLanternSpriteMat!: THREE.SpriteMaterial;
 
   // Reusable Zero-GC Math Objects
   private _rootM = new THREE.Matrix4();
+  private _torsoM = new THREE.Matrix4();
   private _partM = new THREE.Matrix4();
   private _localM = new THREE.Matrix4();
   private _handM = new THREE.Matrix4();
@@ -701,6 +701,7 @@ export class ParkCrowdSystem {
   private _euler = new THREE.Euler();
   private _scale = new THREE.Vector3();
   private _color = new THREE.Color();
+  private _gaitScratch: GaitStepResult = { gaitDist: 0, moveBlend: 0, actualSpeed: 0 };
 
   constructor(
     scene: THREE.Scene,
@@ -852,31 +853,25 @@ export class ParkCrowdSystem {
   }
 
   private buildDiningProps() {
-    // Wooden stools around the 11 Dap-ay Feast Hall tables (authentic Pinoy dishes are built by FeastHallFoodBuilder)
+    // Wooden stools around the 11 Dap-ay Feast Hall tables (exact positions shared with CollisionSystem)
     const stoolWood = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.78 });
+    const stoolCoords = getDapAyStools();
 
     const stools = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.19, 0.22, 0.42, 7),
       stoolWood,
-      this.dinerCount
+      stoolCoords.length
     );
 
     const dummy = new THREE.Object3D();
-    let idx = 0;
-    DAP_AY_TABLES.forEach(([tx, tz], tIdx) => {
-      const baseAngle = (tIdx * 1.17) % (Math.PI * 2);
-      for (let s = 0; s < 2; s++) {
-        const a = baseAngle + s * (Math.PI * 0.88 + (tIdx % 3) * 0.16);
-        const sx = tx + Math.cos(a) * 1.12;
-        const sz = tz + Math.sin(a) * 1.12;
-        dummy.position.set(sx, 0.28, sz);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        stools.setMatrixAt(idx, dummy.matrix);
-        idx++;
-      }
-    });
+    for (let idx = 0; idx < stoolCoords.length; idx++) {
+      const sc = stoolCoords[idx];
+      dummy.position.set(sc.x, 0.28, sc.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      stools.setMatrixAt(idx, dummy.matrix);
+    }
 
     stools.instanceMatrix.needsUpdate = true;
     stools.computeBoundingSphere();
@@ -888,23 +883,18 @@ export class ParkCrowdSystem {
     glowWhiteMat: THREE.SpriteMaterial
   ) {
     const N = this.totalCount;
+    const hGeo = getCrowdHumanGeometries();
 
-    const torsoGeo = new THREE.CylinderGeometry(0.155, 0.135, 0.5, 7);
-    torsoGeo.translate(0, 0.25, 0);
-
-    const legGeo = new THREE.CylinderGeometry(0.064, 0.052, 0.56, 6);
-    legGeo.translate(0, -0.28, 0);
-
-    const armGeo = new THREE.CylinderGeometry(0.05, 0.042, 0.44, 6);
-    armGeo.translate(0, -0.2, 0);
-
-    const headGeo = new THREE.SphereGeometry(0.145, 8, 7);
-    const hairGeo = new THREE.SphereGeometry(0.156, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.6);
-    hairGeo.rotateX(-0.22);
-
-    const capGeo = buildCapGeometry();
-    const sunhatGeo = buildSunhatGeometry();
-    const backpackGeo = new THREE.BoxGeometry(0.24, 0.3, 0.13);
+    const torsoGeo = hGeo.torso;
+    const legGeo = hGeo.leg;
+    const seatedLegGeo = hGeo.seatedLeg;
+    const armGeo = hGeo.arm;
+    const headGeo = hGeo.head;
+    const hairShortGeo = hGeo.hairShort;
+    const hairFullGeo = hGeo.hairFull;
+    const capGeo = hGeo.cap;
+    const sunhatGeo = hGeo.sunhat;
+    const backpackGeo = hGeo.backpack;
 
     const lanternGeo = new THREE.OctahedronGeometry(0.1, 0);
     const balloonGeo = new THREE.SphereGeometry(0.17, 8, 7);
@@ -919,29 +909,29 @@ export class ParkCrowdSystem {
     const clothMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x2c1b12,
-      emissiveIntensity: 0.26,
-      roughness: 0.74,
+      emissiveIntensity: 0.24,
+      roughness: 0.72,
     });
     const pantsMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x141822,
-      emissiveIntensity: 0.22,
-      roughness: 0.82,
+      emissiveIntensity: 0.2,
+      roughness: 0.8,
     });
     const skinMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x4f3018,
-      emissiveIntensity: 0.28,
-      roughness: 0.65,
+      emissiveIntensity: 0.25,
+      roughness: 0.64,
     });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
     const hatMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0x261a10,
-      emissiveIntensity: 0.22,
-      roughness: 0.7,
+      emissiveIntensity: 0.2,
+      roughness: 0.68,
     });
-    const bagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
     const lanternMat = new THREE.MeshStandardMaterial({
       color: 0xfff0b3,
       emissive: 0xffb833,
@@ -984,13 +974,17 @@ export class ParkCrowdSystem {
     this.headMesh = new THREE.InstancedMesh(headGeo, skinMat, N);
     this.leftLegMesh = new THREE.InstancedMesh(legGeo, pantsMat, N);
     this.rightLegMesh = new THREE.InstancedMesh(legGeo, pantsMat, N);
+    this.seatedLeftLegMesh = new THREE.InstancedMesh(seatedLegGeo, pantsMat, N);
+    this.seatedRightLegMesh = new THREE.InstancedMesh(seatedLegGeo, pantsMat, N);
     this.leftArmMesh = new THREE.InstancedMesh(armGeo, clothMat, N);
     this.rightArmMesh = new THREE.InstancedMesh(armGeo, clothMat, N);
 
-    this.hairMesh = new THREE.InstancedMesh(hairGeo, hairMat, N);
+    this.hairMesh = new THREE.InstancedMesh(hairShortGeo, hairMat, N);
+    this.hairFullMesh = new THREE.InstancedMesh(hairFullGeo, hairMat, N);
     this.capMesh = new THREE.InstancedMesh(capGeo, hatMat, N);
     this.sunhatMesh = new THREE.InstancedMesh(sunhatGeo, hatMat, N);
     this.backpackMesh = new THREE.InstancedMesh(backpackGeo, bagMat, N);
+    this.shadowMesh = new THREE.InstancedMesh(hGeo.shadowDisc, getHumanContactShadowMaterial(), N);
 
     this.lanternMesh = new THREE.InstancedMesh(lanternGeo, lanternMat, N);
     this.balloonMesh = new THREE.InstancedMesh(balloonGeo, balloonMat, N);
@@ -1013,12 +1007,16 @@ export class ParkCrowdSystem {
       this.headMesh,
       this.leftLegMesh,
       this.rightLegMesh,
+      this.seatedLeftLegMesh,
+      this.seatedRightLegMesh,
       this.leftArmMesh,
       this.rightArmMesh,
       this.hairMesh,
+      this.hairFullMesh,
       this.capMesh,
       this.sunhatMesh,
       this.backpackMesh,
+      this.shadowMesh,
       this.lanternMesh,
       this.balloonMesh,
       this.balloonStringMesh,
@@ -1028,6 +1026,7 @@ export class ParkCrowdSystem {
       this.ticketPropMesh,
     ].forEach((m) => {
       m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.group.add(m);
     });
 
@@ -1041,6 +1040,10 @@ export class ParkCrowdSystem {
     }
 
     this.seedLanternSpriteMat = glowGoldMat;
+    this.lanternColorR = glowGoldMat.color.r;
+    this.lanternColorG = glowGoldMat.color.g;
+    this.lanternColorB = glowGoldMat.color.b;
+    this.lanternOpacity = glowGoldMat.opacity;
   }
 
   private pushBaseAgent(partial: Partial<GuestAgent> & Pick<GuestAgent, 'role' | 'state'>): number {
@@ -1086,33 +1089,52 @@ export class ParkCrowdSystem {
       wpIdx: partial.wpIdx ?? 0,
       routineAction: null,
       moveSpeed: partial.moveSpeed ?? (1.65 + (i % 4) * 0.14),
+      prevX: partial.x ?? 0,
+      prevZ: partial.z ?? 0,
+      gaitDist: (i * 0.73) % 6.28,
+      moveBlend: partial.role === 'stroller' || partial.role === 'routine' ? 0.6 : 0,
+      curLegSwing: 0,
+      curLeftArmX: -0.06,
+      curLeftArmZ: 0.08,
+      curRightArmX: -0.06,
+      curRightArmZ: -0.08,
+      curTorsoPitch: 0,
+      curTorsoYaw: 0,
+      curTorsoRoll: 0,
+      curHopY: 0,
+      curSeatLegL: 0,
+      curSeatLegR: 0,
+      isWalking: false,
+      showPhone: false,
+      slideSign: i % 2 === 0 ? 1 : -1,
     };
 
     this.agents.push(agent);
     this.assignColors(i, this._color);
 
     if (agent.prop === 'lantern') {
-      this.lanternOwnerIndices.push(i);
-      const sp = new THREE.Sprite(this.seedLanternSpriteMat);
-      sp.scale.set(1.4, 1.4, 1);
-      this.group.add(sp);
-      this.lanternSprites.push(sp);
+      this.lanternOwnerCount++;
     }
 
     return i;
   }
 
   private seedAgents() {
-    // 1. Free Strollers (52 guests on obstacle-safe promenades)
+    // 1. Free Strollers (48 guests on obstacle-safe promenades with bounded lateral offsets)
     for (let i = 0; i < this.strollerCount; i++) {
       const pathIdx = i % WALK_PATHS.length;
       const path = WALK_PATHS[pathIdx];
       const t = (i * 0.149 + Math.random() * 0.12) % 1;
       const dir = i % 2 === 0 ? 1 : -1;
-      const speed = (0.02 + Math.random() * 0.016) * dir;
-      const ox = (Math.random() - 0.5) * 1.1;
-      const oz = (Math.random() - 0.5) * 1.1;
+      const speed = (0.02 + Math.random() * 0.014) * dir;
+      const ox = (Math.random() - 0.5) * 0.56;
+      const oz = (Math.random() - 0.5) * 0.56;
       path.fn(t, this._pos);
+      const lookAheadT = path.closed
+        ? ((t + dir * 0.012 + 1) % 1)
+        : THREE.MathUtils.clamp(t + dir * 0.012, 0.005, 0.995);
+      path.fn(lookAheadT, this._nextPos);
+      const initYaw = Math.atan2(this._nextPos.x - this._pos.x, this._nextPos.z - this._pos.z);
 
       let prop: PropKind = 'none';
       if (path.zone === 'agimat' && i % 2 === 0) prop = 'agimatBag';
@@ -1130,7 +1152,9 @@ export class ParkCrowdSystem {
         oz,
         x: this._pos.x + ox,
         z: this._pos.z + oz,
-        yaw: Math.random() * Math.PI * 2,
+        yaw: initYaw,
+        targetYaw: initYaw,
+        moveSpeed: 1.55 + (i % 4) * 0.14,
         prop,
       });
     }
@@ -1149,8 +1173,8 @@ export class ParkCrowdSystem {
       const pt = def.points[startWp];
       const nextWp = (startWp + 1) % def.points.length;
       const npt = def.points[nextWp];
-      const jitterX = (Math.random() - 0.5) * 0.35;
-      const jitterZ = (Math.random() - 0.5) * 0.35;
+      const jitterX = (Math.random() - 0.5) * 0.22;
+      const jitterZ = (Math.random() - 0.5) * 0.22;
 
       this.pushBaseAgent({
         role: 'routine',
@@ -1165,7 +1189,7 @@ export class ParkCrowdSystem {
       });
     });
 
-    // 3. Ride Queue Guests (18 guests: 6 Carousel + 6 Drop Tower + 6 Bakunawa)
+    // 3. Ride & Ticket Queue Guests
     RIDE_QUEUES.forEach((q, qIdx) => {
       q.slots.forEach(([sx, sz], slotIdx) => {
         const yaw = Math.atan2(q.lookX - sx, q.lookZ - sz);
@@ -1216,38 +1240,37 @@ export class ParkCrowdSystem {
       }
     });
 
-    // 5. Dap-ay Feast Hall Seated Diners (22 guests across 11 umbrella tables)
-    DAP_AY_TABLES.forEach(([tx, tz], tIdx) => {
-      const baseAngle = (tIdx * 1.17) % (Math.PI * 2);
-      for (let s = 0; s < 2; s++) {
-        const a = baseAngle + s * (Math.PI * 0.88 + (tIdx % 3) * 0.16);
-        const seatX = tx + Math.cos(a) * 1.12;
-        const seatZ = tz + Math.sin(a) * 1.12;
-        const seatYaw = Math.atan2(tx - seatX, tz - seatZ);
+    // 5. Dap-ay Feast Hall Seated Diners (22 guests synced 1:1 with getDapAyStools())
+    const stoolCoords = getDapAyStools();
+    for (let i = 0; i < stoolCoords.length; i++) {
+      const sc = stoolCoords[i];
+      const seatYaw = Math.atan2(sc.tableX - sc.x, sc.tableZ - sc.z);
 
-        this.pushBaseAgent({
-          role: 'diner',
-          state: 'dine',
-          x: seatX,
-          z: seatZ,
-          seatX,
-          seatZ,
-          seatYaw,
-          yaw: seatYaw,
-          hasBackpack: false,
-          prop: 'none',
-        });
-      }
-    });
+      this.pushBaseAgent({
+        role: 'diner',
+        state: 'dine',
+        x: sc.x,
+        z: sc.z,
+        seatX: sc.x,
+        seatZ: sc.z,
+        seatYaw,
+        yaw: seatYaw,
+        hasBackpack: false,
+        prop: 'none',
+      });
+    }
 
     [
       this.torsoMesh,
       this.headMesh,
       this.leftLegMesh,
       this.rightLegMesh,
+      this.seatedLeftLegMesh,
+      this.seatedRightLegMesh,
       this.leftArmMesh,
       this.rightArmMesh,
       this.hairMesh,
+      this.hairFullMesh,
       this.capMesh,
       this.sunhatMesh,
       this.backpackMesh,
@@ -1255,6 +1278,14 @@ export class ParkCrowdSystem {
     ].forEach((m) => {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     });
+    if (this.lanternOwnerCount > 0 && this.seedLanternSpriteMat.map) {
+      this.lanternGlowBatch = new InstancedGlowBatch(
+        this.seedLanternSpriteMat.map,
+        this.lanternOwnerCount,
+        true
+      );
+      this.group.add(this.lanternGlowBatch.mesh);
+    }
   }
 
   private assignColors(i: number, col: THREE.Color) {
@@ -1266,12 +1297,15 @@ export class ParkCrowdSystem {
     col.setHex(PANTS_COLORS[(i * 3) % PANTS_COLORS.length]);
     this.leftLegMesh.setColorAt(i, col);
     this.rightLegMesh.setColorAt(i, col);
+    this.seatedLeftLegMesh.setColorAt(i, col);
+    this.seatedRightLegMesh.setColorAt(i, col);
 
     col.setHex(SKIN_COLORS[(i * 5) % SKIN_COLORS.length]);
     this.headMesh.setColorAt(i, col);
 
     col.setHex(HAIR_COLORS[(i * 7) % HAIR_COLORS.length]);
     this.hairMesh.setColorAt(i, col);
+    this.hairFullMesh.setColorAt(i, col);
 
     col.setHex(CAP_COLORS[(i * 3 + 1) % CAP_COLORS.length]);
     this.capMesh.setColorAt(i, col);
@@ -1286,14 +1320,24 @@ export class ParkCrowdSystem {
     this.balloonMesh.setColorAt(i, col);
   }
 
+  private crowdVisible = true;
+
   public setEcoMode(eco: boolean) {
     this.eco = eco;
-    this.lanternSprites.forEach((sp) => {
-      if (eco) sp.visible = false;
-    });
+    if (this.lanternGlowBatch) {
+      this.lanternGlowBatch.mesh.visible = !eco && this.crowdVisible;
+    }
+  }
+
+  public setCrowdVisible(visible: boolean) {
+    this.crowdVisible = visible;
+    if (this.lanternGlowBatch) {
+      this.lanternGlowBatch.mesh.visible = visible && !this.eco;
+    }
   }
 
   private isAgentVisible(i: number, g: GuestAgent): boolean {
+    if (!this.crowdVisible) return false;
     if (!this.eco) return true;
     if (g.role === 'stroller') return i < Math.floor(this.strollerCount * 0.45);
     if (g.role === 'queuer') return g.queueSlot < 4;
@@ -1314,12 +1358,19 @@ export class ParkCrowdSystem {
         g.queueSlot = tailSlot;
         g.x = tailPos[0];
         g.z = tailPos[1];
+        g.prevX = tailPos[0];
+        g.prevZ = tailPos[1];
         g.stepFromX = tailPos[0];
         g.stepFromZ = tailPos[1];
         g.stepToX = tailPos[0];
         g.stepToZ = tailPos[1];
         g.stepProgress = 1;
         g.state = 'queueWait';
+        const lookYaw = Math.atan2(def.lookX - g.x, def.lookZ - g.z);
+        g.yaw = lookYaw;
+        g.targetYaw = lookYaw;
+        g.moveBlend = 0;
+        g.curLegSwing = 0;
       } else {
         // Everyone else steps forward smoothly by one slot
         const nextSlot = g.queueSlot - 1;
@@ -1408,6 +1459,8 @@ export class ParkCrowdSystem {
     collisionWorld?: ParkCollisionWorld,
     ticketCb?: CrowdTicketCallbacks
   ) {
+    const safeDt = dt > 0.0005 ? Math.min(dt, 0.08) : 0.016;
+
     // Advance ride & Takilya ticket window queues
     for (let qIdx = 0; qIdx < RIDE_QUEUES.length; qIdx++) {
       const q = RIDE_QUEUES[qIdx];
@@ -1416,7 +1469,7 @@ export class ParkCrowdSystem {
           this.advanceRideQueue(qIdx);
         }
       } else {
-        this.queueTimers[qIdx] += dt;
+        this.queueTimers[qIdx] += safeDt;
         if (this.queueTimers[qIdx] >= q.interval) {
           this.queueTimers[qIdx] = 0;
           this.advanceRideQueue(qIdx);
@@ -1428,120 +1481,42 @@ export class ParkCrowdSystem {
     }
     this.prevTowerBoarding = towerBoarding;
 
-    let activeFlashIdx = 0;
-    let lanternIdx = 0;
+    this.updateTick++;
+    const seatedParity = this.updateTick & 1;
 
+    /* =========================================================================
+     * PHASE 1: SMOOTH VELOCITY-CAPPED MOVEMENT & STATE MACHINES (NO TELEPORTING)
+     * ========================================================================= */
     for (let i = 0; i < this.totalCount; i++) {
       const g = this.agents[i];
-      const visible = this.isAgentVisible(i, g);
+      if (!this.isAgentVisible(i, g)) continue;
 
-      if (!visible) {
-        this.hideInstance(i);
-        if (g.prop === 'lantern' && lanternIdx < this.lanternSprites.length) {
-          this.lanternSprites[lanternIdx].visible = false;
-          lanternIdx++;
-        }
-        continue;
-      }
+      g.isWalking = false;
+      g.showPhone = false;
 
-      let legSwing = 0;
-      let leftArmX = 0;
-      let leftArmZ = 0.09;
-      let rightArmX = 0;
-      let rightArmZ = -0.09;
-      let torsoPitch = 0;
-      let targetHeadPitch = 0;
-      let targetHeadYaw = 0;
-      let hopY = 0;
-      let showPhone = false;
-      const isSeated = g.role === 'diner' || g.role === 'bench';
-
-      if (g.role === 'diner') {
+      if (g.role === 'diner' || g.role === 'bench') {
         g.x = g.seatX;
         g.z = g.seatZ;
         g.yaw = g.seatYaw;
-        const eatWave = Math.sin(t * 2.1 + g.phase);
-        const sip = Math.max(0, Math.sin(t * 1.15 + g.phase * 1.7));
-        rightArmX = -0.78 - sip * 0.58;
-        rightArmZ = -0.14 + eatWave * 0.08;
-        leftArmX = -0.62 + Math.sin(t * 1.6 + g.phase) * 0.14;
-        leftArmZ = 0.16;
-        targetHeadYaw = Math.sin(t * 0.9 + g.phase) * 0.28;
-        targetHeadPitch = sip > 0.65 ? -0.12 : 0.12 + Math.sin(t * 1.8 + g.phase) * 0.06;
-        torsoPitch = 0.06;
-      } else if (g.role === 'bench') {
-        g.x = g.seatX;
-        g.z = g.seatZ;
-        g.yaw = g.seatYaw;
-        // Relaxed bench sitting, watching passersby & chatting with bench neighbor
-        torsoPitch = -0.07;
-        leftArmX = -0.45 + Math.sin(t * 1.3 + g.phase) * 0.08;
-        rightArmX = -0.45 + Math.cos(t * 1.1 + g.phase) * 0.08;
-        leftArmZ = 0.16;
-        rightArmZ = -0.16;
-        targetHeadYaw = Math.sin(t * 0.75 + g.phase) * 0.36;
-        targetHeadPitch = Math.sin(t * 1.1 + g.phase) * 0.07;
       } else if (g.role === 'queuer') {
         const qDef = RIDE_QUEUES[g.queueIdx];
         if (g.state === 'queueStep') {
-          g.stepProgress = Math.min(1, g.stepProgress + dt * 1.15);
+          g.stepProgress = Math.min(1, g.stepProgress + safeDt * 1.15);
           const smooth = g.stepProgress * g.stepProgress * (3 - 2 * g.stepProgress);
           g.x = THREE.MathUtils.lerp(g.stepFromX, g.stepToX, smooth);
           g.z = THREE.MathUtils.lerp(g.stepFromZ, g.stepToZ, smooth);
-          g.targetYaw = Math.atan2(g.stepToX - g.stepFromX, g.stepToZ - g.stepFromZ);
-
-          const stride = t * 7.2 + g.phase;
-          legSwing = Math.sin(stride) * 0.44;
-          leftArmX = -legSwing * 0.6;
-          rightArmX = legSwing * 0.6;
-          hopY = Math.abs(Math.sin(stride)) * 0.035;
+          const sdx = g.stepToX - g.stepFromX;
+          const sdz = g.stepToZ - g.stepFromZ;
+          if (sdx * sdx + sdz * sdz > 1e-6) {
+            g.targetYaw = Math.atan2(sdx, sdz);
+          }
+          g.isWalking = true;
 
           if (g.stepProgress >= 1) {
             g.state = 'queueWait';
             g.targetYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
           }
-        } else {
-          // Relaxed queue idle: subtle weight shift, checking wrist, glancing up at ride, chatting
-          const rideYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
-          const isTicketWindowFront =
-            (qDef.id === 'ticketWest' || qDef.id === 'ticketEast') && g.queueSlot === 0;
-          if (isTicketWindowFront) {
-            // Front guest at Takilya counter reaching forward to pay the cashier
-            g.targetYaw = rideYaw;
-            const payWave = Math.sin(t * 3.8 + g.phase);
-            rightArmX = -1.12 + payWave * 0.16;
-            rightArmZ = -0.1;
-            leftArmX = -0.45;
-            targetHeadPitch = -0.06;
-            targetHeadYaw = Math.sin(t * 1.4 + g.phase) * 0.12;
-          } else {
-            const chatCycle = Math.sin(t * 0.48 + g.phase);
-            if (chatCycle > 0.65 && g.queueSlot < qDef.slots.length - 1) {
-              // Glance back slightly to chat with neighbor in line
-              g.targetYaw = rideYaw + (g.queueSlot % 2 === 0 ? 0.85 : -0.85);
-              rightArmX = -0.55 + Math.sin(t * 4.5 + g.phase) * 0.16;
-              targetHeadPitch = Math.sin(t * 3.5 + g.phase) * 0.08;
-            } else {
-              g.targetYaw = rideYaw;
-              const lookUp =
-                qDef.id === 'tower'
-                  ? -0.34
-                  : qDef.id === 'bakunawa'
-                    ? -0.22
-                    : qDef.id === 'diwata'
-                      ? -0.12
-                      : -0.06;
-              targetHeadPitch = lookUp + Math.sin(t * 0.9 + g.phase) * 0.08;
-              targetHeadYaw = Math.sin(t * 0.65 + g.phase) * 0.2;
-              const checkWatch = Math.sin(t * 0.35 + g.phase) > 0.78;
-              leftArmX = checkWatch ? -0.95 : -0.1 + Math.sin(t * 1.4 + g.phase) * 0.06;
-              leftArmZ = checkWatch ? -0.22 : 0.1;
-              rightArmX = -0.1 + Math.cos(t * 1.3 + g.phase) * 0.06;
-            }
-          }
-          torsoPitch = Math.sin(t * 1.2 + g.phase) * 0.03;
         }
-        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, dt * 6));
       } else if (g.role === 'routine') {
         const def = BUILDING_ROUTINES[g.routineIdx];
         const wp = def.points[g.wpIdx];
@@ -1549,8 +1524,8 @@ export class ParkCrowdSystem {
           const dx = wp.x - g.x;
           const dz = wp.z - g.z;
           const dist = Math.hypot(dx, dz);
-          const step = g.moveSpeed * dt;
-          if (dist <= step + 0.08) {
+          const step = g.moveSpeed * safeDt;
+          if (dist <= step + 0.14) {
             g.x = wp.x;
             g.z = wp.z;
             if (wp.grantProp !== undefined) {
@@ -1575,73 +1550,46 @@ export class ParkCrowdSystem {
           } else {
             const nx = dx / dist;
             const nz = dz / dist;
+            const preX = g.x;
+            const preZ = g.z;
             g.x += nx * step;
             g.z += nz * step;
-            g.targetYaw = Math.atan2(nx, nz);
-
-            const stride = t * 6.8 + g.phase;
-            legSwing = Math.sin(stride) * 0.54;
-            hopY = Math.abs(Math.sin(stride)) * 0.04;
-            torsoPitch = 0.05;
-            leftArmX = -legSwing * 0.7;
-            rightArmX = legSwing * 0.7;
+            if (collisionWorld && collisionWorld.resolveAgent2D(g, AGENT_COLLISION_RADIUS)) {
+              // Smooth tangential slide around obstacle corner so walker glides past instead of sticking
+              const slideStep = step * 0.55;
+              g.x += -nz * g.slideSign * slideStep;
+              g.z += nx * g.slideSign * slideStep;
+              collisionWorld.resolveAgent2D(g, AGENT_COLLISION_RADIUS);
+            }
+            const mdx = g.x - preX;
+            const mdz = g.z - preZ;
+            if (mdx * mdx + mdz * mdz > 1e-6) {
+              g.targetYaw = Math.atan2(mdx, mdz);
+            } else {
+              g.targetYaw = Math.atan2(nx, nz);
+            }
+            g.isWalking = true;
           }
         } else {
-          // Performing building/infrastructure action
-          g.stateTimer -= dt;
-          if (g.routineAction === 'ticket' || g.routineAction === 'turnstile') {
-            // Tap golden park pass onto brass turnstile scanner
-            rightArmX = -1.24;
-            rightArmZ = -0.1;
-            targetHeadPitch = 0.14;
-          } else if (g.routineAction === 'pay') {
-            // Pay cashier at Takilya window & collect golden park pass
-            const gest = Math.sin(t * 4.2 + g.phase);
-            rightArmX = -1.16 + gest * 0.18;
-            rightArmZ = -0.12;
-            leftArmX = -0.52;
-            targetHeadPitch = -0.06;
-            targetHeadYaw = gest * 0.12;
-          } else if (g.routineAction === 'browse') {
-            // Inspect souvenir window beneath striped awning
-            targetHeadYaw = Math.sin(t * 1.4 + g.phase) * 0.34;
-            targetHeadPitch = -0.05 + Math.sin(t * 2.1 + g.phase) * 0.08;
-            rightArmX = -0.82 + Math.sin(t * 2.6 + g.phase) * 0.16;
-            leftArmX = -0.35;
-          } else if (g.routineAction === 'order') {
-            // Order at Dap-ay Feast Hall counter
-            rightArmX = -0.95 + Math.sin(t * 3.8 + g.phase) * 0.22;
-            leftArmX = -0.45;
-            targetHeadPitch = -0.1;
-          } else if (g.routineAction === 'info') {
-            // Consult Klinika & Info Hub window
-            const gest = Math.sin(t * 3.6 + g.phase);
-            rightArmX = -0.78 + gest * 0.22;
-            leftArmX = -0.62 - gest * 0.15;
-            targetHeadPitch = Math.sin(t * 2.8 + g.phase) * 0.1;
-          } else if (g.routineAction === 'deliver') {
-            // Set down tray / greet diners
-            rightArmX = -0.9;
-            leftArmX = -0.9;
-            torsoPitch = 0.14;
-          } else if (g.routineAction === 'wc') {
-            // Brief stop at restroom entrance
-            targetHeadPitch = 0.05;
-          }
-
+          g.stateTimer -= safeDt;
           if (g.stateTimer <= 0) {
             g.state = 'routineWalk';
             g.routineAction = null;
             this.advanceRoutineWaypoint(g, def);
           }
         }
-        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, dt * 6.5));
       } else {
-        // Free Stroller State Machine
+        // Free Stroller State Machine — smooth curve-following steering (NEVER hard-overwrites g.x/g.z!)
         if (g.state === 'walk') {
           const path = WALK_PATHS[g.pathIdx];
-          const prevT = g.t;
-          g.t += g.speed * dt;
+          path.fn(g.t, this._pos);
+          let tx = this._pos.x + g.ox;
+          let tz = this._pos.z + g.oz;
+          const distToTarget = Math.hypot(tx - g.x, tz - g.z);
+
+          // Advance curve parameter smoothly only when keeping up with the target (prevents rubber-banding)
+          const advanceScale = distToTarget < 1.35 ? 1.0 : Math.max(0.15, 1.35 / distToTarget);
+          g.t += g.speed * safeDt * advanceScale;
           if (path.closed) {
             g.t = ((g.t % 1) + 1) % 1;
           } else {
@@ -1655,44 +1603,55 @@ export class ParkCrowdSystem {
           }
 
           path.fn(g.t, this._pos);
-          const lookAheadT = path.closed
-            ? ((g.t + Math.sign(g.speed) * 0.012 + 1) % 1)
-            : THREE.MathUtils.clamp(g.t + Math.sign(g.speed) * 0.012, 0.005, 0.995);
-          path.fn(lookAheadT, this._nextPos);
+          tx = this._pos.x + g.ox;
+          tz = this._pos.z + g.oz;
 
-          const dx = this._nextPos.x - this._pos.x;
-          const dz = this._nextPos.z - this._pos.z;
-          if (dx * dx + dz * dz > 1e-6) {
-            g.targetYaw = Math.atan2(dx, dz);
+          const dx = tx - g.x;
+          const dz = tz - g.z;
+          const dist = Math.hypot(dx, dz);
+          const maxStep = g.moveSpeed * safeDt;
+          const preX = g.x;
+          const preZ = g.z;
+
+          if (dist > 1e-4) {
+            const moveDist = Math.min(dist, maxStep);
+            const nx = dx / dist;
+            const nz = dz / dist;
+            g.x += nx * moveDist;
+            g.z += nz * moveDist;
+
+            if (collisionWorld && collisionWorld.resolveAgent2D(g, AGENT_COLLISION_RADIUS)) {
+              const slideStep = maxStep * 0.5;
+              g.x += -nz * g.slideSign * slideStep;
+              g.z += nx * g.slideSign * slideStep;
+              collisionWorld.resolveAgent2D(g, AGENT_COLLISION_RADIUS);
+            }
           }
 
-          g.x = this._pos.x + g.ox;
-          g.z = this._pos.z + g.oz;
+          const mdx = g.x - preX;
+          const mdz = g.z - preZ;
+          if (mdx * mdx + mdz * mdz > 1e-6) {
+            g.targetYaw = Math.atan2(mdx, mdz);
+          } else {
+            const lookAheadT = path.closed
+              ? ((g.t + Math.sign(g.speed) * 0.012 + 1) % 1)
+              : THREE.MathUtils.clamp(g.t + Math.sign(g.speed) * 0.012, 0.005, 0.995);
+            path.fn(lookAheadT, this._nextPos);
+            const ldx = this._nextPos.x - this._pos.x;
+            const ldz = this._nextPos.z - this._pos.z;
+            if (ldx * ldx + ldz * ldz > 1e-6) {
+              g.targetYaw = Math.atan2(ldx, ldz);
+            }
+          }
 
-          const stridePhase = t * 6.8 + g.phase;
-          const moveFactor = Math.abs(g.t - prevT) > 0 ? 1 : 0;
-          legSwing = Math.sin(stridePhase) * 0.56 * moveFactor;
-          hopY = Math.abs(Math.sin(stridePhase)) * 0.045 * moveFactor;
-          torsoPitch = 0.05;
-
-          leftArmX = -legSwing * 0.72;
-          rightArmX = legSwing * 0.72;
-          targetHeadYaw = Math.sin(t * 0.8 + g.phase) * 0.14;
-
-          g.cooldown -= dt;
+          g.isWalking = true;
+          g.cooldown -= safeDt;
           if (g.cooldown <= 0) {
             this.tryTriggerStrollerInteraction(i, g);
           }
         } else if (g.state === 'photo') {
-          g.stateTimer -= dt;
-          showPhone = true;
-          leftArmX = -1.48;
-          leftArmZ = -0.26;
-          rightArmX = -1.48;
-          rightArmZ = 0.26;
-          targetHeadPitch = -0.18;
-          torsoPitch = -0.04;
-
+          g.stateTimer -= safeDt;
+          g.showPhone = true;
           if (g.flashAge < 0 && g.stateTimer < 1.55) {
             g.flashAge = 0;
           }
@@ -1701,53 +1660,360 @@ export class ParkCrowdSystem {
             g.cooldown = 7.0 + Math.random() * 9.0;
           }
         } else if (g.state === 'chat') {
-          g.stateTimer -= dt;
-          const waving = g.stateTimer > 2.4;
-          if (waving) {
-            rightArmX = -2.42;
-            rightArmZ = -0.32 + Math.sin(t * 14 + g.phase) * 0.3;
-            leftArmX = -0.22;
-          } else {
-            const gest = Math.sin(t * 5.2 + g.phase);
-            rightArmX = -0.62 + gest * 0.26;
-            rightArmZ = -0.18;
-            leftArmX = -0.52 - gest * 0.2;
-            leftArmZ = 0.18;
-          }
-          targetHeadPitch = Math.sin(t * 4.2 + g.phase) * 0.11;
-          targetHeadYaw = Math.sin(t * 1.9 + g.phase) * 0.14;
-
+          g.stateTimer -= safeDt;
           if (g.stateTimer <= 0) {
             g.state = 'walk';
             g.partnerIdx = -1;
             g.cooldown = 8.0 + Math.random() * 10.0;
           }
         } else if (g.state === 'cheer') {
-          g.stateTimer -= dt;
-          const pump = Math.sin(t * 10.5 + g.phase);
-          rightArmX = -2.55 + pump * 0.28;
-          rightArmZ = -0.28;
-          leftArmX = -2.35 - pump * 0.24;
-          leftArmZ = 0.28;
-          targetHeadPitch = -0.46;
-          torsoPitch = -0.09;
-          hopY = Math.abs(Math.sin(t * 6.2 + g.phase)) * 0.12;
-
+          g.stateTimer -= safeDt;
           if (g.stateTimer <= 0) {
             g.state = 'walk';
             g.cooldown = 7.5 + Math.random() * 9.5;
           }
         }
-
-        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, dt * 6.5));
       }
 
-      // Prop-specific arm pose overrides
+      if (g.flashAge >= 0) {
+        g.flashAge += safeDt;
+        if (g.flashAge > 0.28) g.flashAge = -1;
+      }
+    }
+
+    /* =========================================================================
+     * PHASE 2: EVERY-FRAME SMOOTH SYMMETRIC SEPARATION + SOLID COLLISION PASS
+     * ========================================================================= */
+    const movingLimit = this.strollerCount + this.routineCount;
+    const minMovingDist = 0.72;
+    const minMovingDistSq = minMovingDist * minMovingDist;
+    const minStaticDist = 0.78;
+    const minStaticDistSq = minStaticDist * minStaticDist;
+    const maxMovingPush = 2.0 * safeDt;
+    const maxStaticPush = 2.5 * safeDt;
+
+    for (let i = 0; i < movingLimit; i++) {
+      const g = this.agents[i];
+      if (!this.isAgentVisible(i, g)) continue;
+
+      // 2A. Moving vs. Moving (symmetric, speed-capped, every frame -> zero 30Hz vibration!)
+      for (let j = i + 1; j < movingLimit; j++) {
+        const other = this.agents[j];
+        const dx = g.x - other.x;
+        if (dx > minMovingDist || dx < -minMovingDist) continue;
+        const dz = g.z - other.z;
+        if (dz > minMovingDist || dz < -minMovingDist) continue;
+        if (!this.isAgentVisible(j, other)) continue;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minMovingDistSq) {
+          const d = Math.sqrt(dSq);
+          if (d > 1e-4) {
+            const push = Math.min((minMovingDist - d) * 0.42, maxMovingPush);
+            const nx = dx / d;
+            const nz = dz / d;
+            g.x += nx * push;
+            g.z += nz * push;
+            other.x -= nx * push;
+            other.z -= nz * push;
+          } else {
+            const ang = (i * 1.73 + j * 0.91) % (Math.PI * 2);
+            const eps = maxMovingPush * 0.5;
+            g.x += Math.cos(ang) * eps;
+            g.z += Math.sin(ang) * eps;
+            other.x -= Math.cos(ang) * eps;
+            other.z -= Math.sin(ang) * eps;
+          }
+        }
+      }
+
+      // 2B. Moving vs. Stationary (queuers, bench sitters, seated diners) — push ONLY moving walker
+      for (let j = movingLimit; j < this.totalCount; j++) {
+        const other = this.agents[j];
+        const dx = g.x - other.x;
+        if (dx > minStaticDist || dx < -minStaticDist) continue;
+        const dz = g.z - other.z;
+        if (dz > minStaticDist || dz < -minStaticDist) continue;
+        if (!this.isAgentVisible(j, other)) continue;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minStaticDistSq) {
+          const d = Math.sqrt(dSq);
+          if (d > 1e-4) {
+            const push = Math.min((minStaticDist - d) * 0.65, maxStaticPush);
+            g.x += (dx / d) * push;
+            g.z += (dz / d) * push;
+          } else {
+            const ang = (i * 1.37 + j * 0.73) % (Math.PI * 2);
+            g.x += Math.cos(ang) * maxStaticPush;
+            g.z += Math.sin(ang) * maxStaticPush;
+          }
+        }
+      }
+    }
+
+    // 2C. Authoritative Final Solid-Body Collision Enforcement (so separation can NEVER shove into chairs/walls)
+    if (collisionWorld) {
+      for (let i = 0; i < movingLimit; i++) {
+        const g = this.agents[i];
+        if (!this.isAgentVisible(i, g)) continue;
+        collisionWorld.resolveAgent2D(g, AGENT_COLLISION_RADIUS);
+      }
+    }
+
+    /* =========================================================================
+     * PHASE 3: POST-COLLISION GAIT, SMOOTH DAMPED POSES & MATRIX UPLOAD
+     * ========================================================================= */
+    let activeFlashIdx = 0;
+    let lanternIdx = 0;
+
+    for (let i = 0; i < this.totalCount; i++) {
+      const g = this.agents[i];
+      const visible = this.isAgentVisible(i, g);
+
+      if (!visible) {
+        this.hideInstance(i);
+        if (g.prop === 'lantern' && lanternIdx < this.lanternOwnerCount) {
+          this.lanternGlowBatch?.setGlow(lanternIdx, 0, -50, 0, 0, 0, 0, 0, 0);
+          lanternIdx++;
+        }
+        continue;
+      }
+
+      const isSeated = g.role === 'diner' || g.role === 'bench';
+      // Stagger stationary seated diner/bench-sitter subtle sway updates at 30Hz (skip half per frame after first frame)
+      if (isSeated && this.updateTick > 2 && (i & 1) !== seatedParity) {
+        if (g.prop === 'lantern' && lanternIdx < this.lanternOwnerCount) {
+          lanternIdx++;
+        }
+        continue;
+      }
+
+      const poseDt = isSeated ? safeDt * 2.0 : safeDt;
+      const breath = Math.sin(t * 1.95 + g.phase);
+      const sway = Math.sin(t * 0.72 + g.phase);
+
+      let targetLegSwing = 0;
+      let targetLeftArmX = -0.05 + breath * 0.025;
+      let targetLeftArmZ = 0.075;
+      let targetRightArmX = -0.05 - breath * 0.025;
+      let targetRightArmZ = -0.075;
+      let targetTorsoPitch = 0.015 + breath * 0.014;
+      let targetTorsoYaw = sway * 0.025;
+      let targetTorsoRoll = sway * 0.016;
+      let targetHeadPitch = 0;
+      let targetHeadYaw = 0;
+      let targetHopY = 0;
+      let targetSeatLegL = 0;
+      let targetSeatLegR = 0;
+
+      if (g.role === 'diner') {
+        const eatWindow = evaluateStaffDutyPulse(t, g.phase * 1.3, 7.6, 0.48);
+        const biteMotion = Math.sin(t * 2.4 + g.phase);
+        const sip = Math.max(0, Math.sin(t * 1.65 + g.phase * 1.7)) * eatWindow;
+
+        targetRightArmX = -0.58 - eatWindow * (0.24 + sip * 0.44);
+        targetRightArmZ = -0.14 + biteMotion * 0.06 * eatWindow;
+        targetLeftArmX = -0.52 - (1 - eatWindow) * 0.08 + Math.sin(t * 1.3 + g.phase) * 0.07;
+        targetLeftArmZ = 0.16;
+
+        targetTorsoPitch = 0.06 + eatWindow * 0.045 + breath * 0.012;
+        targetTorsoYaw = Math.sin(t * 0.55 + g.phase) * 0.08;
+        targetTorsoRoll = sway * 0.02;
+
+        targetHeadYaw = Math.sin(t * 0.7 + g.phase) * 0.24;
+        targetHeadPitch = sip > 0.52 ? -0.08 : 0.1 + eatWindow * 0.06 + Math.sin(t * 1.5 + g.phase) * 0.04;
+
+        targetSeatLegL = Math.sin(t * 0.65 + g.phase) * 0.06;
+        targetSeatLegR = Math.cos(t * 0.55 + g.phase) * 0.06;
+      } else if (g.role === 'bench') {
+        const chatWindow = evaluateStaffDutyPulse(t, g.phase * 1.7, 9.2, 0.36);
+        targetTorsoPitch = -0.065 + breath * 0.015;
+        targetTorsoYaw = Math.sin(t * 0.48 + g.phase) * 0.1 + chatWindow * 0.14 * (i % 2 === 0 ? 1 : -1);
+        targetTorsoRoll = sway * 0.025;
+
+        targetLeftArmX = -0.38 + Math.sin(t * 0.95 + g.phase) * 0.05 - chatWindow * 0.16;
+        targetRightArmX = -0.38 + Math.cos(t * 0.9 + g.phase) * 0.05 - chatWindow * (0.18 + Math.sin(t * 3.1 + g.phase) * 0.1);
+        targetLeftArmZ = 0.14;
+        targetRightArmZ = -0.14;
+
+        targetHeadYaw = (1 - chatWindow) * Math.sin(t * 0.62 + g.phase) * 0.34 + chatWindow * (i % 2 === 0 ? 0.36 : -0.36);
+        targetHeadPitch = Math.sin(t * 0.9 + g.phase) * 0.06;
+
+        targetSeatLegL = 0.05 + Math.sin(t * 0.5 + g.phase) * 0.08;
+        targetSeatLegR = -0.04 + Math.cos(t * 0.45 + g.phase) * 0.08;
+      } else if (g.role === 'queuer') {
+        const qDef = RIDE_QUEUES[g.queueIdx];
+        if (g.state !== 'queueStep') {
+          const rideYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
+          const isTicketWindowFront =
+            (qDef.id === 'ticketWest' || qDef.id === 'ticketEast') && g.queueSlot === 0;
+          if (isTicketWindowFront) {
+            g.targetYaw = rideYaw;
+            const payActive = evaluateStaffDutyPulse(t, g.phase, 5.0, 0.56);
+            const payWave = Math.sin(t * 3.1 + g.phase);
+            targetRightArmX = -0.24 - payActive * (0.82 - payWave * 0.14);
+            targetRightArmZ = -0.1;
+            targetLeftArmX = -0.34 - payActive * 0.14;
+            targetHeadPitch = -0.05;
+            targetHeadYaw = Math.sin(t * 1.2 + g.phase) * 0.12;
+          } else {
+            const chatCycle = evaluateStaffDutyPulse(t, g.phase * 1.4, 11.0, 0.3);
+            if (chatCycle > 0.35 && g.queueSlot < qDef.slots.length - 1) {
+              g.targetYaw = rideYaw + (g.queueSlot % 2 === 0 ? 0.72 : -0.72);
+              targetRightArmX = -0.45 + Math.sin(t * 3.4 + g.phase) * 0.14;
+              targetHeadPitch = Math.sin(t * 2.6 + g.phase) * 0.07;
+              targetTorsoYaw = (g.queueSlot % 2 === 0 ? 0.12 : -0.12) * chatCycle;
+            } else {
+              g.targetYaw = rideYaw;
+              const lookUp =
+                qDef.id === 'tower'
+                  ? -0.32
+                  : qDef.id === 'bakunawa'
+                    ? -0.2
+                    : qDef.id === 'diwata'
+                      ? -0.1
+                      : -0.05;
+              targetHeadPitch = lookUp + Math.sin(t * 0.75 + g.phase) * 0.07;
+              targetHeadYaw = Math.sin(t * 0.55 + g.phase) * 0.2;
+              const checkWatch = evaluateStaffDutyPulse(t, g.phase * 2.1, 13.5, 0.2);
+              targetLeftArmX = -0.08 - checkWatch * 0.84 + Math.sin(t * 1.2 + g.phase) * 0.04;
+              targetLeftArmZ = 0.09 - checkWatch * 0.28;
+              targetRightArmX = -0.08 + Math.cos(t * 1.1 + g.phase) * 0.04;
+            }
+          }
+          targetTorsoPitch = 0.015 + breath * 0.018;
+          targetTorsoRoll = sway * 0.025;
+        }
+        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 6.0));
+      } else if (g.role === 'routine') {
+        if (g.state === 'routineAct') {
+          if (g.routineAction === 'ticket' || g.routineAction === 'turnstile') {
+            targetRightArmX = -1.16;
+            targetRightArmZ = -0.1;
+            targetHeadPitch = 0.14;
+            targetTorsoPitch = 0.06;
+          } else if (g.routineAction === 'pay') {
+            const gest = Math.sin(t * 3.4 + g.phase);
+            targetRightArmX = -1.08 + gest * 0.14;
+            targetRightArmZ = -0.12;
+            targetLeftArmX = -0.46;
+            targetHeadPitch = -0.05;
+            targetHeadYaw = gest * 0.1;
+            targetTorsoPitch = 0.05;
+          } else if (g.routineAction === 'browse') {
+            targetHeadYaw = Math.sin(t * 1.15 + g.phase) * 0.32;
+            targetHeadPitch = -0.04 + Math.sin(t * 1.7 + g.phase) * 0.07;
+            targetRightArmX = -0.72 + Math.sin(t * 2.1 + g.phase) * 0.12;
+            targetLeftArmX = -0.3;
+          } else if (g.routineAction === 'order') {
+            targetRightArmX = -0.88 + Math.sin(t * 3.1 + g.phase) * 0.16;
+            targetLeftArmX = -0.4;
+            targetHeadPitch = -0.08;
+          } else if (g.routineAction === 'info') {
+            const gest = Math.sin(t * 2.9 + g.phase);
+            targetRightArmX = -0.72 + gest * 0.18;
+            targetLeftArmX = -0.55 - gest * 0.12;
+            targetHeadPitch = Math.sin(t * 2.2 + g.phase) * 0.08;
+          } else if (g.routineAction === 'deliver') {
+            targetRightArmX = -0.86;
+            targetLeftArmX = -0.86;
+            targetTorsoPitch = 0.12;
+          } else if (g.routineAction === 'wc') {
+            targetHeadPitch = 0.05;
+          }
+        }
+        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 6.5));
+      } else {
+        // Free Stroller Poses
+        if (g.state === 'walk') {
+          targetHeadYaw = Math.sin(t * 0.72 + g.phase) * 0.15;
+        } else if (g.state === 'photo') {
+          targetLeftArmX = -1.42;
+          targetLeftArmZ = -0.24;
+          targetRightArmX = -1.42;
+          targetRightArmZ = 0.24;
+          targetHeadPitch = -0.16;
+          targetTorsoPitch = -0.04;
+        } else if (g.state === 'chat') {
+          const waving = g.stateTimer > 2.55;
+          if (waving) {
+            targetRightArmX = -2.25;
+            targetRightArmZ = -0.28 + Math.sin(t * 9.5 + g.phase) * 0.24;
+            targetLeftArmX = -0.18;
+          } else {
+            const gest = Math.sin(t * 3.8 + g.phase);
+            targetRightArmX = -0.56 + gest * 0.2;
+            targetRightArmZ = -0.16;
+            targetLeftArmX = -0.44 - gest * 0.15;
+            targetLeftArmZ = 0.16;
+          }
+          targetHeadPitch = Math.sin(t * 3.1 + g.phase) * 0.09;
+          targetHeadYaw = Math.sin(t * 1.5 + g.phase) * 0.12;
+          targetTorsoYaw = Math.sin(t * 1.4 + g.phase) * 0.07;
+        } else if (g.state === 'cheer') {
+          const pump = Math.sin(t * 7.8 + g.phase);
+          targetRightArmX = -2.35 + pump * 0.22;
+          targetRightArmZ = -0.24;
+          targetLeftArmX = -2.18 - pump * 0.2;
+          targetLeftArmZ = 0.24;
+          targetHeadPitch = -0.42;
+          targetTorsoPitch = -0.08;
+          targetHopY = Math.abs(Math.sin(t * 5.2 + g.phase)) * 0.075;
+        }
+        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 6.5));
+      }
+
+      // Compute post-collision true ground displacement -> Zero Foot-Sliding Gait!
+      if (!isSeated) {
+        const dispX = g.x - g.prevX;
+        const dispZ = g.z - g.prevZ;
+        g.prevX = g.x;
+        g.prevZ = g.z;
+
+        // Guard against any large single-frame displacement jump
+        const dispLen = Math.hypot(dispX, dispZ);
+        const maxGaitDisp = g.moveSpeed * safeDt * 1.45;
+        let gaitDx = g.isWalking ? dispX : 0;
+        let gaitDz = g.isWalking ? dispZ : 0;
+        if (g.isWalking && dispLen > maxGaitDisp && dispLen > 1e-5) {
+          const clampScale = maxGaitDisp / dispLen;
+          gaitDx *= clampScale;
+          gaitDz *= clampScale;
+        }
+
+        stepDistanceSyncedGait(
+          this._gaitScratch,
+          g.gaitDist,
+          g.moveBlend,
+          gaitDx,
+          gaitDz,
+          safeDt,
+          g.role === 'routine' ? g.moveSpeed : 1.55
+        );
+        g.gaitDist = this._gaitScratch.gaitDist;
+        g.moveBlend = this._gaitScratch.moveBlend;
+
+        if (g.isWalking || g.moveBlend > 0.02) {
+          const stridePhase = g.gaitDist * 3.25 + g.phase;
+          const sinS = Math.sin(stridePhase);
+          const mb = g.moveBlend;
+          targetLegSwing = sinS * 0.48 * mb;
+          targetHopY = Math.max(targetHopY, Math.abs(sinS) * 0.032 * mb);
+          if (g.isWalking) {
+            targetTorsoPitch = 0.045 * mb + breath * 0.012;
+            targetTorsoYaw = -sinS * 0.08 * mb;
+            targetTorsoRoll = sinS * 0.024 * mb;
+            targetLeftArmX = -targetLegSwing * 0.68 - 0.04 * (1 - mb);
+            targetRightArmX = targetLegSwing * 0.68 - 0.04 * (1 - mb);
+          }
+        }
+      }
+
+      // Prop-specific arm pose overrides (applied BEFORE damping so picking up/putting down props blends smoothly!)
       if (g.prop === 'tray') {
-        leftArmX = -1.06;
-        leftArmZ = -0.14;
-        rightArmX = -1.06;
-        rightArmZ = 0.14;
+        targetLeftArmX = -1.04;
+        targetLeftArmZ = -0.14;
+        targetRightArmX = -1.04;
+        targetRightArmZ = 0.14;
       } else if (
         g.state !== 'photo' &&
         g.state !== 'cheer' &&
@@ -1756,127 +2022,110 @@ export class ParkCrowdSystem {
         g.routineAction !== 'turnstile'
       ) {
         if (g.prop === 'lantern') {
-          rightArmX = -0.88 + Math.sin(t * 3.0 + g.phase) * 0.07;
-          rightArmZ = -0.14;
+          targetRightArmX = -0.84 + Math.sin(t * 2.4 + g.phase) * 0.06;
+          targetRightArmZ = -0.14;
         } else if (g.prop === 'balloon') {
-          rightArmX = -0.62 + Math.sin(t * 2.4 + g.phase) * 0.08;
-          rightArmZ = -0.18;
+          targetRightArmX = -0.58 + Math.sin(t * 2.0 + g.phase) * 0.07;
+          targetRightArmZ = -0.16;
         } else if (g.prop === 'ticket') {
-          rightArmX = -0.78 + Math.sin(t * 2.8 + g.phase) * 0.08;
-          rightArmZ = -0.12;
+          targetRightArmX = -0.74 + Math.sin(t * 2.3 + g.phase) * 0.07;
+          targetRightArmZ = -0.12;
         } else if (g.prop === 'agimatBag' && !isSeated) {
-          leftArmX = -legSwing * 0.26;
-          leftArmZ = 0.16;
+          targetLeftArmX = -targetLegSwing * 0.22 - 0.06;
+          targetLeftArmZ = 0.14;
         }
       }
 
-      const headRate = Math.min(1, dt * 7.5);
-      g.headPitch = THREE.MathUtils.lerp(g.headPitch, targetHeadPitch, headRate);
-      g.headYaw = THREE.MathUtils.lerp(g.headYaw, targetHeadYaw, headRate);
+      // Smoothly damp every joint channel -> Zero Snappy Pose Pops!
+      const limbLambda = 11.0;
+      const torsoLambda = 9.0;
+      g.curLegSwing = dampValue(g.curLegSwing, targetLegSwing, 13.0, poseDt);
+      g.curLeftArmX = dampValue(g.curLeftArmX, targetLeftArmX, limbLambda, poseDt);
+      g.curLeftArmZ = dampValue(g.curLeftArmZ, targetLeftArmZ, limbLambda, poseDt);
+      g.curRightArmX = dampValue(g.curRightArmX, targetRightArmX, limbLambda, poseDt);
+      g.curRightArmZ = dampValue(g.curRightArmZ, targetRightArmZ, limbLambda, poseDt);
+      g.curTorsoPitch = dampValue(g.curTorsoPitch, targetTorsoPitch, torsoLambda, poseDt);
+      g.curTorsoYaw = dampValue(g.curTorsoYaw, targetTorsoYaw, torsoLambda, poseDt);
+      g.curTorsoRoll = dampValue(g.curTorsoRoll, targetTorsoRoll, torsoLambda, poseDt);
+      g.curHopY = dampValue(g.curHopY, targetHopY, 14.0, poseDt);
+      g.curSeatLegL = dampValue(g.curSeatLegL, targetSeatLegL, 6.0, poseDt);
+      g.curSeatLegR = dampValue(g.curSeatLegR, targetSeatLegR, 6.0, poseDt);
+      g.headPitch = dampValue(g.headPitch, targetHeadPitch, 7.5, poseDt);
+      g.headYaw = dampValue(g.headYaw, targetHeadYaw, 7.5, poseDt);
 
-      if (g.flashAge >= 0) {
-        g.flashAge += dt;
-        if (g.flashAge > 0.28) g.flashAge = -1;
-      }
-
-      // Solid-body non-interpenetration law for walking guests (never pass through structures or other guests)
-      if (g.role === 'stroller' || g.role === 'routine') {
-        if (collisionWorld) {
-          collisionWorld.resolveAgent2D(g, 0.42);
-        }
-        // Pairwise personal-space separation against active moving & queuing guests
-        const minDist = 0.68;
-        const minDistSq = minDist * minDist;
-        const checkLimit = this.strollerCount + this.routineCount + this.queuerCount;
-        for (let j = 0; j < checkLimit; j++) {
-          if (j === i) continue;
-          const other = this.agents[j];
-          if (!this.isAgentVisible(j, other)) continue;
-          const dx = g.x - other.x;
-          const dz = g.z - other.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < minDistSq) {
-            const d = Math.sqrt(dSq);
-            if (d > 1e-4) {
-              const push = (minDist - d) * (other.role === 'queuer' ? 0.9 : 0.5);
-              const nx = dx / d;
-              const nz = dz / d;
-              g.x += nx * push;
-              g.z += nz * push;
-              if (other.role === 'stroller' || other.role === 'routine') {
-                other.x -= nx * push;
-                other.z -= nz * push;
-              }
-            } else {
-              const ang = (i * 1.73 + j * 0.91) % (Math.PI * 2);
-              g.x += Math.cos(ang) * 0.25;
-              g.z += Math.sin(ang) * 0.25;
-            }
-          }
-        }
-        if (collisionWorld) {
-          collisionWorld.resolveAgent2D(g, 0.42);
-        }
-      }
-
-      // Compute Root Transform
+      // Compute Root Transform & Grounded Contact Shadow
       const groundOffset = 0.12;
       this._euler.set(0, g.yaw, 0, 'YXZ');
       this._quat.setFromEuler(this._euler);
       this._scale.setScalar(g.scale);
-      this._pos.set(g.x, groundOffset + hopY, g.z);
+      this._pos.set(g.x, groundOffset + g.curHopY, g.z);
       this._rootM.compose(this._pos, this._quat, this._scale);
 
-      const hipY = isSeated ? 0.44 : 0.56;
-      const shoulderY = hipY + 0.43;
-      const headY = hipY + 0.65;
-
-      // 1. Torso
-      this.composeLocal(0, hipY, 0, torsoPitch, 0, 0, 1, 1, 1);
-      this._partM.multiplyMatrices(this._rootM, this._localM);
-      this.torsoMesh.setMatrixAt(i, this._partM);
-
-      // 2. Legs
-      if (isSeated) {
-        this.composeLocal(0.1, hipY, 0.06, -1.28, 0.08, 0, 1, 0.92, 1);
-        this._partM.multiplyMatrices(this._rootM, this._localM);
-        this.leftLegMesh.setMatrixAt(i, this._partM);
-
-        this.composeLocal(-0.1, hipY, 0.06, -1.28, -0.08, 0, 1, 0.92, 1);
-        this._partM.multiplyMatrices(this._rootM, this._localM);
-        this.rightLegMesh.setMatrixAt(i, this._partM);
+      if (!isSeated) {
+        this._pos.set(g.x, groundOffset, g.z);
+        this._handM.compose(this._pos, this._quat, this._scale);
+        this.shadowMesh.setMatrixAt(i, this._handM);
       } else {
-        this.composeLocal(0.095, hipY, 0, legSwing, 0, 0, 1, 1, 1);
+        this.shadowMesh.setMatrixAt(i, this._zeroM);
+      }
+
+      // Authentic sculpted human proportions (leg sole at -0.82 -> hipY = 0.82, torso 0.56, head +0.715)
+      const hipY = isSeated ? 0.47 : 0.82;
+      const shoulderLocalY = 0.465;
+      const headLocalY = 0.715;
+
+      // 1. Sculpted Anatomical Torso (Parent transform for arms, head, and backpack!)
+      this.composeLocal(0, hipY, 0, g.curTorsoPitch, g.curTorsoYaw, g.curTorsoRoll, 1, 1, 1);
+      this._torsoM.multiplyMatrices(this._rootM, this._localM);
+      this.torsoMesh.setMatrixAt(i, this._torsoM);
+
+      // 2. Sculpted Anatomical Legs + Sneakers (Bent-knee seated legs for diners/bench sitters!)
+      if (isSeated) {
+        this.leftLegMesh.setMatrixAt(i, this._zeroM);
+        this.rightLegMesh.setMatrixAt(i, this._zeroM);
+
+        this.composeLocal(0.098, hipY + 0.02, 0.04, g.curSeatLegL, 0.07, 0, 1.0, 1.0, 1.0);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.seatedLeftLegMesh.setMatrixAt(i, this._partM);
+
+        this.composeLocal(-0.098, hipY + 0.02, 0.04, g.curSeatLegR, -0.07, 0, 1.0, 1.0, 1.0);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.seatedRightLegMesh.setMatrixAt(i, this._partM);
+      } else {
+        this.seatedLeftLegMesh.setMatrixAt(i, this._zeroM);
+        this.seatedRightLegMesh.setMatrixAt(i, this._zeroM);
+
+        this.composeLocal(0.102, hipY, 0, g.curLegSwing, 0, 0, 1, 1, 1);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.leftLegMesh.setMatrixAt(i, this._partM);
 
-        this.composeLocal(-0.095, hipY, 0, -legSwing, 0, 0, 1, 1, 1);
+        this.composeLocal(-0.102, hipY, 0, -g.curLegSwing, 0, 0, 1, 1, 1);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.rightLegMesh.setMatrixAt(i, this._partM);
       }
 
-      // 3. Arms + Agimat Bag
-      this.composeLocal(0.2, shoulderY, 0, leftArmX, 0, leftArmZ, 1, 1, 1);
-      this._partM.multiplyMatrices(this._rootM, this._localM);
+      // 3. Sculpted Anatomical Arms (parented cleanly to _torsoM) + Agimat Bag
+      this.composeLocal(0.196, shoulderLocalY, 0, g.curLeftArmX, 0, g.curLeftArmZ, 1, 1, 1);
+      this._partM.multiplyMatrices(this._torsoM, this._localM);
       this.leftArmMesh.setMatrixAt(i, this._partM);
 
       if (g.prop === 'agimatBag') {
-        this.composeLocal(0, -0.4, 0, -leftArmX * 0.5, 0, 0, 1, 1, 1);
+        this.composeLocal(0, -0.54, 0.08, -g.curLeftArmX * 0.5, 0, 0, 1, 1, 1);
         this._handM.multiplyMatrices(this._partM, this._localM);
         this.agimatBagMesh.setMatrixAt(i, this._handM);
       } else {
         this.agimatBagMesh.setMatrixAt(i, this._zeroM);
       }
 
-      this.composeLocal(-0.2, shoulderY, 0, rightArmX, 0, rightArmZ, 1, 1, 1);
-      this._partM.multiplyMatrices(this._rootM, this._localM);
+      this.composeLocal(-0.196, shoulderLocalY, 0, g.curRightArmX, 0, g.curRightArmZ, 1, 1, 1);
+      this._partM.multiplyMatrices(this._torsoM, this._localM);
       this.rightArmMesh.setMatrixAt(i, this._partM);
 
       // 4. Handheld Props (Lantern, Balloon, Food Tray, Camera Phone)
       if (g.prop === 'lantern') {
-        this._worldHand.set(0, -0.42, 0.04).applyMatrix4(this._partM);
-        const sway = Math.sin(t * 3.4 + g.phase) * 0.14;
-        this._euler.set(sway, g.yaw, sway * 0.6, 'YXZ');
+        this._worldHand.set(0, -0.54, 0.1).applyMatrix4(this._partM);
+        const lSway = Math.sin(t * 2.8 + g.phase) * 0.12;
+        this._euler.set(lSway, g.yaw, lSway * 0.6, 'YXZ');
         this._quat.setFromEuler(this._euler);
         this._scale.setScalar(g.scale);
         this._handM.compose(
@@ -1886,15 +2135,21 @@ export class ParkCrowdSystem {
         );
         this.lanternMesh.setMatrixAt(i, this._handM);
 
-        if (lanternIdx < this.lanternSprites.length) {
-          const sp = this.lanternSprites[lanternIdx];
-          sp.visible = !this.eco;
-          if (!this.eco) {
-            sp.position.set(
+        if (lanternIdx < this.lanternOwnerCount && this.lanternGlowBatch) {
+          if (!this.eco && this.crowdVisible) {
+            this.lanternGlowBatch.setGlow(
+              lanternIdx,
               this._worldHand.x,
               this._worldHand.y - 0.12 * g.scale,
-              this._worldHand.z
+              this._worldHand.z,
+              1.4,
+              this.lanternColorR,
+              this.lanternColorG,
+              this.lanternColorB,
+              this.lanternOpacity
             );
+          } else {
+            this.lanternGlowBatch.setGlow(lanternIdx, 0, -50, 0, 0, 0, 0, 0, 0);
           }
           lanternIdx++;
         }
@@ -1903,9 +2158,9 @@ export class ParkCrowdSystem {
       }
 
       if (g.prop === 'balloon') {
-        this._worldHand.set(0, -0.41, 0).applyMatrix4(this._partM);
-        const bx = Math.sin(t * 2.1 + g.phase) * 0.09;
-        const bz = Math.cos(t * 1.7 + g.phase) * 0.09;
+        this._worldHand.set(0, -0.53, 0.08).applyMatrix4(this._partM);
+        const bx = Math.sin(t * 2.0 + g.phase) * 0.09;
+        const bz = Math.cos(t * 1.6 + g.phase) * 0.09;
         this._euler.set(bz * 0.7, 0, -bx * 0.7, 'YXZ');
         this._quat.setFromEuler(this._euler);
         this._scale.setScalar(g.scale);
@@ -1925,24 +2180,24 @@ export class ParkCrowdSystem {
       }
 
       if (g.prop === 'tray') {
-        this.composeLocal(0, shoulderY - 0.14, 0.36, 0, 0, 0, 1, 1, 1);
-        this._handM.multiplyMatrices(this._rootM, this._localM);
+        this.composeLocal(0, shoulderLocalY - 0.18, 0.38, -g.curTorsoPitch * 0.6, 0, 0, 1, 1, 1);
+        this._handM.multiplyMatrices(this._torsoM, this._localM);
         this.trayMesh.setMatrixAt(i, this._handM);
       } else {
         this.trayMesh.setMatrixAt(i, this._zeroM);
       }
 
       if (g.prop === 'ticket') {
-        this.composeLocal(0, -0.4, 0.07, 0.25, 0, 0, 1, 1, 1);
+        this.composeLocal(0, -0.53, 0.12, 0.25, 0, 0, 1, 1, 1);
         this._handM.multiplyMatrices(this._partM, this._localM);
         this.ticketPropMesh.setMatrixAt(i, this._handM);
       } else {
         this.ticketPropMesh.setMatrixAt(i, this._zeroM);
       }
 
-      if (showPhone) {
-        this.composeLocal(0, shoulderY + 0.09, 0.36, -0.12, 0, 0, 1, 1, 1);
-        this._handM.multiplyMatrices(this._rootM, this._localM);
+      if (g.showPhone) {
+        this.composeLocal(0, shoulderLocalY + 0.08, 0.38, -0.12, 0, 0, 1, 1, 1);
+        this._handM.multiplyMatrices(this._torsoM, this._localM);
         this.phoneMesh.setMatrixAt(i, this._handM);
 
         if (g.flashAge >= 0 && activeFlashIdx < this.flashSprites.length) {
@@ -1960,33 +2215,37 @@ export class ParkCrowdSystem {
         this.phoneMesh.setMatrixAt(i, this._zeroM);
       }
 
-      // 5. Head & Headgear
-      this.composeLocal(0, headY, 0, g.headPitch, g.headYaw, 0, 1, 1, 1);
-      this._partM.multiplyMatrices(this._rootM, this._localM);
+      // 5. Sculpted Head, Neck & Layered Hair / Headgear (parented cleanly to _torsoM)
+      this.composeLocal(0, headLocalY, 0.005, g.headPitch, g.headYaw, 0, 1, 1, 1);
+      this._partM.multiplyMatrices(this._torsoM, this._localM);
       this.headMesh.setMatrixAt(i, this._partM);
 
       if (g.headgear === 'hair') {
-        this.hairMesh.setMatrixAt(i, this._partM);
+        if ((i & 1) === 0) {
+          this.hairMesh.setMatrixAt(i, this._partM);
+          this.hairFullMesh.setMatrixAt(i, this._zeroM);
+        } else {
+          this.hairFullMesh.setMatrixAt(i, this._partM);
+          this.hairMesh.setMatrixAt(i, this._zeroM);
+        }
         this.capMesh.setMatrixAt(i, this._zeroM);
         this.sunhatMesh.setMatrixAt(i, this._zeroM);
       } else if (g.headgear === 'cap') {
-        this.composeLocal(0, 0.03, 0, -0.05, 0, 0, 1, 1, 1);
-        this._handM.multiplyMatrices(this._partM, this._localM);
-        this.capMesh.setMatrixAt(i, this._handM);
-        this.hairMesh.setMatrixAt(i, this._zeroM);
+        this.capMesh.setMatrixAt(i, this._partM);
+        this.hairMesh.setMatrixAt(i, this._partM);
+        this.hairFullMesh.setMatrixAt(i, this._zeroM);
         this.sunhatMesh.setMatrixAt(i, this._zeroM);
       } else {
-        this.composeLocal(0, 0.055, 0, -0.06, 0, 0, 1, 1, 1);
-        this._handM.multiplyMatrices(this._partM, this._localM);
-        this.sunhatMesh.setMatrixAt(i, this._handM);
+        this.sunhatMesh.setMatrixAt(i, this._partM);
+        this.hairFullMesh.setMatrixAt(i, this._partM);
         this.hairMesh.setMatrixAt(i, this._zeroM);
         this.capMesh.setMatrixAt(i, this._zeroM);
       }
 
-      // 6. Backpack
+      // 6. Contoured Rounded Daypack (parented cleanly to _torsoM)
       if (g.hasBackpack && !isSeated) {
-        this.composeLocal(0, hipY + 0.26, -0.17, torsoPitch, 0, 0, 1, 1, 1);
-        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.composeLocal(0, 0.3, -0.17, 0, 0, 0, 0.84, 0.84, 0.84);
+        this._partM.multiplyMatrices(this._torsoM, this._localM);
         this.backpackMesh.setMatrixAt(i, this._partM);
       } else {
         this.backpackMesh.setMatrixAt(i, this._zeroM);
@@ -2001,12 +2260,16 @@ export class ParkCrowdSystem {
     this.headMesh.instanceMatrix.needsUpdate = true;
     this.leftLegMesh.instanceMatrix.needsUpdate = true;
     this.rightLegMesh.instanceMatrix.needsUpdate = true;
+    this.seatedLeftLegMesh.instanceMatrix.needsUpdate = true;
+    this.seatedRightLegMesh.instanceMatrix.needsUpdate = true;
     this.leftArmMesh.instanceMatrix.needsUpdate = true;
     this.rightArmMesh.instanceMatrix.needsUpdate = true;
     this.hairMesh.instanceMatrix.needsUpdate = true;
+    this.hairFullMesh.instanceMatrix.needsUpdate = true;
     this.capMesh.instanceMatrix.needsUpdate = true;
     this.sunhatMesh.instanceMatrix.needsUpdate = true;
     this.backpackMesh.instanceMatrix.needsUpdate = true;
+    this.shadowMesh.instanceMatrix.needsUpdate = true;
     this.lanternMesh.instanceMatrix.needsUpdate = true;
     this.balloonMesh.instanceMatrix.needsUpdate = true;
     this.balloonStringMesh.instanceMatrix.needsUpdate = true;
@@ -2014,6 +2277,9 @@ export class ParkCrowdSystem {
     this.phoneMesh.instanceMatrix.needsUpdate = true;
     this.trayMesh.instanceMatrix.needsUpdate = true;
     this.ticketPropMesh.instanceMatrix.needsUpdate = true;
+    if (this.lanternGlowBatch && !this.eco && this.crowdVisible) {
+      this.lanternGlowBatch.commit();
+    }
   }
 
   private advanceRoutineWaypoint(g: GuestAgent, def: RoutineDef) {
@@ -2021,16 +2287,35 @@ export class ParkCrowdSystem {
     if (next >= def.points.length) {
       if (def.loopBackJump) {
         const start = def.points[0];
+        const second = def.points[1 % def.points.length];
         g.x = start.x;
         g.z = start.z;
+        g.prevX = start.x;
+        g.prevZ = start.z;
         g.wpIdx = 1 % def.points.length;
         g.prop = start.grantProp ?? def.initialProp;
+        const startYaw = Math.atan2(second.x - start.x, second.z - start.z);
+        g.yaw = startYaw;
+        g.targetYaw = startYaw;
+        g.moveBlend = 0;
+        g.curLegSwing = 0;
       } else {
         g.wpIdx = 0;
       }
     } else {
       g.wpIdx = next;
     }
+  }
+
+  /** Read-only snapshot of crowd positions and roles for collision/smoothness testing. */
+  public getAgentDiagnostics(): ReadonlyArray<{
+    role: GuestAgent['role'];
+    state: GuestState;
+    x: number;
+    z: number;
+    moveBlend: number;
+  }> {
+    return this.agents;
   }
 
   public countGuestsInRadius(x: number, z: number, radius: number): number {
@@ -2053,12 +2338,16 @@ export class ParkCrowdSystem {
     this.headMesh.setMatrixAt(i, this._zeroM);
     this.leftLegMesh.setMatrixAt(i, this._zeroM);
     this.rightLegMesh.setMatrixAt(i, this._zeroM);
+    this.seatedLeftLegMesh.setMatrixAt(i, this._zeroM);
+    this.seatedRightLegMesh.setMatrixAt(i, this._zeroM);
     this.leftArmMesh.setMatrixAt(i, this._zeroM);
     this.rightArmMesh.setMatrixAt(i, this._zeroM);
     this.hairMesh.setMatrixAt(i, this._zeroM);
+    this.hairFullMesh.setMatrixAt(i, this._zeroM);
     this.capMesh.setMatrixAt(i, this._zeroM);
     this.sunhatMesh.setMatrixAt(i, this._zeroM);
     this.backpackMesh.setMatrixAt(i, this._zeroM);
+    this.shadowMesh.setMatrixAt(i, this._zeroM);
     this.lanternMesh.setMatrixAt(i, this._zeroM);
     this.balloonMesh.setMatrixAt(i, this._zeroM);
     this.balloonStringMesh.setMatrixAt(i, this._zeroM);

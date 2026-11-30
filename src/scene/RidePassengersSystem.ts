@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { NavMode, RideId } from '../data/parkData';
+import {
+  createNeutralRiderPose,
+  dampRiderPose,
+  evaluateRiderBlendedPose,
+  RiderPoseChannels,
+} from './HumanAnimationKinematics';
+import { getSeatedRiderGeometries, SeatedRiderGeometrySet } from './RealisticHumanBuilder';
 import { mkTex } from './texturesAndShaders';
 import { markDynamicSubtree } from './SceneOptimizer';
 
@@ -31,6 +38,7 @@ interface SeatedPassenger {
   ph: number;
   baseTorsoX: number;
   povGroup: RideId | null;
+  pose: RiderPoseChannels;
 }
 
 interface ShoutBubble {
@@ -97,46 +105,24 @@ function createShoutTexture(text: string, accentBg: string): THREE.CanvasTexture
 }
 
 interface RiderAssetPool {
-  chestGeo: THREE.BoxGeometry;
-  skullGeo: THREE.SphereGeometry;
-  capGeo: THREE.SphereGeometry;
-  brimGeo: THREE.BoxGeometry;
-  hairGeo: THREE.SphereGeometry;
-  eyeGeo: THREE.SphereGeometry;
+  geos: SeatedRiderGeometrySet;
   mouthGeo: THREE.SphereGeometry;
-  sleeveGeo: THREE.CylinderGeometry;
-  forearmGeo: THREE.CylinderGeometry;
-  handGeo: THREE.SphereGeometry;
-  thighGeo: THREE.CylinderGeometry;
-  shinGeo: THREE.CylinderGeometry;
   skinMats: THREE.MeshStandardMaterial[];
   shirtMats: THREE.MeshStandardMaterial[];
   pantsMats: THREE.MeshStandardMaterial[];
   hairMats: THREE.MeshStandardMaterial[];
   mouthMat: THREE.MeshBasicMaterial;
-  eyeMat: THREE.MeshBasicMaterial;
 }
 
 function createRiderAssetPool(): RiderAssetPool {
   return {
-    chestGeo: new THREE.BoxGeometry(0.28, 0.36, 0.18),
-    skullGeo: new THREE.SphereGeometry(0.135, 8, 7),
-    capGeo: new THREE.SphereGeometry(0.145, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    brimGeo: new THREE.BoxGeometry(0.18, 0.025, 0.14),
-    hairGeo: new THREE.SphereGeometry(0.144, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    eyeGeo: new THREE.SphereGeometry(0.018, 5, 4),
-    mouthGeo: new THREE.SphereGeometry(0.036, 6, 5),
-    sleeveGeo: new THREE.CylinderGeometry(0.046, 0.042, 0.16, 6),
-    forearmGeo: new THREE.CylinderGeometry(0.038, 0.034, 0.22, 6),
-    handGeo: new THREE.SphereGeometry(0.042, 6, 5),
-    thighGeo: new THREE.CylinderGeometry(0.056, 0.05, 0.28, 6),
-    shinGeo: new THREE.CylinderGeometry(0.048, 0.042, 0.26, 6),
-    skinMats: SKIN_TONES.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72 })),
-    shirtMats: SHIRT_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.68 })),
-    pantsMats: PANTS_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.82 })),
-    hairMats: HAIR_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 })),
+    geos: getSeatedRiderGeometries(),
+    mouthGeo: new THREE.SphereGeometry(0.03, 6, 5),
+    skinMats: SKIN_TONES.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.68 })),
+    shirtMats: SHIRT_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.66 })),
+    pantsMats: PANTS_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 })),
+    hairMats: HAIR_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.84 })),
     mouthMat: new THREE.MeshBasicMaterial({ color: 0x3b0b12 }),
-    eyeMat: new THREE.MeshBasicMaterial({ color: 0x121014 }),
   };
 }
 
@@ -156,87 +142,53 @@ function buildSeatedPassenger(
   const pantsM = pool.pantsMats[(seed * 5 + 2) % pool.pantsMats.length];
   const hairM = pool.hairMats[seed % pool.hairMats.length];
 
-  // Torso pivot at hips (y = 0)
+  // Sculpted Anatomical Torso pivot at hips (y = 0)
   const torso = new THREE.Group();
   root.add(torso);
 
-  const chest = new THREE.Mesh(pool.chestGeo, shirtM);
-  chest.position.y = 0.2;
+  const chest = new THREE.Mesh(pool.geos.torso, shirtM);
   torso.add(chest);
 
-  // Head pivot atop torso
+  // Sculpted Anatomical Head + Neck + Nose + Ears + Layered Hair or Curved Cap
   const head = new THREE.Group();
-  head.position.set(0, 0.44, 0.01);
+  head.position.set(0, 0.56, 0.008);
   torso.add(head);
 
-  const skull = new THREE.Mesh(pool.skullGeo, skinM);
-  skull.position.y = 0.08;
+  const skull = new THREE.Mesh(pool.geos.head, skinM);
   head.add(skull);
 
-  // Hair cap or stylized park cap
   if (seed % 4 === 0) {
-    const cap = new THREE.Mesh(pool.capGeo, shirtM);
-    cap.position.y = 0.1;
+    const cap = new THREE.Mesh(pool.geos.cap, shirtM);
     head.add(cap);
-    const brim = new THREE.Mesh(pool.brimGeo, shirtM);
-    brim.position.set(0, 0.12, 0.12);
-    head.add(brim);
   } else {
-    const hair = new THREE.Mesh(pool.hairGeo, hairM);
-    hair.position.set(0, 0.1, -0.02);
+    const hair = new THREE.Mesh(seed % 2 === 0 ? pool.geos.hairFull : pool.geos.hairShort, hairM);
     head.add(hair);
   }
 
-  // Expressive eyes + shouting open mouth (scales up during thrills!)
-  for (const sx of [-0.048, 0.048]) {
-    const eye = new THREE.Mesh(pool.eyeGeo, pool.eyeMat);
-    eye.position.set(sx, 0.095, 0.122);
-    head.add(eye);
-  }
+  // Expressive shouting mouth (scales dynamically during thrills)
   const mouth = new THREE.Mesh(pool.mouthGeo, pool.mouthMat);
-  mouth.position.set(0, 0.032, 0.126);
+  mouth.position.set(0, -0.048, 0.098);
   mouth.scale.set(0.9, 0.18, 0.4);
   head.add(mouth);
 
-  // Articulated Arms pivoting at shoulders
-  const makeArm = (side: -1 | 1): THREE.Group => {
-    const arm = new THREE.Group();
-    arm.position.set(side * 0.17, 0.34, 0);
-    const sleeve = new THREE.Mesh(pool.sleeveGeo, shirtM);
-    sleeve.position.y = -0.07;
-    arm.add(sleeve);
-    const forearm = new THREE.Mesh(pool.forearmGeo, skinM);
-    forearm.position.y = -0.24;
-    arm.add(forearm);
-    const hand = new THREE.Mesh(pool.handGeo, skinM);
-    hand.position.y = -0.36;
-    arm.add(hand);
-    return arm;
-  };
-  const lArm = makeArm(-1);
-  const rArm = makeArm(1);
+  // Sculpted Single-Mesh Arms (Deltoid + Upper Arm + Natural Bent Forearm + Hand = 1 draw call per arm!)
+  const lArm = new THREE.Group();
+  lArm.position.set(-0.185, 0.405, 0);
+  lArm.add(new THREE.Mesh(pool.geos.armLeft, shirtM));
+
+  const rArm = new THREE.Group();
+  rArm.position.set(0.185, 0.405, 0);
+  rArm.add(new THREE.Mesh(pool.geos.armRight, shirtM));
   torso.add(lArm, rArm);
 
-  // Seated Legs (forward bent or straddling Carousel rooster)
-  const makeLeg = (side: -1 | 1): THREE.Group => {
-    const leg = new THREE.Group();
-    leg.position.set(side * (straddle ? 0.19 : 0.075), 0.03, 0.04);
-    const thigh = new THREE.Mesh(pool.thighGeo, pantsM);
-    if (straddle) {
-      thigh.rotation.z = side * 0.56;
-      thigh.position.set(side * 0.11, -0.13, 0.02);
-    } else {
-      thigh.rotation.x = Math.PI * 0.48;
-      thigh.position.set(0, -0.02, 0.14);
-      const shin = new THREE.Mesh(pool.shinGeo, pantsM);
-      shin.position.set(0, -0.14, 0.26);
-      leg.add(shin);
-    }
-    leg.add(thigh);
-    return leg;
-  };
-  const lLeg = makeLeg(-1);
-  const rLeg = makeLeg(1);
+  // Sculpted Single-Mesh Seated Legs (Thigh + Knee + Calf + Sneaker = 1 draw call per leg!)
+  const lLeg = new THREE.Group();
+  lLeg.position.set(straddle ? -0.14 : -0.085, 0.03, 0.02);
+  lLeg.add(new THREE.Mesh(straddle ? pool.geos.straddleLegLeft : pool.geos.seatedLeg, pantsM));
+
+  const rLeg = new THREE.Group();
+  rLeg.position.set(straddle ? 0.14 : 0.085, 0.03, 0.02);
+  rLeg.add(new THREE.Mesh(straddle ? pool.geos.straddleLegRight : pool.geos.seatedLeg, pantsM));
   root.add(lLeg, rLeg);
 
   return {
@@ -251,6 +203,7 @@ function buildSeatedPassenger(
     ph: seed * 1.17,
     baseTorsoX: 0,
     povGroup,
+    pose: createNeutralRiderPose(),
   };
 }
 
@@ -279,8 +232,9 @@ export class RidePassengersSystem {
   private curMode: NavMode = 'scroll';
   private curPovRide: RideId = 'bakunawa';
 
-  // Reusable zero-GC scratch vectors
+  // Reusable zero-GC scratch vectors & pose buffer
   private _wPos = new THREE.Vector3();
+  private _targetPose: RiderPoseChannels = createNeutralRiderPose();
   private _snapshot: RideThrillSnapshot = {
     bakunawa: { pos: new THREE.Vector3(), intensity: 0, inverted: false },
     tower: { pos: new THREE.Vector3(), intensity: 0, phase: 'BOARDING' },
@@ -452,77 +406,29 @@ export class RidePassengersSystem {
   private poseRider(
     r: SeatedPassenger,
     t: number,
+    dt: number,
     thrill: number,
     brace: number,
     leanZ: number,
-    wave: boolean
+    waveWeight: number
   ) {
     if (!r.root.visible) return;
-    const p = r.ph;
 
-    if (thrill > 0.2) {
-      // Excited fast-ride posture: BOTH arms thrown high, bouncing torso, wide shouting mouth!
-      const cheerWave = Math.sin(t * 11.5 + p) * 0.24 * thrill;
-      const lift = THREE.MathUtils.lerp(0.65, 2.85, thrill);
-      r.lArm.rotation.x = -lift + cheerWave;
-      r.rArm.rotation.x = -lift - cheerWave;
-      r.lArm.rotation.z = -0.22 - thrill * 0.32;
-      r.rArm.rotation.z = 0.22 + thrill * 0.32;
+    evaluateRiderBlendedPose(this._targetPose, t, r.ph, thrill, brace, waveWeight, leanZ);
+    dampRiderPose(r.pose, this._targetPose, dt);
 
-      r.torso.rotation.x = -0.18 * thrill + Math.sin(t * 9.0 + p) * 0.08 * thrill;
-      r.torso.rotation.z = leanZ;
-      r.head.rotation.x = -0.22 * thrill + Math.sin(t * 10 + p) * 0.08;
-      r.head.rotation.y = Math.sin(t * 4.5 + p) * 0.2 * thrill;
-
-      // Open shouting mouth scales dynamically with thrill intensity
-      const shoutOpen = 0.45 + 0.85 * thrill + Math.sin(t * 14 + p) * 0.2 * thrill;
-      r.mouth.scale.set(1.0 + 0.25 * thrill, Math.max(0.25, shoutOpen), 0.5);
-
-      // Legs kick slightly outward during free-fall or high G airtime
-      const kick = Math.sin(t * 10.5 + p) * 0.24 * thrill;
-      r.lLeg.rotation.x = -0.15 * thrill + kick;
-      r.rLeg.rotation.x = -0.15 * thrill - kick;
-    } else if (brace > 0.2) {
-      // Tense climb / summit hold / rapids brace: gripping lap bar / harness & looking around
-      const shiver = Math.sin(t * 16 + p) * 0.04 * brace;
-      r.lArm.rotation.x = -1.05;
-      r.rArm.rotation.x = -1.05;
-      r.lArm.rotation.z = 0.22;
-      r.rArm.rotation.z = -0.22;
-      r.torso.rotation.x = 0.14 * brace + shiver;
-      r.torso.rotation.z = leanZ;
-      r.head.rotation.x = 0.22 * brace;
-      r.head.rotation.y = Math.sin(t * 2.2 + p) * 0.42;
-      r.mouth.scale.set(0.85, 0.26, 0.4);
-      r.lLeg.rotation.x = 0;
-      r.rLeg.rotation.x = 0;
-    } else if (wave) {
-      // Gentle cheerful family ride (Grand Carousel): one hand holds pole/reins, other waves happily!
-      r.lArm.rotation.x = -0.95;
-      r.lArm.rotation.z = 0.12;
-      r.rArm.rotation.x = -2.25 + Math.sin(t * 5.2 + p) * 0.22;
-      r.rArm.rotation.z = 0.35 + Math.sin(t * 5.2 + p) * 0.35;
-      r.torso.rotation.x = Math.sin(t * 2.4 + p) * 0.06;
-      r.torso.rotation.z = Math.sin(t * 1.8 + p) * 0.05;
-      r.head.rotation.x = -0.05;
-      r.head.rotation.y = Math.sin(t * 1.5 + p) * 0.35;
-      r.mouth.scale.set(0.95, 0.32, 0.4);
-      r.lLeg.rotation.x = 0;
-      r.rLeg.rotation.x = 0;
-    } else {
-      // Relaxed happy cruising
-      r.lArm.rotation.x = -0.82 + Math.sin(t * 3.0 + p) * 0.12;
-      r.rArm.rotation.x = -0.82 - Math.sin(t * 3.0 + p) * 0.12;
-      r.lArm.rotation.z = 0.14;
-      r.rArm.rotation.z = -0.14;
-      r.torso.rotation.x = Math.sin(t * 2.8 + p) * 0.05;
-      r.torso.rotation.z = leanZ;
-      r.head.rotation.x = 0;
-      r.head.rotation.y = Math.sin(t * 1.9 + p) * 0.3;
-      r.mouth.scale.set(0.9, 0.22, 0.4);
-      r.lLeg.rotation.x = 0;
-      r.rLeg.rotation.x = 0;
-    }
+    const p = r.pose;
+    r.lArm.rotation.x = p.lArmX;
+    r.rArm.rotation.x = p.rArmX;
+    r.lArm.rotation.z = p.lArmZ;
+    r.rArm.rotation.z = p.rArmZ;
+    r.torso.rotation.x = p.torsoX;
+    r.torso.rotation.z = p.torsoZ;
+    r.head.rotation.x = p.headX;
+    r.head.rotation.y = p.headY;
+    r.lLeg.rotation.x = p.lLegX;
+    r.rLeg.rotation.x = p.rLegX;
+    r.mouth.scale.set(0.9 + Math.min(0.32, (p.mouthY - 0.22) * 0.28), Math.max(0.18, p.mouthY), 0.45);
   }
 
   public update(
@@ -568,7 +474,7 @@ export class RidePassengersSystem {
     }
 
     for (let i = 0; i < this.bakunawaRiders.length; i++) {
-      this.poseRider(this.bakunawaRiders[i], t, bThrill, bBrace, 0, false);
+      this.poseRider(this.bakunawaRiders[i], t, dt, bThrill, bBrace, 0, 0);
     }
     this.bakunawaCars[0].getWorldPosition(this._snapshot.bakunawa.pos);
     this._snapshot.bakunawa.intensity = bThrill;
@@ -607,7 +513,7 @@ export class RidePassengersSystem {
     }
 
     for (let i = 0; i < this.towerRiders.length; i++) {
-      this.poseRider(this.towerRiders[i], t, tThrill, tBrace, 0, false);
+      this.poseRider(this.towerRiders[i], t, dt, tThrill, tBrace, 0, 0);
     }
     this.towerGondola.getWorldPosition(this._snapshot.tower.pos);
     this._snapshot.tower.intensity = tThrill;
@@ -634,7 +540,7 @@ export class RidePassengersSystem {
     const sThrill = THREE.MathUtils.clamp((absBank - 0.12) / 0.28, 0, 0.94);
     for (let i = 0; i < this.sarimanokRiders.length; i++) {
       const lean = THREE.MathUtils.clamp(-sarimanokBank * 0.45, -0.26, 0.26);
-      this.poseRider(this.sarimanokRiders[i], t, sThrill, 0, lean, sThrill < 0.2);
+      this.poseRider(this.sarimanokRiders[i], t, dt, sThrill, 0, lean, sThrill < 0.2 ? 0.55 : 0);
     }
     this.sarimanokVehicles[0].sw.getWorldPosition(this._snapshot.sarimanok.pos);
     this._snapshot.sarimanok.intensity = sThrill;
@@ -672,8 +578,8 @@ export class RidePassengersSystem {
       }
       for (let s = 0; s < 4; s++) {
         const rider = this.diwataRiders[ri * 4 + s];
-        const lean = Math.sin(t * 3.1 + rider.ph) * (0.14 + bumpBoost * 0.16);
-        this.poseRider(rider, t, raftExcite * 0.88, raftExcite < 0.25 ? 0.3 : 0, lean, false);
+        const lean = Math.sin(t * 2.6 + rider.ph) * (0.11 + bumpBoost * 0.14);
+        this.poseRider(rider, t, dt, raftExcite * 0.85, (1 - raftExcite) * 0.25, lean, 0);
       }
     }
     this.diwataRafts[splashRaftIdx].m.getWorldPosition(this._snapshot.diwata.pos);
@@ -688,10 +594,19 @@ export class RidePassengersSystem {
       this.shoutCooldowns.diwata = 2.2;
     }
 
-    // --- 5. Grand Carousel (Cheerful waving while spinning, relaxed settle during boarding) ---
-    const carouselMoving = (physics?.carouselSpinNorm ?? 1) > 0.15;
+    // --- 5. Grand Carousel (Cheerful natural waving while spinning, relaxed settle during boarding) ---
+    const carouselSpin = physics?.carouselSpinNorm ?? 1;
+    const carouselWaveWeight = THREE.MathUtils.clamp((carouselSpin - 0.12) / 0.35, 0, 1);
     for (let i = 0; i < this.carouselRiders.length; i++) {
-      this.poseRider(this.carouselRiders[i], t, 0, 0, 0, carouselMoving && i % 2 === 0);
+      this.poseRider(
+        this.carouselRiders[i],
+        t,
+        dt,
+        0,
+        0,
+        0,
+        i % 2 === 0 ? carouselWaveWeight : 0
+      );
     }
 
     // --- 6. Update Floating Comic Shout Callouts ---

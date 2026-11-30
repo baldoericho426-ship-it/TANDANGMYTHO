@@ -11,6 +11,18 @@ export interface BoxCollider {
   pedestrianSolid: boolean;
 }
 
+export interface OrientedBoxCollider {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  cosY: number;
+  sinY: number;
+  minY: number;
+  maxY: number;
+  pedestrianSolid: boolean;
+}
+
 export interface CylinderCollider {
   x: number;
   z: number;
@@ -37,14 +49,78 @@ export interface DynamicCylinderCollider {
   active: boolean;
 }
 
+export interface ParkBenchDef {
+  x: number;
+  z: number;
+  yaw: number; // Direction bench faces (+Z in local bench space)
+  seats: number;
+}
+
+export interface DiningStoolPos {
+  x: number;
+  z: number;
+  tableX: number;
+  tableZ: number;
+}
+
+/** Shared source of truth for the 11 Dap-ay Feast Hall Courtyard Tables. */
+export const DAP_AY_TABLES: [number, number][] = [
+  [-6.5, 4.0],
+  [-3.2, 4.3],
+  [3.2, 4.3],
+  [6.5, 4.0],
+  [-7.2, 7.2],
+  [-3.8, 7.6],
+  [3.8, 7.6],
+  [7.2, 7.2],
+  [-4.5, 10.2],
+  [0, 10.5],
+  [4.5, 10.2],
+];
+
+/** Shared source of truth for the 8 Grounded Park Benches (exact mesh + collider sync). */
+export const PARK_BENCHES: ParkBenchDef[] = [
+  // Main Entrance Avenue flanking benches (facing inward)
+  { x: -3.05, z: 25.5, yaw: Math.PI / 2, seats: 2 },
+  { x: 3.05, z: 25.5, yaw: -Math.PI / 2, seats: 2 },
+  { x: -3.05, z: 34.8, yaw: Math.PI / 2, seats: 2 },
+  { x: 3.05, z: 34.8, yaw: -Math.PI / 2, seats: 2 },
+  // Central Plaza rim benches (facing inward toward plaza, cleanly outside outer promenade ring)
+  { x: -12.6, z: 5.2, yaw: Math.atan2(12.6, -3.2), seats: 2 },
+  { x: 13.2, z: -1.4, yaw: Math.atan2(-13.2, 1.4), seats: 2 },
+  { x: -11.4, z: -7.6, yaw: Math.atan2(11.4, 7.6), seats: 1 },
+  // Sunrise Hub promenade bench
+  { x: -3.1, z: -17.4, yaw: Math.PI / 2, seats: 1 },
+];
+
+/** Computes exact world positions for all 22 Dap-ay wooden dining stools (synced with meshes & diners). */
+export function getDapAyStools(): DiningStoolPos[] {
+  const out: DiningStoolPos[] = [];
+  DAP_AY_TABLES.forEach(([tx, tz], tIdx) => {
+    const baseAngle = (tIdx * 1.17) % (Math.PI * 2);
+    for (let s = 0; s < 2; s++) {
+      const a = baseAngle + s * (Math.PI * 0.88 + (tIdx % 3) * 0.16);
+      out.push({
+        x: tx + Math.cos(a) * 1.12,
+        z: tz + Math.sin(a) * 1.12,
+        tableX: tx,
+        tableZ: tz,
+      });
+    }
+  });
+  return out;
+}
+
 /**
  * ParkCollisionWorld
  * Zero-GC analytical solid-body collision world enforcing non-interpenetration
- * across buildings, terrain/lake floor, canyon cliffs, street furniture,
- * moving ride vehicles, walking guests, wildlife, and the Explore camera.
+ * across buildings, terrain/lake floor, canyon cliffs, street furniture (benches,
+ * chairs/stools, tables, stanchions, fences), moving ride vehicles, walking guests,
+ * wildlife, the Walk Mode player, and the Explore camera.
  */
 export class ParkCollisionWorld {
   private staticBoxes: BoxCollider[] = [];
+  private staticOrientedBoxes: OrientedBoxCollider[] = [];
   private staticCylinders: CylinderCollider[] = [];
   private staticSpheres: SphereCollider[] = [];
 
@@ -71,6 +147,33 @@ export class ParkCollisionWorld {
       maxY: cy + sy * 0.5,
       minZ: cz - sz * 0.5,
       maxZ: cz + sz * 0.5,
+      pedestrianSolid,
+    });
+  }
+
+  /**
+   * Registers a Y-axis rotated solid rectangular box (OBB) matching Three.js `rotation.y = yaw`
+   * convention (local X = (cosY, -sinY), local Z = (sinY, cosY)).
+   */
+  public addOrientedBox(
+    cx: number,
+    cy: number,
+    cz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    yaw: number,
+    pedestrianSolid = true
+  ) {
+    this.staticOrientedBoxes.push({
+      cx,
+      cz,
+      halfW: sx * 0.5,
+      halfD: sz * 0.5,
+      cosY: Math.cos(yaw),
+      sinY: Math.sin(yaw),
+      minY: cy - sy * 0.5,
+      maxY: cy + sy * 0.5,
       pedestrianSolid,
     });
   }
@@ -132,22 +235,13 @@ export class ParkCollisionWorld {
     // 2. Dap-ay Feast Hall (Central Plaza, (0, 0, -2))
     this.addBox(0, 3.8, -2.4, 10.4, 7.6, 6.6, true);
 
-    // 11 Dap-ay Courtyard Dining Tables (sized to protect table core while keeping seated diners at r = 1.12m clear)
-    const tables: [number, number][] = [
-      [-6.5, 4.0],
-      [-3.2, 4.3],
-      [3.2, 4.3],
-      [6.5, 4.0],
-      [-7.2, 7.2],
-      [-3.8, 7.6],
-      [3.8, 7.6],
-      [7.2, 7.2],
-      [-4.5, 10.2],
-      [0, 10.5],
-      [4.5, 10.2],
-    ];
-    for (const [tx, tz] of tables) {
-      this.addCylinder(tx, tz, 0.72, 0, 2.75, true);
+    // 11 Dap-ay Courtyard Dining Tables + 22 Wooden Dining Stools (solid to both walkers & player!)
+    for (const [tx, tz] of DAP_AY_TABLES) {
+      this.addCylinder(tx, tz, 0.82, 0, 2.75, true);
+    }
+    const stools = getDapAyStools();
+    for (let i = 0; i < stools.length; i++) {
+      this.addCylinder(stools[i].x, stools[i].z, 0.36, 0, 1.45, true);
     }
 
     // 3. Sunrise Hub Monumental Pavilion (0, 0, -24)
@@ -167,19 +261,21 @@ export class ParkCollisionWorld {
     this.addCylinder(-19.6, 42.0, 0.85, 0, 5.4, true);
     this.addBox(-22.0, 4.8, 42.0, 6.2, 1.4, 1.4, false);
 
-    // 7. Grounded Park Benches (8 benches)
-    const benches: [number, number][] = [
-      [-3.05, 25.5],
-      [3.05, 25.5],
-      [-3.05, 34.8],
-      [3.05, 34.8],
-      [-12.6, 5.2],
-      [12.2, -1.4],
-      [-11.4, -7.6],
-      [-3.1, -17.4],
-    ];
-    for (const [bx, bz] of benches) {
-      this.addCylinder(bx, bz, 0.82, 0, 1.15, false);
+    // 7. Grounded Park Benches (8 solid oriented timber benches + seated guest leg clearance!)
+    //    Bench mesh is 1.75m wide (local X) x 0.52m deep (local Z); seated knees project ~0.26m forward (+Z)
+    for (let i = 0; i < PARK_BENCHES.length; i++) {
+      const b = PARK_BENCHES[i];
+      const fwdShift = 0.08;
+      this.addOrientedBox(
+        b.x + Math.sin(b.yaw) * fwdShift,
+        0.65,
+        b.z + Math.cos(b.yaw) * fwdShift,
+        1.86,
+        1.3,
+        0.78,
+        b.yaw,
+        true
+      );
     }
 
     // 8. Tore ng Gintong Susi Drop Tower (16, 0, -34)
@@ -205,7 +301,7 @@ export class ParkCollisionWorld {
   }
 
   /**
-   * Resolves a 3D sphere against ground plane, static structures/cliffs,
+   * Resolves a 3D sphere against ground plane, static structures/cliffs/benches,
    * and (optionally) moving dynamic ride vehicles so the camera or objects
    * slide smoothly along solid surfaces and never pass through them like ghosts.
    */
@@ -246,7 +342,6 @@ export class ParkCollisionWorld {
             pos.y += (dy / d) * push;
             pos.z += (dz / d) * push;
           } else {
-            // Inside AABB: push out along nearest face
             const penL = pos.x - b.minX;
             const penR = b.maxX - pos.x;
             const penB = pos.y - b.minY;
@@ -264,6 +359,53 @@ export class ParkCollisionWorld {
         }
       }
 
+      // B2. Static Y-Rotated Oriented Boxes (benches, fences, carts, parked vehicles)
+      for (let i = 0; i < this.staticOrientedBoxes.length; i++) {
+        const ob = this.staticOrientedBoxes[i];
+        if (pos.y + radius <= ob.minY || pos.y - radius >= ob.maxY) continue;
+        const rx = pos.x - ob.cx;
+        const rz = pos.z - ob.cz;
+        // Transform into box local frame (Three.js Ry(yaw)^T)
+        const lx = rx * ob.cosY - rz * ob.sinY;
+        const lz = rx * ob.sinY + rz * ob.cosY;
+        const clx = Math.max(-ob.halfW, Math.min(lx, ob.halfW));
+        const clz = Math.max(-ob.halfD, Math.min(lz, ob.halfD));
+        const cy = Math.max(ob.minY, Math.min(pos.y, ob.maxY));
+
+        const dlx = lx - clx;
+        const dy = pos.y - cy;
+        const dlz = lz - clz;
+        const dSq = dlx * dlx + dy * dy + dlz * dlz;
+        if (dSq < radius * radius) {
+          hitAny = true;
+          let pushLx = 0;
+          let pushLy = 0;
+          let pushLz = 0;
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            const k = (radius - d) / d;
+            pushLx = dlx * k;
+            pushLy = dy * k;
+            pushLz = dlz * k;
+          } else {
+            const penX = ob.halfW - Math.abs(lx);
+            const penZ = ob.halfD - Math.abs(lz);
+            const penT = ob.maxY - pos.y;
+            if (penT <= penX && penT <= penZ) {
+              pushLy = penT + radius;
+            } else if (penX <= penZ) {
+              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius);
+            } else {
+              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius);
+            }
+          }
+          // Rotate local push back to world XZ (Three.js Ry(yaw))
+          pos.x += pushLx * ob.cosY + pushLz * ob.sinY;
+          pos.y += pushLy;
+          pos.z += -pushLx * ob.sinY + pushLz * ob.cosY;
+        }
+      }
+
       // C. Static Vertical Cylinders
       for (let i = 0; i < this.staticCylinders.length; i++) {
         const c = this.staticCylinders[i];
@@ -274,7 +416,6 @@ export class ParkCollisionWorld {
         const minD = c.radius + radius;
         if (distSq < minD * minD) {
           hitAny = true;
-          // If near the top cap, lift cleanly over the roof instead of snapping sideways
           const topPen = c.maxY + radius - pos.y;
           const dist = Math.sqrt(distSq);
           const radPen = minD - dist;
@@ -354,61 +495,122 @@ export class ParkCollisionWorld {
   }
 
   /**
-   * Fast horizontal (X, Z) solid-body projection for walking park guests
-   * and scurrying ground wildlife so they never pass through solid buildings,
-   * arch pillars, dining tables, ride foundations, or the deep lake.
+   * Fast 2-pass horizontal (X, Z) solid-body projection for walking park guests,
+   * the Walk Mode player, and ground wildlife so they never pass through solid
+   * buildings, benches, dining tables, wooden stools, ticket booths, fences,
+   * vehicles, arch pillars, ride foundations, or the deep lake.
    */
   public resolveAgent2D(pos: { x: number; z: number }, radius: number): boolean {
-    let hit = false;
+    let hitAny = false;
+    const rSq = radius * radius;
 
-    for (let i = 0; i < this.staticBoxes.length; i++) {
-      const b = this.staticBoxes[i];
-      if (!b.pedestrianSolid) continue;
-      if (b.minY > 1.6 || b.maxY < 0.2) continue;
+    for (let pass = 0; pass < 3; pass++) {
+      let hitPass = false;
 
-      const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
-      const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
-      const dx = pos.x - cx;
-      const dz = pos.z - cz;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < radius * radius) {
-        hit = true;
-        if (dSq > 1e-6) {
-          const d = Math.sqrt(dSq);
-          const push = (radius - d) / d;
-          pos.x += dx * push;
-          pos.z += dz * push;
-        } else {
-          const penL = pos.x - b.minX;
-          const penR = b.maxX - pos.x;
-          const penN = pos.z - b.minZ;
-          const penF = b.maxZ - pos.z;
-          const m = Math.min(penL, penR, penN, penF);
-          if (m === penL) pos.x = b.minX - radius;
-          else if (m === penR) pos.x = b.maxX + radius;
-          else if (m === penN) pos.z = b.minZ - radius;
-          else pos.z = b.maxZ + radius;
+      // 1. Axis-aligned static boxes
+      for (let i = 0; i < this.staticBoxes.length; i++) {
+        const b = this.staticBoxes[i];
+        if (!b.pedestrianSolid) continue;
+        if (b.minY > 1.6 || b.maxY < 0.2) continue;
+
+        const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
+        const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < rSq) {
+          hitPass = true;
+          hitAny = true;
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            const push = (radius - d) / d;
+            pos.x += dx * push;
+            pos.z += dz * push;
+          } else {
+            const penL = pos.x - b.minX;
+            const penR = b.maxX - pos.x;
+            const penN = pos.z - b.minZ;
+            const penF = b.maxZ - pos.z;
+            const m = Math.min(penL, penR, penN, penF);
+            if (m === penL) pos.x = b.minX - radius;
+            else if (m === penR) pos.x = b.maxX + radius;
+            else if (m === penN) pos.z = b.minZ - radius;
+            else pos.z = b.maxZ + radius;
+          }
         }
       }
-    }
 
-    for (let i = 0; i < this.staticCylinders.length; i++) {
-      const c = this.staticCylinders[i];
-      if (!c.pedestrianSolid) continue;
-      if (c.minY > 1.6 || c.maxY < 0.2) continue;
-      const dx = pos.x - c.x;
-      const dz = pos.z - c.z;
-      const dSq = dx * dx + dz * dz;
-      const minD = c.radius + radius;
-      if (dSq < minD * minD) {
-        hit = true;
-        const d = Math.sqrt(dSq) || 1e-4;
-        const push = (minD - d) / d;
-        pos.x += dx * push;
-        pos.z += dz * push;
+      // 2. Y-rotated oriented static boxes (benches, fences, food carts, parked vehicles)
+      for (let i = 0; i < this.staticOrientedBoxes.length; i++) {
+        const ob = this.staticOrientedBoxes[i];
+        if (!ob.pedestrianSolid) continue;
+        if (ob.minY > 1.6 || ob.maxY < 0.2) continue;
+
+        const rx = pos.x - ob.cx;
+        const rz = pos.z - ob.cz;
+        // Fast bounding-radius reject before trig transform
+        const maxExtent = ob.halfW + ob.halfD + radius;
+        if (rx > maxExtent || rx < -maxExtent || rz > maxExtent || rz < -maxExtent) continue;
+
+        const lx = rx * ob.cosY - rz * ob.sinY;
+        const lz = rx * ob.sinY + rz * ob.cosY;
+        const clx = Math.max(-ob.halfW, Math.min(lx, ob.halfW));
+        const clz = Math.max(-ob.halfD, Math.min(lz, ob.halfD));
+        const dlx = lx - clx;
+        const dlz = lz - clz;
+        const dSq = dlx * dlx + dlz * dlz;
+        if (dSq < rSq) {
+          hitPass = true;
+          hitAny = true;
+          let pushLx = 0;
+          let pushLz = 0;
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            const k = (radius - d) / d;
+            pushLx = dlx * k;
+            pushLz = dlz * k;
+          } else {
+            const penX = ob.halfW - Math.abs(lx);
+            const penZ = ob.halfD - Math.abs(lz);
+            if (penX <= penZ) {
+              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius);
+            } else {
+              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius);
+            }
+          }
+          pos.x += pushLx * ob.cosY + pushLz * ob.sinY;
+          pos.z += -pushLx * ob.sinY + pushLz * ob.cosY;
+        }
       }
+
+      // 3. Static vertical cylinders (tables, dining stools, pillars, trees, fountains, rides)
+      for (let i = 0; i < this.staticCylinders.length; i++) {
+        const c = this.staticCylinders[i];
+        if (!c.pedestrianSolid) continue;
+        if (c.minY > 1.6 || c.maxY < 0.2) continue;
+        const dx = pos.x - c.x;
+        const minD = c.radius + radius;
+        if (dx > minD || dx < -minD) continue;
+        const dz = pos.z - c.z;
+        if (dz > minD || dz < -minD) continue;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD) {
+          hitPass = true;
+          hitAny = true;
+          const d = Math.sqrt(dSq);
+          if (d > 1e-5) {
+            const push = (minD - d) / d;
+            pos.x += dx * push;
+            pos.z += dz * push;
+          } else {
+            pos.x += minD;
+          }
+        }
+      }
+
+      if (!hitPass) break;
     }
 
-    return hit;
+    return hitAny;
   }
 }

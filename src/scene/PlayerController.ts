@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { RideId } from '../data/parkData';
 import { ParkCollisionWorld } from './CollisionSystem';
+import {
+  createNeutralPlayerPose,
+  dampPlayerPose,
+  dampValue,
+  evaluatePlayerLocomotionPose,
+  PlayerPoseChannels,
+  shortestAngleDelta,
+} from './HumanAnimationKinematics';
+import { getDetailedHumanGeometries, getHumanContactShadowMaterial } from './RealisticHumanBuilder';
 import { markDynamicSubtree } from './SceneOptimizer';
 
 /* ============================================================================
@@ -145,7 +154,8 @@ export function stepPlayerPhysics(
   input: PlayerInputState,
   dt: number,
   groundHeight: number,
-  worldBound = 104
+  worldBound = 104,
+  speedMultiplier = 1
 ): PlayerStepEvents {
   const clampedDt = Math.min(Math.max(dt, 0), 0.05);
   let jumped = false;
@@ -182,7 +192,8 @@ export function stepPlayerPhysics(
     }
   }
 
-  const targetSpeed = state.isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
+  const clampedMult = Math.min(2.0, Math.max(0.5, speedMultiplier));
+  const targetSpeed = (state.isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED) * clampedMult;
   const targetVx = wx * targetSpeed;
   const targetVz = wz * targetSpeed;
 
@@ -328,151 +339,197 @@ export function findNearbyInteractable(x: number, z: number, maxRange = 10.5): N
 interface PlayerAvatarRig {
   root: THREE.Group;
   body: THREE.Group;
+  upperBody: THREE.Group;
   head: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftForearm: THREE.Group;
+  rightForearm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftCalf: THREE.Group;
+  rightCalf: THREE.Group;
   shadow: THREE.Mesh;
 }
 
-function createContactShadowTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-    g.addColorStop(0, 'rgba(4, 8, 20, 0.56)');
-    g.addColorStop(0.55, 'rgba(4, 8, 20, 0.25)');
-    g.addColorStop(1, 'rgba(4, 8, 20, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function buildPlayerAvatar(): PlayerAvatarRig {
+  const geo = getDetailedHumanGeometries();
   const root = new THREE.Group();
   root.name = 'PlayableParkExplorer';
 
   // Soft ground contact shadow disc
-  const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.55, 16),
-    new THREE.MeshBasicMaterial({
-      map: createContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.85,
-    })
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.03;
+  const shadow = new THREE.Mesh(geo.shadowDisc, getHumanContactShadowMaterial());
+  shadow.scale.set(1.18, 1, 1.18);
   root.add(shadow);
 
   const body = new THREE.Group();
   root.add(body);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe3b38c, roughness: 0.72 });
-  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x7a162b, roughness: 0.58 }); // Tandang Mythos maroon varsity jacket
-  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xe6be54, roughness: 0.28, metalness: 0.72 });
+  // Inner anatomical model rotated 180 deg so local +Z faces player forward (-Z)
+  const model = new THREE.Group();
+  model.rotation.y = Math.PI;
+  body.add(model);
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe3b18a, roughness: 0.68 });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x7a162b, roughness: 0.56 }); // Tandang Mythos maroon varsity jacket
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xe6be54, roughness: 0.3, metalness: 0.68 });
   const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf7eedc, roughness: 0.76 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e2c44, roughness: 0.82 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf3f5f8, roughness: 0.55 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1514, roughness: 0.86 });
-  const packMat = new THREE.MeshStandardMaterial({ color: 0x204d3a, roughness: 0.72 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e2c44, roughness: 0.8 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.52 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1c1513, roughness: 0.84 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x151218 });
+  const packMat = new THREE.MeshStandardMaterial({ color: 0x204d3a, roughness: 0.7 });
+  const strapMat = new THREE.MeshStandardMaterial({ color: 0x182620, roughness: 0.82 });
 
-  // Torso (layered cream tee + maroon jacket with gold piping & collar)
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.24), jacketMat);
-  torso.position.y = 1.06;
+  // Sculpted pelvis (anchored at hips) + Articulated Upper-Body Spine Pivot (y = 0.82)
+  const pelvis = new THREE.Mesh(geo.pelvis, pantsMat);
+  pelvis.position.set(0, 0.82, 0);
+  model.add(pelvis);
+
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0.82, 0);
+  model.add(upperBody);
+
+  const torso = new THREE.Mesh(geo.torso, jacketMat);
+  torso.position.set(0, 0, 0);
   torso.castShadow = true;
-  body.add(torso);
+  upperBody.add(torso);
 
-  const chestTee = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.48, 0.255), shirtMat);
-  chestTee.position.set(0, 1.06, -0.005);
-  body.add(chestTee);
+  // Inner cream shirt V-front & varsity collar trim
+  const chestTee = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.055, 0.44, 8), shirtMat);
+  chestTee.scale.set(1.0, 1.0, 0.42);
+  chestTee.position.set(0, 0.27, 0.098);
+  upperBody.add(chestTee);
 
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.26), goldTrimMat);
-  collar.position.set(0, 1.35, 0);
-  body.add(collar);
+  const collar = new THREE.Mesh(geo.collar, goldTrimMat);
+  collar.position.set(0, 0.535, 0.002);
+  upperBody.add(collar);
 
-  // Explorer Daypack on back (+Z is rear because character faces -Z!)
-  const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.16), packMat);
-  backpack.position.set(0, 1.08, 0.19);
+  // Contoured rounded Explorer Daypack on back (-Z in model space = rear of player)
+  const backpack = new THREE.Mesh(geo.backpack, packMat);
+  backpack.position.set(0, 0.3, -0.175);
+  backpack.scale.set(0.95, 0.96, 0.92);
   backpack.castShadow = true;
-  body.add(backpack);
+  upperBody.add(backpack);
 
-  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.18), goldTrimMat);
-  packFlap.position.set(0, 1.24, 0.19);
-  body.add(packFlap);
+  const packClasp = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), goldTrimMat);
+  packClasp.scale.set(1.8, 0.7, 0.6);
+  packClasp.position.set(0, 0.36, -0.27);
+  upperBody.add(packClasp);
 
-  // Articulated Head + Explorer Cap facing -Z
+  for (const sx of [-0.11, 0.11]) {
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.016, 5, 12, Math.PI * 1.12), strapMat);
+    strap.rotation.y = Math.PI / 2;
+    strap.rotation.z = -0.35;
+    strap.position.set(sx, 0.35, -0.02);
+    upperBody.add(strap);
+  }
+
+  // Sculpted Anatomical Head + Hair + Curved Maroon & Gold Park Explorer Cap
   const head = new THREE.Group();
-  head.position.set(0, 1.44, 0);
-  body.add(head);
+  head.position.set(0, 0.715, 0.006);
+  upperBody.add(head);
 
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 10), skinMat);
-  skull.position.y = 0.12;
+  const skull = new THREE.Mesh(geo.head, skinMat);
   skull.castShadow = true;
   head.add(skull);
 
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.162, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
-  hair.position.set(0, 0.14, 0.02);
+  const hair = new THREE.Mesh(geo.hairShort, hairMat);
   head.add(hair);
 
-  // Maroon & Gold Park Explorer Cap
-  const capCrown = new THREE.Mesh(new THREE.SphereGeometry(0.168, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), jacketMat);
-  capCrown.position.y = 0.15;
+  // Subtle expressive eyes & brows
+  const eyeGeo = new THREE.SphereGeometry(0.013, 6, 5);
+  for (const sx of [-0.036, 0.036]) {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(sx, 0.014, 0.098);
+    head.add(eye);
+  }
+
+  const capCrown = new THREE.Mesh(geo.capCrown, jacketMat);
+  capCrown.position.set(0, 0.022, -0.004);
   head.add(capCrown);
 
-  const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.16), goldTrimMat);
-  capBrim.position.set(0, 0.17, -0.15);
-  capBrim.rotation.x = 0.12;
-  head.add(capBrim);
+  const capVisor = new THREE.Mesh(geo.capVisor, goldTrimMat);
+  capVisor.position.set(0, 0.025, 0.064);
+  head.add(capVisor);
 
-  // Articulated Arms
+  // Articulated 2-Segment Arms (Shoulder -> Upper Arm -> Elbow -> Forearm + Hand)
   const mkArm = (side: -1 | 1) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.28, 1.29, 0);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.36, 8), jacketMat);
-    sleeve.position.y = -0.18;
-    sleeve.castShadow = true;
-    pivot.add(sleeve);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 8), goldTrimMat);
-    cuff.position.y = -0.36;
-    pivot.add(cuff);
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, 0.22, 8), skinMat);
-    forearm.position.y = -0.47;
-    pivot.add(forearm);
-    body.add(pivot);
-    return pivot;
-  };
-  const leftArm = mkArm(-1);
-  const rightArm = mkArm(1);
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.196, 0.465, 0);
 
-  // Articulated Legs + Sneakers
-  const mkLeg = (side: -1 | 1) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.115, 0.78, 0);
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.66, 8), pantsMat);
-    thigh.position.y = -0.34;
-    thigh.castShadow = true;
-    pivot.add(thigh);
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.25), shoeMat);
-    shoe.position.set(0, -0.72, -0.04);
-    pivot.add(shoe);
-    body.add(pivot);
-    return pivot;
+    const upper = new THREE.Mesh(geo.upperArm, jacketMat);
+    upper.castShadow = true;
+    shoulder.add(upper);
+
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.01, 5, 10), goldTrimMat);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.258;
+    shoulder.add(cuff);
+
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.268, 0);
+    elbow.rotation.x = -0.18;
+
+    const forearm = new THREE.Mesh(geo.forearm, skinMat);
+    elbow.add(forearm);
+
+    const hand = new THREE.Mesh(geo.hand, skinMat);
+    hand.position.set(0, -0.275, 0.008);
+    elbow.add(hand);
+
+    shoulder.add(elbow);
+    upperBody.add(shoulder);
+    return { shoulder, elbow };
   };
-  const leftLeg = mkLeg(-1);
-  const rightLeg = mkLeg(1);
+  const leftArmRig = mkArm(-1);
+  const rightArmRig = mkArm(1);
+
+  // Articulated 2-Segment Legs (Hip -> Thigh -> Knee -> Calf + Sculpted Sneaker)
+  const mkLeg = (side: -1 | 1) => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.105, 0.805, 0);
+
+    const thigh = new THREE.Mesh(geo.thigh, pantsMat);
+    thigh.castShadow = true;
+    hip.add(thigh);
+
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.405, 0);
+
+    const calf = new THREE.Mesh(geo.calf, pantsMat);
+    calf.castShadow = true;
+    knee.add(calf);
+
+    const shoe = new THREE.Mesh(geo.shoe, shoeMat);
+    shoe.position.set(0, -0.365, 0.032);
+    knee.add(shoe);
+
+    hip.add(knee);
+    model.add(hip);
+    return { hip, knee };
+  };
+  const leftLegRig = mkLeg(-1);
+  const rightLegRig = mkLeg(1);
 
   markDynamicSubtree(root);
   root.visible = false;
 
-  return { root, body, head, leftArm, rightArm, leftLeg, rightLeg, shadow };
+  return {
+    root,
+    body,
+    upperBody,
+    head,
+    leftArm: leftArmRig.shoulder,
+    rightArm: rightArmRig.shoulder,
+    leftForearm: leftArmRig.elbow,
+    rightForearm: rightArmRig.elbow,
+    leftLeg: leftLegRig.hip,
+    rightLeg: rightLegRig.hip,
+    leftCalf: leftLegRig.knee,
+    rightCalf: rightLegRig.knee,
+    shadow,
+  };
 }
 
 export interface PlayerControllerCallbacks {
@@ -508,6 +565,12 @@ export class PlayerWalkController {
   private desiredCamLook = new THREE.Vector3();
   private hudAccum = 0;
   private currentNearby: NearbyInteractable | null = null;
+  private animElapsed = 0;
+  private landingCrouch = 0;
+  private prevBodyYaw = 0;
+  private smoothTurnRate = 0;
+  private curPose: PlayerPoseChannels = createNeutralPlayerPose();
+  private targetPose: PlayerPoseChannels = createNeutralPlayerPose();
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -587,6 +650,17 @@ export class PlayerWalkController {
     this.pushHudSnapshot();
   }
 
+  private speedMultiplier = 1;
+  private walkFov = 60;
+
+  public setSpeedMultiplier(multiplier: number) {
+    this.speedMultiplier = Math.min(2.0, Math.max(0.5, multiplier));
+  }
+
+  public setWalkFov(fov: number) {
+    this.walkFov = Math.min(86, Math.max(46, fov));
+  }
+
   public setActive(enabled: boolean, camera?: THREE.PerspectiveCamera, spawnAt?: { x: number; z: number; yaw?: number }) {
     this.active = enabled;
     this.clearInputs();
@@ -603,7 +677,7 @@ export class PlayerWalkController {
       this.avatar.body.rotation.y = this.state.bodyYaw;
 
       if (camera) {
-        camera.fov = 60;
+        camera.fov = this.walkFov;
         camera.updateProjectionMatrix();
         this.computeCameraTargets(this.smoothCamPos, this.smoothCamLook);
         camera.position.copy(this.smoothCamPos);
@@ -798,23 +872,64 @@ export class PlayerWalkController {
     const jumpJustPressed = this.jumpQueued;
     this.jumpQueued = false;
 
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+    const preX = this.state.x;
+    const preZ = this.state.z;
+    const preGaitDist = this.state.gaitDist;
+    const preStepAccum = this.state.stepDistAccum;
+
     const groundH = Math.max(0, this.groundY(this.state.x, this.state.z));
     const events = stepPlayerPhysics(
       this.state,
       { forward, strafe, turnKey, sprint, jumpHeld, jumpJustPressed },
       dt,
-      groundH
+      groundH,
+      104,
+      this.speedMultiplier
     );
 
-    // Solid-body collision against buildings, arch pillars, ticket booths, fountains & ride bases
-    this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS);
+    // Solid-body collision against buildings, benches, stools, tables, ticket booths, fountains & ride bases
+    const hitObstacle = this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS);
 
     // Keep player out of deep lagoon water (walk safely up to shoreline/boardwalk)
+    let hitLake = false;
     const lakeDist = Math.hypot((this.state.x + 36) / 13.4, (this.state.z - 18) / 8.4);
     if (lakeDist < 1.0 && this.state.y < 0.25) {
       const push = 1.0 / Math.max(0.05, lakeDist);
       this.state.x = -36 + (this.state.x + 36) * push;
       this.state.z = 18 + (this.state.z - 18) * push;
+      hitLake = true;
+    }
+
+    // Reconcile velocity, gait phase, and footsteps with post-collision displacement (prevents running in place into walls/benches!)
+    const actualDx = this.state.x - preX;
+    const actualDz = this.state.z - preZ;
+    const actualDisp = Math.hypot(actualDx, actualDz);
+    const actualSpeed = actualDisp / safeDt;
+    const expectedDisp = events.speed * safeDt;
+    let playFootstep = events.footstep;
+
+    if ((hitObstacle || hitLake) && expectedDisp > 1e-4 && actualDisp < expectedDisp * 0.88) {
+      this.state.vx = actualDx / safeDt;
+      this.state.vz = actualDz / safeDt;
+      if (this.state.grounded) {
+        if (actualSpeed > 0.45) {
+          this.state.gaitDist = preGaitDist + actualDisp;
+          const strideLen = this.state.isSprinting ? 2.25 : 1.72;
+          const nextAccum = preStepAccum + actualDisp;
+          if (nextAccum >= strideLen) {
+            this.state.stepDistAccum = nextAccum - strideLen;
+            playFootstep = true;
+          } else {
+            this.state.stepDistAccum = nextAccum;
+            playFootstep = false;
+          }
+        } else {
+          this.state.gaitDist = preGaitDist;
+          this.state.stepDistAccum = 0;
+          playFootstep = false;
+        }
+      }
     }
 
     // Re-evaluate ground after collision push
@@ -825,35 +940,72 @@ export class PlayerWalkController {
       this.state.grounded = true;
     }
 
-    // Procedural sound cues
-    if (events.jumped) this.cb.onJump();
-    if (events.landed) this.cb.onLand();
-    if (events.footstep) this.cb.onFootstep(this.state.isSprinting);
+    // Procedural sound cues & anatomical landing crouch impulse
+    if (events.jumped) {
+      this.cb.onJump();
+      this.landingCrouch = 0;
+    }
+    if (events.landed) {
+      this.cb.onLand();
+      this.landingCrouch = 1.0;
+    }
+    if (playFootstep) this.cb.onFootstep(this.state.isSprinting);
 
-    // Animate 3D Explorer Avatar (gait synced to actual ground distance!)
+    // Animate 3D Explorer Avatar with natural damped everyday biomechanics
+    this.animElapsed += safeDt;
+    this.landingCrouch = dampValue(this.landingCrouch, 0, 9.5, safeDt);
+
+    const rawTurnRate = shortestAngleDelta(this.prevBodyYaw, this.state.bodyYaw) / safeDt;
+    this.prevBodyYaw = this.state.bodyYaw;
+    this.smoothTurnRate = dampValue(this.smoothTurnRate, rawTurnRate, 10.0, safeDt);
+
+    const headLookYaw = shortestAngleDelta(this.state.bodyYaw, this.state.yaw);
+
+    evaluatePlayerLocomotionPose(this.targetPose, {
+      elapsed: this.animElapsed,
+      gaitDist: this.state.gaitDist,
+      speed: hitObstacle || hitLake ? Math.min(events.speed, actualSpeed) : events.speed,
+      walkSpeed: PLAYER_WALK_SPEED,
+      sprintSpeed: PLAYER_SPRINT_SPEED,
+      vy: this.state.vy,
+      grounded: this.state.grounded,
+      isSprinting: this.state.isSprinting && actualSpeed > PLAYER_WALK_SPEED * 0.9,
+      landingCrouch: this.landingCrouch,
+      turnRate: this.smoothTurnRate,
+      cameraPitch: this.state.pitch,
+      headLookYaw,
+    });
+    dampPlayerPose(this.curPose, this.targetPose, safeDt, this.state.grounded);
+
     this.avatar.root.visible = this.cameraMode === 'third';
     this.avatar.root.position.set(this.state.x, this.state.y, this.state.z);
     this.avatar.body.rotation.y = this.state.bodyYaw;
+    this.avatar.body.scale.set(1, 1, 1);
+    this.avatar.body.position.y = this.curPose.pelvisY;
 
-    const invSq = 1 / Math.sqrt(Math.max(0.65, this.state.squashY));
-    this.avatar.body.scale.set(invSq, this.state.squashY, invSq);
+    this.avatar.upperBody.rotation.set(
+      this.curPose.spinePitch,
+      this.curPose.spineYaw,
+      this.curPose.spineRoll,
+      'YXZ'
+    );
+    this.avatar.head.rotation.set(this.curPose.headPitch, this.curPose.headYaw, 0, 'YXZ');
 
-    const speedNorm = Math.min(1, events.speed / PLAYER_SPRINT_SPEED);
-    const swing = this.state.grounded ? Math.sin(this.state.gaitDist * 3.4) * (0.28 + speedNorm * 0.58) : 0.35;
-    const bounce = this.state.grounded ? Math.abs(Math.sin(this.state.gaitDist * 3.4)) * (0.035 + speedNorm * 0.055) : 0;
+    this.avatar.leftLeg.rotation.x = this.curPose.leftHipX;
+    this.avatar.rightLeg.rotation.x = this.curPose.rightHipX;
+    this.avatar.leftCalf.rotation.x = this.curPose.leftKneeX;
+    this.avatar.rightCalf.rotation.x = this.curPose.rightKneeX;
 
-    this.avatar.body.position.y = bounce;
-    this.avatar.leftLeg.rotation.x = swing;
-    this.avatar.rightLeg.rotation.x = -swing;
-    this.avatar.leftArm.rotation.x = -swing * 0.85;
-    this.avatar.rightArm.rotation.x = swing * 0.85;
-    this.avatar.head.rotation.x = this.state.pitch * 0.35;
+    this.avatar.leftArm.rotation.set(this.curPose.leftShoulderX, 0, this.curPose.leftShoulderZ);
+    this.avatar.rightArm.rotation.set(this.curPose.rightShoulderX, 0, this.curPose.rightShoulderZ);
+    this.avatar.leftForearm.rotation.x = this.curPose.leftElbowX;
+    this.avatar.rightForearm.rotation.x = this.curPose.rightElbowX;
 
     // Ground contact shadow stays anchored cleanly on terrain even while jumping
     const airHeight = Math.max(0, this.state.y - postGround);
-    this.avatar.shadow.position.y = -airHeight + 0.03;
-    const shScale = Math.max(0.45, 1 - airHeight * 0.22);
-    this.avatar.shadow.scale.set(shScale, shScale, 1);
+    this.avatar.shadow.position.y = -airHeight;
+    const shScale = Math.max(0.45, 1.18 - airHeight * 0.22);
+    this.avatar.shadow.scale.set(shScale, 1, shScale);
 
     // Smooth camera follow
     this.computeCameraTargets(this.desiredCamPos, this.desiredCamLook);

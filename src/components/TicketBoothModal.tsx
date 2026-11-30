@@ -73,27 +73,25 @@ export function TicketBoothModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="takilya-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/78"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070A16]/76"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-gold/45 bg-[#180a0e] text-amber-50 shadow-2xl overflow-hidden">
+      <div className="panel-surface w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl text-[#FAF3E3] overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-gold/25 flex items-start justify-between gap-4 bg-[#220d13]">
+        <div className="px-5 py-4 border-b border-[#D4AF37]/20 flex items-start justify-between gap-4 bg-[#1E0E1A]/90">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-gold-bright/90">
+            <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#D4AF37]">
               <span>Main Approach Plaza</span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true">/</span>
               <span>Windows 1 &amp; 2</span>
-              <span aria-hidden="true">·</span>
-              <span>Brass Turnstiles Open</span>
             </div>
             <h2
               id="takilya-modal-title"
-              className="font-myth text-lg sm:text-2xl font-bold gold-text mt-1 text-balance"
+              className="font-myth text-lg sm:text-xl font-semibold text-[#FAF3E3] mt-0.5 text-balance"
             >
-              Takilya ng San Pedro · Park Ticket Counter
+              Takilya ng San Pedro · Ticket Counter
             </h2>
           </div>
 
@@ -101,7 +99,7 @@ export function TicketBoothModal({
             <button
               type="button"
               onClick={onInspectBooth}
-              className="hidden sm:inline-flex px-3 py-2 rounded-lg border border-gold/35 bg-[#2d1219] hover:bg-maroon-light text-xs font-semibold text-gold-bright transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center px-3 h-9 rounded-lg border border-[#D4AF37]/28 bg-[#2A1320] hover:bg-[#4A1426] text-xs font-medium text-[#FAF3E3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               View 3D Plaza
             </button>
@@ -109,15 +107,9 @@ export function TicketBoothModal({
               type="button"
               onClick={onClose}
               aria-label="Close ticket counter"
-              className="w-9 h-9 rounded-lg border border-gold/35 bg-[#2d1219] hover:bg-maroon-light text-gold-bright flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-lg border border-[#D4AF37]/28 bg-[#2A1320] hover:bg-[#4A1426] text-[#C6B7A9] hover:text-[#F2D28B] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
-              <svg
-                className="w-4 h-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-              >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
@@ -125,27 +117,26 @@ export function TicketBoothModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto guide-scroll p-5 space-y-5">
           {showReceipt && activePass ? (
             <div className="space-y-5">
-              {/* Gilded Official Issued Park Pass Stub */}
-              <div className="rounded-xl border border-gold/60 bg-[#220e14] p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gold/25 pb-4">
+              <div className="rounded-xl border border-[#D4AF37]/48 bg-[#24111D] p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#D4AF37]/18 pb-4">
                   <div>
-                    <p className="text-xs font-semibold text-emerald-300">
+                    <p className="text-xs font-medium text-emerald-300">
                       Turnstile Gate Unlocked · Admitted
                     </p>
-                    <h3 className="font-myth text-xl font-bold gold-text mt-0.5">
+                    <h3 className="font-myth text-xl font-semibold text-[#FAF3E3] mt-0.5">
                       {activePass.tierName}
                     </h3>
-                    <p className="text-xs text-amber-100/75 mt-1">
+                    <p className="text-xs text-[#C6B7A9] mt-1">
                       Present this pass at any of the 4 brass turnstiles before Tarangkahan ng San
                       Pedro.
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="block text-[11px] text-amber-100/65">Pass Serial</span>
-                    <span className="font-mono text-base font-bold text-gold-bright tabular-nums">
+                    <span className="block text-[11px] text-[#C6B7A9]">Pass Serial</span>
+                    <span className="font-mono text-base font-semibold text-[#F2D28B] tabular-nums">
                       {activePass.serial}
                     </span>
                   </div>
@@ -153,26 +144,26 @@ export function TicketBoothModal({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                   <div>
-                    <span className="block text-amber-100/60">Guests Admitted</span>
-                    <span className="mt-0.5 block font-semibold text-amber-50 tabular-nums">
+                    <span className="block text-[#C6B7A9]">Guests Admitted</span>
+                    <span className="mt-0.5 block font-semibold text-[#FAF3E3] tabular-nums">
                       {activePass.totalGuests} {activePass.totalGuests === 1 ? 'Guest' : 'Guests'}
                     </span>
                   </div>
                   <div>
-                    <span className="block text-amber-100/60">Amount Paid</span>
-                    <span className="mt-0.5 block font-semibold text-gold-bright tabular-nums">
+                    <span className="block text-[#C6B7A9]">Amount Paid</span>
+                    <span className="mt-0.5 block font-semibold text-[#F2D28B] tabular-nums">
                       {formatPhp(activePass.totalPhp)}
                     </span>
                   </div>
                   <div>
-                    <span className="block text-amber-100/60">Payment Method</span>
-                    <span className="mt-0.5 block font-semibold text-amber-50">
+                    <span className="block text-[#C6B7A9]">Payment Method</span>
+                    <span className="mt-0.5 block font-semibold text-[#FAF3E3]">
                       {activePass.paymentLabel}
                     </span>
                   </div>
                   <div>
-                    <span className="block text-amber-100/60">Issued At</span>
-                    <span className="mt-0.5 block font-semibold text-amber-50 tabular-nums">
+                    <span className="block text-[#C6B7A9]">Issued At</span>
+                    <span className="mt-0.5 block font-semibold text-[#FAF3E3] tabular-nums">
                       {activePass.issuedAt}
                     </span>
                   </div>
@@ -183,14 +174,14 @@ export function TicketBoothModal({
                 <button
                   type="button"
                   onClick={() => setJustIssued(false)}
-                  className="px-4 py-2.5 rounded-lg border border-gold/35 bg-[#251016] hover:bg-maroon-light text-xs font-semibold text-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 h-10 rounded-lg border border-[#D4AF37]/28 bg-[#24111D] hover:bg-[#3A1627] text-xs font-medium text-[#FAF3E3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Buy Another Pass
                 </button>
                 <button
                   type="button"
                   onClick={onEnterPark}
-                  className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-gold-bright via-gold to-[#B98D26] text-maroon-deep text-xs sm:text-sm font-bold hover:brightness-110 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-5 h-10 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Walk Through Turnstiles &amp; Enter Park
                 </button>
@@ -198,17 +189,16 @@ export function TicketBoothModal({
             </div>
           ) : (
             <>
-              {/* Active Pass Banner if Returning Visitor */}
               {activePass && (
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-emerald-400/35 bg-[#12261e] text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-emerald-400/35 bg-[#12261E] text-xs">
                   <div className="text-emerald-100">
                     <span className="font-semibold text-emerald-300">Active Pass Ready</span>
-                    <span className="mx-2 text-emerald-300/60" aria-hidden="true">
-                      ·
+                    <span className="mx-2 text-emerald-300/50" aria-hidden="true">
+                      /
                     </span>
                     <span className="font-mono tabular-nums">{activePass.serial}</span>
-                    <span className="mx-2 text-emerald-300/60" aria-hidden="true">
-                      ·
+                    <span className="mx-2 text-emerald-300/50" aria-hidden="true">
+                      /
                     </span>
                     <span>
                       {activePass.tierName} ({activePass.totalGuests}{' '}
@@ -218,7 +208,7 @@ export function TicketBoothModal({
                   <button
                     type="button"
                     onClick={onEnterPark}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-300/45 text-emerald-100 font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-3 h-8 rounded-lg bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-300/40 text-emerald-100 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Enter Gate Now
                   </button>
@@ -228,8 +218,10 @@ export function TicketBoothModal({
               {/* Step 1: Pass Tier Selection */}
               <div className="space-y-2.5">
                 <div className="flex items-baseline justify-between">
-                  <h3 className="text-sm font-semibold text-amber-50">1. Choose Park Pass</h3>
-                  <span className="text-xs text-amber-100/65">All prices in Philippine Peso</span>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C6B7A9]">
+                    1. Choose Park Pass
+                  </h3>
+                  <span className="text-xs text-[#C6B7A9]">Prices in Philippine Peso</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -243,34 +235,34 @@ export function TicketBoothModal({
                         onClick={() => setSelectedTierId(tier.id)}
                         className={`text-left p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 cursor-pointer ${
                           active
-                            ? 'border-gold bg-[#2a1017] text-amber-50'
-                            : 'border-gold/20 bg-[#1e0c11] text-amber-100/80 hover:border-gold/45'
+                            ? 'border-[#D4AF37] bg-[#3B1424] text-[#FAF3E3]'
+                            : 'border-[#D4AF37]/20 bg-[#24111D] text-[#C6B7A9] hover:border-[#D4AF37]/42'
                         }`}
                       >
                         <div>
-                          <span className="block font-myth text-sm font-bold text-gold-bright leading-snug">
+                          <span className="block font-myth text-sm font-semibold text-[#FAF3E3] leading-snug">
                             {tier.name}
                           </span>
-                          <p className="text-xs text-amber-100/75 mt-1 leading-relaxed">
+                          <p className="text-xs text-[#C6B7A9] mt-1 leading-relaxed">
                             {tier.subtitle}
                           </p>
                         </div>
 
-                        <div className="pt-2.5 border-t border-gold/15 flex items-baseline justify-between gap-2">
-                          <span className="text-lg font-bold text-gold-bright tabular-nums">
+                        <div className="pt-2.5 border-t border-[#D4AF37]/18 flex items-baseline justify-between gap-2">
+                          <span className="font-mono text-base font-semibold text-[#F2D28B] tabular-nums">
                             {formatPhp(tier.pricePhp)}
                           </span>
-                          <span className="text-[11px] text-amber-100/65">{tier.unitLabel}</span>
+                          <span className="text-[11px] text-[#C6B7A9]">{tier.unitLabel}</span>
                         </div>
                       </button>
                     );
                   })}
                 </div>
 
-                <ul className="pt-1 space-y-1 text-xs text-amber-100/80">
+                <ul className="pt-1 space-y-1 text-xs text-[#C6B7A9]">
                   {selectedTier.perks.map((perk) => (
                     <li key={perk} className="flex items-start gap-2">
-                      <span className="text-gold-bright font-bold" aria-hidden="true">
+                      <span className="text-[#D4AF37]" aria-hidden="true">
                         —
                       </span>
                       <span>{perk}</span>
@@ -279,22 +271,22 @@ export function TicketBoothModal({
                 </ul>
               </div>
 
-              {/* Step 2: Quantity & Payment Method */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-gold/15">
+              {/* Step 2 & 3: Quantity & Payment */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#D4AF37]/18">
                 <div className="space-y-2">
-                  <label className="block text-sm font-semibold text-amber-50">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#C6B7A9]">
                     2. Quantity ({selectedTier.guestsPerUnit > 1 ? 'Bundles' : 'Guests'})
                   </label>
-                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-gold/25 bg-[#1e0c11]">
-                    <div className="text-xs text-amber-100/80">
-                      <span className="font-semibold text-amber-50 tabular-nums">
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[#D4AF37]/20 bg-[#24111D]">
+                    <div className="text-xs text-[#C6B7A9]">
+                      <span className="font-semibold text-[#FAF3E3] tabular-nums">
                         {totalGuests} {totalGuests === 1 ? 'Guest' : 'Guests'}
                       </span>
-                      <span className="mx-1.5 text-amber-100/50" aria-hidden="true">
+                      <span className="mx-1.5 text-[#D4AF37]/40" aria-hidden="true">
                         ·
                       </span>
-                      <span className="tabular-nums">
-                        {quantity} × {formatPhp(selectedTier.pricePhp)}
+                      <span className="font-mono tabular-nums">
+                        {quantity} &times; {formatPhp(selectedTier.pricePhp)}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -303,11 +295,11 @@ export function TicketBoothModal({
                         aria-label="Decrease quantity"
                         disabled={quantity <= 1}
                         onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                        className="w-8 h-8 rounded-lg border border-gold/35 bg-[#2a1017] hover:bg-maroon-light disabled:opacity-40 text-gold-bright font-bold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        className="w-8 h-8 rounded-lg border border-[#D4AF37]/28 bg-[#341525] hover:bg-[#4A1426] disabled:opacity-35 text-[#F2D28B] font-semibold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                       >
-                        −
+                        &minus;
                       </button>
-                      <span className="w-7 text-center text-sm font-bold text-amber-50 tabular-nums">
+                      <span className="w-7 text-center font-mono text-sm font-semibold text-[#FAF3E3] tabular-nums">
                         {quantity}
                       </span>
                       <button
@@ -315,7 +307,7 @@ export function TicketBoothModal({
                         aria-label="Increase quantity"
                         disabled={quantity >= 6}
                         onClick={() => setQuantity((q) => Math.min(6, q + 1))}
-                        className="w-8 h-8 rounded-lg border border-gold/35 bg-[#2a1017] hover:bg-maroon-light disabled:opacity-40 text-gold-bright font-bold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        className="w-8 h-8 rounded-lg border border-[#D4AF37]/28 bg-[#341525] hover:bg-[#4A1426] disabled:opacity-35 text-[#F2D28B] font-semibold text-sm flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                       >
                         +
                       </button>
@@ -324,7 +316,7 @@ export function TicketBoothModal({
                 </div>
 
                 <div className="space-y-2">
-                  <span className="block text-sm font-semibold text-amber-50">
+                  <span className="block text-xs font-semibold uppercase tracking-wider text-[#C6B7A9]">
                     3. Payment Method
                   </span>
                   <div
@@ -341,10 +333,10 @@ export function TicketBoothModal({
                           role="radio"
                           aria-checked={active}
                           onClick={() => setPaymentId(pm.id)}
-                          className={`px-2.5 py-2.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          className={`px-2.5 h-10 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             active
-                              ? 'bg-maroon-light text-gold-bright border-gold/70'
-                              : 'bg-[#1e0c11] text-amber-100/75 border-gold/20 hover:border-gold/45 hover:text-gold-bright'
+                              ? 'bg-[#4A1426] text-[#F2D28B] border-[#D4AF37]/55'
+                              : 'bg-[#24111D] text-[#C6B7A9] border-[#D4AF37]/20 hover:text-[#FAF3E3]'
                           }`}
                         >
                           {pm.label}
@@ -352,7 +344,7 @@ export function TicketBoothModal({
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-amber-100/65">{selectedPayment.detail}</p>
+                  <p className="text-[11px] text-[#C6B7A9]">{selectedPayment.detail}</p>
                 </div>
               </div>
             </>
@@ -361,13 +353,13 @@ export function TicketBoothModal({
 
         {/* Footer Checkout Action Bar */}
         {!showReceipt && (
-          <div className="px-5 py-4 border-t border-gold/25 bg-[#220d13] flex flex-wrap items-center justify-between gap-3">
+          <div className="px-5 py-4 border-t border-[#D4AF37]/20 bg-[#1E0E1A]/90 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="block text-[11px] text-amber-100/65">
+              <span className="block text-[11px] text-[#C6B7A9]">
                 Total Due · {totalGuests} {totalGuests === 1 ? 'Guest' : 'Guests'} ·{' '}
                 {selectedPayment.label}
               </span>
-              <span className="font-myth text-xl font-bold text-gold-bright tabular-nums">
+              <span className="font-mono text-xl font-semibold text-[#F2D28B] tabular-nums">
                 {formatPhp(totalPhp)}
               </span>
             </div>
@@ -375,7 +367,7 @@ export function TicketBoothModal({
             <button
               type="button"
               onClick={handlePayAndIssue}
-              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-gold-bright via-gold to-[#B98D26] text-maroon-deep text-xs sm:text-sm font-bold hover:brightness-110 active:scale-[0.98] transition whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-5 h-10 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Pay {formatPhp(totalPhp)} &amp; Issue Pass
             </button>

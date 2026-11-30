@@ -11,10 +11,29 @@ export function markDynamicSubtree(obj: THREE.Object3D | null | undefined) {
   obj.userData.noBatch = true;
 }
 
+/**
+ * Marks a static Eco-toggleable detail mesh or glow sprite so it still gets merged
+ * into a dedicated `detailBatchRoot` (cutting hundreds of draw calls down to ~10!)
+ * while remaining instantaneously toggleable via `detailBatchRoot.visible = !eco`.
+ */
+export function markEcoDetail(obj: THREE.Object3D | null | undefined) {
+  if (!obj) return;
+  obj.userData.ecoDetail = true;
+}
+
 function hasDynamicAncestor(obj: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
   while (cur) {
     if (cur.userData && cur.userData.noBatch) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function hasEcoDetailAncestor(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.userData && cur.userData.ecoDetail) return true;
     cur = cur.parent;
   }
   return false;
@@ -53,6 +72,9 @@ function getDedupeMaterialKey(mat: THREE.Material): string | null {
       mat.roughness.toFixed(2),
       mat.metalness.toFixed(2),
       mat.bumpScale.toFixed(3),
+      `${mat.normalScale.x.toFixed(2)},${mat.normalScale.y.toFixed(2)}`,
+      mat.envMapIntensity.toFixed(2),
+      mat.alphaTest.toFixed(2),
       mat.flatShading ? 1 : 0,
       mat.vertexColors ? 1 : 0,
       mat.side,
@@ -63,6 +85,32 @@ function getDedupeMaterialKey(mat: THREE.Material): string | null {
       mat.normalMap?.uuid ?? '',
       mat.roughnessMap?.uuid ?? '',
       mat.emissiveMap?.uuid ?? '',
+    ].join('|');
+  }
+
+  if (mat instanceof THREE.MeshPhysicalMaterial) {
+    if (mat.alphaMap || mat.envMap || mat.wireframe || mat.aoMap || mat.metalnessMap || mat.transmission > 0) {
+      return null;
+    }
+    return [
+      'phys',
+      mat.color.getHexString(),
+      mat.emissive.getHexString(),
+      mat.emissiveIntensity.toFixed(2),
+      mat.roughness.toFixed(2),
+      mat.metalness.toFixed(2),
+      mat.clearcoat.toFixed(2),
+      mat.clearcoatRoughness.toFixed(2),
+      mat.reflectivity.toFixed(2),
+      mat.envMapIntensity.toFixed(2),
+      mat.alphaTest.toFixed(2),
+      mat.vertexColors ? 1 : 0,
+      mat.side,
+      mat.fog ? 1 : 0,
+      mat.map?.uuid ?? '',
+      mat.bumpMap?.uuid ?? '',
+      mat.normalMap?.uuid ?? '',
+      mat.roughnessMap?.uuid ?? '',
     ].join('|');
   }
 
@@ -151,6 +199,7 @@ export interface BatchStats {
   createdBatches: number;
   frozenStaticNodes: number;
   dedupedMaterials: number;
+  detailBatchRoot: THREE.Group;
 }
 
 /**
@@ -193,7 +242,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     }
   });
 
-  // Collect eligible static meshes grouped by (material + shadow + vertexColor + renderOrder)
+  // Collect eligible static meshes grouped by (material + shadow + vertexColor + renderOrder + ecoDetail)
   const buckets = new Map<
     string,
     {
@@ -202,6 +251,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
       receiveShadow: boolean;
       renderOrder: number;
       hasColor: boolean;
+      isEcoDetail: boolean;
       meshes: THREE.Mesh[];
     }
   >();
@@ -218,8 +268,9 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     if (hasDynamicAncestor(mesh)) return;
     if (!isBatchableMaterial(mesh.material)) return;
 
+    const isEcoDetail = hasEcoDetailAncestor(mesh);
     const hasColor = Boolean(mesh.geometry.attributes.color);
-    const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}`;
+    const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}|${isEcoDetail ? 1 : 0}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
@@ -228,6 +279,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
         receiveShadow: mesh.receiveShadow,
         renderOrder: mesh.renderOrder,
         hasColor,
+        isEcoDetail,
         meshes: [],
       };
       buckets.set(key, bucket);
@@ -240,6 +292,11 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
   batchRoot.matrixAutoUpdate = false;
   batchRoot.updateMatrix();
 
+  const detailBatchRoot = new THREE.Group();
+  detailBatchRoot.name = 'StaticDetailBatchedRoot';
+  detailBatchRoot.matrixAutoUpdate = false;
+  detailBatchRoot.updateMatrix();
+
   let mergedSourceMeshes = 0;
   let createdBatches = 0;
   const tmpPos = new THREE.Vector3();
@@ -249,7 +306,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
 
     // For larger material groups, split into 4 park quadrants (NW/NE/SW/SE) so frustum culling stays tight
     const subGroups: THREE.Mesh[][] =
-      bucket.meshes.length >= 14 ? [[], [], [], []] : [bucket.meshes];
+      bucket.meshes.length >= 16 ? [[], [], [], []] : [bucket.meshes];
 
     if (subGroups.length === 4) {
       for (const m of bucket.meshes) {
@@ -258,6 +315,8 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
         subGroups[q].push(m);
       }
     }
+
+    const targetRoot = bucket.isEcoDetail ? detailBatchRoot : batchRoot;
 
     for (const groupMeshes of subGroups) {
       if (groupMeshes.length < 2) continue;
@@ -292,7 +351,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
       batchedMesh.frustumCulled = true;
       batchedMesh.matrixAutoUpdate = false;
       batchedMesh.updateMatrix();
-      batchRoot.add(batchedMesh);
+      targetRoot.add(batchedMesh);
 
       createdBatches++;
       mergedSourceMeshes += acceptedMeshes.length;
@@ -311,9 +370,10 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     }
   }
 
-  if (createdBatches > 0) {
+  if (batchRoot.children.length > 0) {
     scene.add(batchRoot);
   }
+  scene.add(detailBatchRoot);
 
   // Freeze transform matrices on all remaining static non-animated scene nodes
   let frozenStaticNodes = 0;
@@ -329,10 +389,10 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     }
   });
 
-  // Pass 2: Collapse all static additive THREE.Sprite glow halos into 1 GPU-billboard draw call per texture
+  // Pass 2: Collapse all static additive THREE.Sprite glow halos (including Eco optGlows!) into 1 GPU-billboard draw call per texture+tier
   const spriteBuckets = new Map<
     string,
-    { map: THREE.Texture; sprites: THREE.Sprite[] }
+    { map: THREE.Texture; isEcoDetail: boolean; sprites: THREE.Sprite[] }
   >();
   scene.traverse((obj) => {
     const sp = obj as THREE.Sprite;
@@ -340,10 +400,11 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     if (hasDynamicAncestor(sp)) return;
     const mat = sp.material;
     if (!mat || !mat.map || mat.blending !== THREE.AdditiveBlending) return;
-    const key = mat.map.uuid;
+    const isEcoDetail = hasEcoDetailAncestor(sp);
+    const key = `${mat.map.uuid}|${isEcoDetail ? 1 : 0}`;
     let b = spriteBuckets.get(key);
     if (!b) {
-      b = { map: mat.map, sprites: [] };
+      b = { map: mat.map, isEcoDetail, sprites: [] };
       spriteBuckets.set(key, b);
     }
     b.sprites.push(sp);
@@ -352,7 +413,7 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
   const tmpScale = new THREE.Vector3();
   const tmpQuat = new THREE.Quaternion();
   for (const bucket of spriteBuckets.values()) {
-    if (bucket.sprites.length < 3) continue;
+    if (bucket.sprites.length < 2) continue;
     const batch = new InstancedGlowBatch(bucket.map, bucket.sprites.length, false);
     bucket.sprites.forEach((sp, i) => {
       sp.matrixWorld.decompose(tmpPos, tmpQuat, tmpScale);
@@ -364,12 +425,13 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     batch.commit();
     batch.mesh.matrixAutoUpdate = false;
     batch.mesh.updateMatrix();
-    batchRoot.add(batch.mesh);
+    const targetRoot = bucket.isEcoDetail ? detailBatchRoot : batchRoot;
+    targetRoot.add(batch.mesh);
     createdBatches++;
     mergedSourceMeshes += bucket.sprites.length;
   }
 
-  return { mergedSourceMeshes, createdBatches, frozenStaticNodes, dedupedMaterials };
+  return { mergedSourceMeshes, createdBatches, frozenStaticNodes, dedupedMaterials, detailBatchRoot };
 }
 
 /**
@@ -491,9 +553,14 @@ interface VirtualPointLight {
 export class DynamicPointLightPool {
   private virtualLights: VirtualPointLight[] = [];
   private slots: THREE.PointLight[] = [];
+  private slotOwner: number[] = [];
+  private topIndices: number[] = [];
+  private assignedSlotForTop: Int8Array;
+  private slotUsed: Uint8Array;
   private activeSlotCount: number;
   private maxSlots: number;
   private tmpPos = new THREE.Vector3();
+  private initialized = false;
 
   constructor(scene: THREE.Scene, maxSlots = 6) {
     this.maxSlots = maxSlots;
@@ -527,16 +594,20 @@ export class DynamicPointLightPool {
       slot.userData.noPool = true;
       scene.add(slot);
       this.slots.push(slot);
+      this.slotOwner.push(-1);
     }
+    this.assignedSlotForTop = new Int8Array(slotCount);
+    this.slotUsed = new Uint8Array(slotCount);
   }
 
   public setEco(eco: boolean) {
     this.activeSlotCount = eco ? Math.min(4, this.slots.length) : Math.min(this.maxSlots, this.slots.length);
   }
 
-  public update(focusPos: THREE.Vector3) {
+  public update(focusPos: THREE.Vector3, dt = 0.064) {
     const vLen = this.virtualLights.length;
-    if (vLen === 0 || this.slots.length === 0) return;
+    const sLen = this.slots.length;
+    if (vLen === 0 || sLen === 0) return;
 
     // Score every virtual light by proximity weighted by reach & brightness
     for (let i = 0; i < vLen; i++) {
@@ -550,19 +621,20 @@ export class DynamicPointLightPool {
       const dz = vl.worldPos.z - focusPos.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const reach = Math.max(18, vl.source.distance || 40);
-      // Higher score = stronger visual impact near the current viewpoint
       vl.score = (vl.source.intensity * (reach * 0.04 + 1)) / (1 + (dist / reach) * (dist / reach) * 1.45);
     }
 
-    // Partial selection of top N slots without sorting the entire array or allocating garbage
+    // Select top N virtual lights (zero-GC) with slight hysteresis bonus for already-active owners
     const activeCount = this.activeSlotCount;
-    for (let s = 0; s < this.slots.length; s++) {
-      const slot = this.slots[s];
-      if (s >= activeCount) {
-        slot.intensity = 0;
-        continue;
+    this.topIndices.length = 0;
+    for (let s = 0; s < activeCount; s++) {
+      const prevOwner = this.slotOwner[s];
+      if (prevOwner >= 0 && this.virtualLights[prevOwner].score > 0.01) {
+        this.virtualLights[prevOwner].score *= 1.12;
       }
+    }
 
+    for (let k = 0; k < activeCount; k++) {
       let bestIdx = -1;
       let bestScore = 0.01;
       for (let i = 0; i < vLen; i++) {
@@ -572,22 +644,77 @@ export class DynamicPointLightPool {
           bestIdx = i;
         }
       }
+      if (bestIdx === -1) break;
+      this.virtualLights[bestIdx].score = -2;
+      this.topIndices.push(bestIdx);
+    }
 
-      if (bestIdx === -1) {
-        slot.intensity = 0;
-        continue;
+    // Sticky slot assignment: keep continuing virtual lights in their existing slot index
+    const assignedSlotForTop = this.assignedSlotForTop;
+    const slotUsed = this.slotUsed;
+    assignedSlotForTop.fill(-1);
+    slotUsed.fill(0);
+
+    for (let t = 0; t < this.topIndices.length; t++) {
+      const vIdx = this.topIndices[t];
+      for (let s = 0; s < activeCount; s++) {
+        if (!slotUsed[s] && this.slotOwner[s] === vIdx) {
+          assignedSlotForTop[t] = s;
+          slotUsed[s] = 1;
+          break;
+        }
       }
+    }
+    for (let t = 0; t < this.topIndices.length; t++) {
+      if (assignedSlotForTop[t] !== -1) continue;
+      for (let s = 0; s < activeCount; s++) {
+        if (!slotUsed[s]) {
+          assignedSlotForTop[t] = s;
+          slotUsed[s] = 1;
+          break;
+        }
+      }
+    }
 
-      const chosen = this.virtualLights[bestIdx];
-      chosen.score = -2; // Mark claimed for this frame
+    const blend = !this.initialized ? 1.0 : 1 - Math.exp(-8.5 * Math.min(dt, 0.12));
+
+    for (let s = 0; s < sLen; s++) {
+      if (!slotUsed[s]) {
+        const slot = this.slots[s];
+        slot.intensity = THREE.MathUtils.lerp(slot.intensity, 0, blend);
+        if (slot.intensity < 0.02) {
+          slot.intensity = 0;
+          this.slotOwner[s] = -1;
+        }
+      }
+    }
+
+    for (let t = 0; t < this.topIndices.length; t++) {
+      const s = assignedSlotForTop[t];
+      if (s === -1) continue;
+      const vIdx = this.topIndices[t];
+      const chosen = this.virtualLights[vIdx];
+      const slot = this.slots[s];
+      const swapped = this.slotOwner[s] !== vIdx;
+      this.slotOwner[s] = vIdx;
 
       this.tmpPos.copy(chosen.worldPos);
-      slot.position.copy(this.tmpPos);
-      slot.color.copy(chosen.source.color);
-      slot.intensity = chosen.source.intensity;
-      slot.distance = chosen.source.distance;
-      slot.decay = chosen.source.decay;
+      if (swapped || !this.initialized) {
+        slot.position.copy(this.tmpPos);
+        slot.color.copy(chosen.source.color);
+        slot.distance = chosen.source.distance;
+        slot.decay = chosen.source.decay;
+        slot.intensity = !this.initialized ? chosen.source.intensity : chosen.source.intensity * 0.35;
+      } else {
+        slot.position.lerp(this.tmpPos, blend);
+        slot.color.lerp(chosen.source.color, blend);
+        slot.intensity = THREE.MathUtils.lerp(slot.intensity, chosen.source.intensity, blend);
+        slot.distance = chosen.source.distance;
+        slot.decay = chosen.source.decay;
+      }
     }
+
+    this.initialized = true;
   }
 }
 
@@ -624,11 +751,11 @@ export class DynamicResolutionController {
     const nativeDpr = window.devicePixelRatio || 1;
     if (this.eco) {
       this.maxDpr = Math.min(nativeDpr, 1.0);
-      this.minDpr = Math.min(this.maxDpr, 0.8);
+      this.minDpr = Math.min(this.maxDpr, 0.78);
     } else {
-      // 1.5x on Retina/4K preserves razor-sharp detail while cutting 44% of fragment shading load
-      this.maxDpr = Math.min(nativeDpr, 1.5);
-      this.minDpr = Math.min(this.maxDpr, 0.95);
+      // High mode renders up to 1.75x DPR for razor-sharp HiDPI clarity, stepping smoothly down only if FPS < 53
+      this.maxDpr = Math.min(nativeDpr, 1.75);
+      this.minDpr = Math.min(this.maxDpr, 0.9);
     }
   }
 
@@ -662,7 +789,7 @@ export class DynamicResolutionController {
     if (this.isSoftwareGl) return;
     this.windowFrames++;
     const elapsed = now - this.windowStart;
-    if (elapsed < 1000) return;
+    if (elapsed < 600) return;
 
     const fps = (this.windowFrames * 1000) / elapsed;
     this.windowFrames = 0;

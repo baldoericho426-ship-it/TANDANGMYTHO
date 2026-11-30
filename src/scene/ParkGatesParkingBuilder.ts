@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  StaticVehiclePlacement,
+  VEHICLE_DIMENSIONS,
+  VehicleDesignKind,
+  buildBakedStaticVehicleGroup,
+} from './RealisticVehicleBuilder';
 import { markDynamicSubtree } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
 import { applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
@@ -8,6 +13,9 @@ import {
   getTreeBarkTextures,
   getTreeFoliageTextures,
 } from './RealisticTreeBuilder';
+import { getRealisticMaterialLibrary } from './RealisticMaterials';
+import { getDetailedHumanGeometries, getHumanContactShadowMaterial } from './RealisticHumanBuilder';
+import { dampValue, evaluateStaffDutyPulse } from './HumanAnimationKinematics';
 
 /* ============================================================================
  *  THEME PARK PATHWAY ENHANCEMENTS, OFFICIAL SECURITY GATES & PARKING LOTS
@@ -61,9 +69,12 @@ type GuardDuty = 'wand' | 'wave' | 'traffic' | 'exit';
 
 interface GuardAnimState {
   group: THREE.Group;
+  upperBody: THREE.Group;
   head: THREE.Object3D;
   rightArm: THREE.Object3D;
+  rightElbow: THREE.Object3D;
   leftArm: THREE.Object3D;
+  leftElbow: THREE.Object3D;
   duty: GuardDuty;
   baseYaw: number;
   phase: number;
@@ -485,122 +496,197 @@ function buildSecurityGuard(
   yaw: number,
   phase: number
 ): GuardAnimState {
+  const geo = getDetailedHumanGeometries();
   const g = new THREE.Group();
   g.position.set(x, 0.12, z);
   g.rotation.y = yaw;
 
-  // Boots & Navy Uniform Trousers
-  for (const sx of [-0.11, 0.11]) {
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.22), mats.dark);
-    boot.position.set(sx, 0.06, 0.03);
-    g.add(boot);
+  // Grounded soft contact shadow under boots
+  const shadow = new THREE.Mesh(geo.shadowDisc, getHumanContactShadowMaterial());
+  shadow.scale.set(1.12, 1, 1.12);
+  g.add(shadow);
 
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.78, 7), mats.navy);
-    leg.position.set(sx, 0.49, 0);
-    g.add(leg);
+  // Sculpted Anatomical Legs (Thigh + Calf + Contoured Tactical Leather Boots)
+  for (const sx of [-0.105, 0.105]) {
+    const hip = new THREE.Group();
+    hip.position.set(sx, 0.805, 0);
+    const thigh = new THREE.Mesh(geo.thigh, mats.navy);
+    thigh.castShadow = true;
+    hip.add(thigh);
+    const calf = new THREE.Mesh(geo.calf, mats.navy);
+    calf.position.y = -0.405;
+    calf.castShadow = true;
+    hip.add(calf);
+    const boot = new THREE.Mesh(geo.shoe, mats.dark);
+    boot.position.set(0, -0.77, 0.032);
+    hip.add(boot);
+    g.add(hip);
   }
 
-  // Utility Belt & Buckle + Radio Holster
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.23), mats.dark);
-  belt.position.y = 0.91;
+  // Sculpted Pelvis & Contoured Tactical Utility Belt + Gold Buckle + Radio
+  const pelvis = new THREE.Mesh(geo.pelvis, mats.navy);
+  pelvis.position.set(0, 0.82, 0);
+  g.add(pelvis);
+
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.03, 6, 14), mats.dark);
+  belt.rotation.x = Math.PI / 2;
+  belt.scale.set(1.0, 0.68, 1.0);
+  belt.position.set(0, 0.9, 0.005);
   g.add(belt);
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.04), mats.gold);
-  buckle.position.set(0, 0.91, 0.12);
+
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.048, 0.028), mats.gold);
+  buckle.position.set(0, 0.9, 0.128);
   g.add(buckle);
-  const radio = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.13, 0.06), mats.dark);
-  radio.position.set(-0.21, 0.94, 0.02);
+
+  const radio = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.055), mats.dark);
+  radio.position.set(-0.185, 0.93, 0.015);
   g.add(radio);
 
-  // Crisp White Security Uniform Shirt Torso + Navy Shoulder Epaulets + Chest Badge + Tie
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.54, 0.22), mats.shirt);
-  torso.position.y = 1.21;
-  g.add(torso);
+  // Articulated Upper-Body Spine Pivot (y = 0.82) for breathing, weight shift & torso follow-through
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0.82, 0);
+  g.add(upperBody);
 
-  const tie = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.025), mats.navy);
-  tie.position.set(0, 1.22, 0.115);
-  g.add(tie);
+  // Tailored Sculpted White Security Uniform Shirt Torso + Collar + Navy Tie + Badge + Epaulets
+  const torso = new THREE.Mesh(geo.torso, mats.shirt);
+  torso.position.set(0, 0, 0);
+  torso.castShadow = true;
+  upperBody.add(torso);
 
-  const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.018, 6), mats.gold);
+  const collar = new THREE.Mesh(geo.collar, mats.shirt);
+  collar.position.set(0, 0.535, 0.002);
+  upperBody.add(collar);
+
+  const tie = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.34, 4), mats.navy);
+  tie.rotation.z = Math.PI;
+  tie.scale.set(1.0, 1.0, 0.35);
+  tie.position.set(0, 0.36, 0.125);
+  upperBody.add(tie);
+
+  const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 6), mats.gold);
   badge.rotation.x = Math.PI / 2;
-  badge.position.set(0.11, 1.32, 0.115);
-  g.add(badge);
+  badge.position.set(0.095, 0.42, 0.125);
+  upperBody.add(badge);
 
-  for (const sx of [-0.17, 0.17]) {
-    const ep = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.028, 0.12), mats.navy);
-    ep.position.set(sx, 1.49, 0);
-    g.add(ep);
+  for (const sx of [-0.155, 0.155]) {
+    const ep = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.022, 0.085), mats.navy);
+    ep.position.set(sx, 0.505, -0.004);
+    ep.rotation.z = -Math.sign(sx) * 0.24;
+    upperBody.add(ep);
   }
 
-  // Articulated Head + Navy Peaked Security Cap with Gold Emblem
+  // Articulated Sculpted Head + Eyes + Hair + Peaked Navy Security Cap with Gold Emblem
   const head = new THREE.Group();
-  head.position.set(0, 1.56, 0);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.13, 9, 8), mats.skin);
-  skull.position.y = 0.09;
+  head.position.set(0, 0.715, 0.006);
+
+  const skull = new THREE.Mesh(geo.head, mats.skin);
+  skull.castShadow = true;
   head.add(skull);
 
-  const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.128, 0.09, 9), mats.navy);
-  capCrown.position.y = 0.2;
-  head.add(capCrown);
-  const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.022, 0.12), mats.dark);
-  capBrim.position.set(0, 0.165, 0.12);
-  capBrim.rotation.x = 0.14;
-  head.add(capBrim);
-  const capCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 6), mats.gold);
-  capCrest.rotation.x = Math.PI / 2;
-  capCrest.position.set(0, 0.21, 0.135);
-  head.add(capCrest);
-  g.add(head);
+  const hair = new THREE.Mesh(geo.hairShort, mats.dark);
+  head.add(hair);
 
-  // Articulated Right & Left Arms
-  const makeArm = (sx: number) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(sx * 0.245, 1.42, 0);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.22, 6), mats.shirt);
-    sleeve.position.y = -0.1;
-    pivot.add(sleeve);
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.04, 0.34, 6), mats.skin);
-    forearm.position.y = -0.36;
-    pivot.add(forearm);
-    g.add(pivot);
-    return pivot;
-  };
-
-  const rightArm = makeArm(1);
-  const leftArm = makeArm(-1);
-
-  // Equip Official Duty Gear (Handheld Metal Detector Wand or Illuminated Traffic Marshaling Baton)
-  if (duty === 'wand') {
-    const wandHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.14, 6), mats.dark);
-    wandHandle.rotation.x = Math.PI / 2;
-    wandHandle.position.set(0, -0.52, 0.09);
-    rightArm.add(wandHandle);
-
-    const wandPaddle = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.022, 0.22), mats.dark);
-    wandPaddle.position.set(0, -0.52, 0.25);
-    rightArm.add(wandPaddle);
-
-    const wandLed = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.026, 0.04), mats.wandGlow);
-    wandLed.position.set(0, -0.515, 0.19);
-    rightArm.add(wandLed);
-  } else if (duty === 'traffic') {
-    const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.14, 6), mats.dark);
-    batonGrip.rotation.x = Math.PI / 2;
-    batonGrip.position.set(0, -0.52, 0.08);
-    rightArm.add(batonGrip);
-
-    const batonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.38, 7), mats.batonGlow);
-    batonTube.rotation.x = Math.PI / 2;
-    batonTube.position.set(0, -0.52, 0.32);
-    rightArm.add(batonTube);
-  } else {
-    // Official Clipboard / Flashlight in left hand
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.02), mats.dark);
-    board.position.set(0, -0.44, 0.1);
-    board.rotation.x = -0.65;
-    leftArm.add(board);
+  const eyeGeo = new THREE.SphereGeometry(0.013, 6, 5);
+  for (const sx of [-0.036, 0.036]) {
+    const eye = new THREE.Mesh(eyeGeo, mats.dark);
+    eye.position.set(sx, 0.014, 0.098);
+    head.add(eye);
   }
 
-  return { group: g, head, rightArm, leftArm, duty, baseYaw: yaw, phase };
+  const capCrown = new THREE.Mesh(geo.capCrown, mats.navy);
+  capCrown.position.set(0, 0.018, -0.004);
+  capCrown.scale.set(1.02, 1.04, 1.02);
+  head.add(capCrown);
+
+  const capBand = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.013, 5, 14), mats.gold);
+  capBand.rotation.x = Math.PI / 2;
+  capBand.scale.set(0.92, 1.04, 1.0);
+  capBand.position.set(0, 0.032, -0.004);
+  head.add(capBand);
+
+  const capBrim = new THREE.Mesh(geo.capVisor, mats.dark);
+  capBrim.position.set(0, 0.022, 0.066);
+  head.add(capBrim);
+
+  const capCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.013, 6), mats.gold);
+  capCrest.rotation.x = Math.PI / 2;
+  capCrest.position.set(0, 0.076, 0.112);
+  head.add(capCrest);
+  upperBody.add(head);
+
+  // Articulated Sculpted 2-Segment Right & Left Arms (White Short Sleeve + Skin Forearm + Hand)
+  const makeArm = (sx: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * 0.196, 0.465, 0);
+
+    const sleeve = new THREE.Mesh(geo.upperArm, mats.shirt);
+    sleeve.castShadow = true;
+    pivot.add(sleeve);
+
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.268, 0);
+    elbow.rotation.x = -0.24;
+
+    const forearm = new THREE.Mesh(geo.forearm, mats.skin);
+    elbow.add(forearm);
+
+    const hand = new THREE.Mesh(geo.hand, mats.skin);
+    hand.position.set(0, -0.275, 0.008);
+    elbow.add(hand);
+
+    pivot.add(elbow);
+    upperBody.add(pivot);
+    return { pivot, elbow };
+  };
+
+  const rightArmRig = makeArm(1);
+  const leftArmRig = makeArm(-1);
+  const rightArm = rightArmRig.pivot;
+  const leftArm = leftArmRig.pivot;
+
+  // Equip Official Duty Gear naturally in the sculpted hand (Wand, Baton, or Clipboard)
+  if (duty === 'wand') {
+    const wandHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.14, 6), mats.dark);
+    wandHandle.rotation.x = Math.PI / 2;
+    wandHandle.position.set(0, -0.275, 0.075);
+    rightArmRig.elbow.add(wandHandle);
+
+    const wandPaddle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.02, 0.22), mats.dark);
+    wandPaddle.position.set(0, -0.275, 0.23);
+    rightArmRig.elbow.add(wandPaddle);
+
+    const wandLed = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 0.038), mats.wandGlow);
+    wandLed.position.set(0, -0.27, 0.17);
+    rightArmRig.elbow.add(wandLed);
+  } else if (duty === 'traffic') {
+    const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.14, 6), mats.dark);
+    batonGrip.rotation.x = Math.PI / 2;
+    batonGrip.position.set(0, -0.275, 0.075);
+    rightArmRig.elbow.add(batonGrip);
+
+    const batonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.38, 7), mats.batonGlow);
+    batonTube.rotation.x = Math.PI / 2;
+    batonTube.position.set(0, -0.275, 0.31);
+    rightArmRig.elbow.add(batonTube);
+  } else {
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.018), mats.dark);
+    board.position.set(0, -0.24, 0.11);
+    board.rotation.x = -0.62;
+    leftArmRig.elbow.add(board);
+  }
+
+  return {
+    group: g,
+    upperBody,
+    head,
+    rightArm,
+    rightElbow: rightArmRig.elbow,
+    leftArm,
+    leftElbow: leftArmRig.elbow,
+    duty,
+    baseYaw: yaw,
+    phase,
+  };
 }
 
 /* ----------------------------------------------------------------------------
@@ -626,36 +712,89 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   root.name = 'ParkPathwaysSecurityAndParking';
   scene.add(root);
 
-  // ---- Shared Materials ----
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd8c8ac, roughness: 0.78 });
-  const stoneDarkMat = new THREE.MeshStandardMaterial({ color: 0x625a52, roughness: 0.86 });
-  const maroonMat = new THREE.MeshStandardMaterial({ color: 0x5c1122, roughness: 0.56 });
+  // ---- Shared PBR Architectural Materials ----
+  const pbrLib = getRealisticMaterialLibrary(maxAniso);
+
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    bumpMap: pbrLib.concrete.bumpMap,
+    bumpScale: 0.055,
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xe6d6b8,
+    roughness: 0.84,
+  });
+  const brickMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.brick.map,
+    bumpMap: pbrLib.brick.bumpMap,
+    bumpScale: 0.085,
+    roughnessMap: pbrLib.brick.roughnessMap,
+    color: 0xdfb8a2,
+    roughness: 0.88,
+  });
+  const stoneDarkMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    bumpMap: pbrLib.concrete.bumpMap,
+    bumpScale: 0.065,
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0x6f6860,
+    roughness: 0.9,
+  });
+  const maroonMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    bumpMap: pbrLib.concrete.bumpMap,
+    bumpScale: 0.035,
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0x6f192c,
+    roughness: 0.66,
+  });
+  const maroonRoofMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.roofShingle.map,
+    bumpMap: pbrLib.roofShingle.bumpMap,
+    bumpScale: 0.085,
+    roughnessMap: pbrLib.roofShingle.roughnessMap,
+    color: 0x73192c,
+    roughness: 0.62,
+  });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xd9b552,
     emissive: 0x5c4010,
     emissiveIntensity: 0.25,
-    roughness: 0.34,
-    metalness: 0.72,
+    roughness: 0.28,
+    metalness: 0.78,
+    envMapIntensity: 1.45,
   });
   const ironMat = new THREE.MeshStandardMaterial({
     color: 0x1e222a,
-    roughness: 0.42,
-    metalness: 0.76,
+    roughness: 0.38,
+    metalness: 0.78,
   });
   const timberMat = new THREE.MeshStandardMaterial({ color: 0x522e1c, roughness: 0.74 });
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x868c94, roughness: 0.86 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc8bba4, roughness: 0.78 });
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0x9aa0a8,
+    roughness: 0.88,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    map: pbrLib.concrete.map,
+    normalMap: pbrLib.concrete.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: pbrLib.concrete.roughnessMap,
+    color: 0xd8cbb4,
+    roughness: 0.84,
+  });
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0xb8c2ce,
-    roughness: 0.3,
-    metalness: 0.82,
+    roughness: 0.26,
+    metalness: 0.84,
+    envMapIntensity: 1.45,
   });
-  const boothGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x2c4257,
-    emissive: 0xffd58c,
-    emissiveIntensity: 0.55,
-    roughness: 0.22,
-    metalness: 0.35,
+  const boothGlassMat = pbrLib.createReflectiveGlass({
+    tint: 0x1d354d,
+    emissive: 0xffd080,
+    emissiveIntensity: 0.44,
   });
   const detectorGreenMat = new THREE.MeshBasicMaterial({ color: 0x3ef59e });
   const safetyRedMat = new THREE.MeshStandardMaterial({ color: 0xcc2428, roughness: 0.45 });
@@ -725,45 +864,42 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     w: number;
     d: number;
     yaw: number;
-    style: 'municipal' | 'park-heritage';
     beacons: boolean;
   }
 
-  // High-Visibility Pedestrian Crosswalks: Entrance Plaza, Parking Driveways & Major Attraction Zone Gateways
+  // Real-Life High-Visibility Municipal Pedestrian Crosswalks — ONLY where pedestrians cross active vehicle lanes!
+  // (Zero street zebra crossings inside the car-free cobblestone theme park!)
   const crosswalkSpecs: CrosswalkSpec[] = [
-    // A. Theme Park Entrance Plaza & Parking Access Crosswalks (Municipal Continental Zebra + Pulsing PED XING Beacons)
-    { x: 0, z: 68.1, y: 0.209, w: 11.4, d: 2.9, yaw: 0, style: 'municipal', beacons: true }, // Main Security Plaza <-> Parkway
-    { x: -9.5, z: 78.2, y: 0.16, w: 7.2, d: 2.4, yaw: Math.PI / 2, style: 'municipal', beacons: true }, // Lot A Driveway Crossing
-    { x: 9.5, z: 78.2, y: 0.16, w: 7.2, d: 2.4, yaw: Math.PI / 2, style: 'municipal', beacons: true }, // Lot B Driveway Crossing
-
-    // B. Entrance Plaza Promenade & Wing Connector Crosswalks (Heritage High-Visibility Inlay + Brass LED Bollards)
-    { x: 0, z: 50.6, y: 0.132, w: 6.7, d: 2.2, yaw: 0, style: 'park-heritage', beacons: true }, // Takilya Ticket Plaza -> Entrance Arch Court
-    { x: -6.4, z: 36.13, y: 0.132, w: 2.75, d: 1.65, yaw: Math.atan2(-18.4, -0.6), style: 'park-heritage', beacons: false }, // West Wing -> Agimat / Exit
-    { x: 6.4, z: 36.13, y: 0.132, w: 2.75, d: 1.65, yaw: Math.atan2(18.4, -0.6), style: 'park-heritage', beacons: false }, // East Wing -> Klinika / Garden
-
-    // C. Major Attraction Zone Gateways encircling Central Sunrise Plaza (Seamless Walk-Mode Navigation)
-    { x: 0, z: 16.0, y: 0.132, w: 6.6, d: 1.85, yaw: 0, style: 'park-heritage', beacons: true }, // Entrance Promenade <-> Central Plaza
-    { x: 0, z: -15.85, y: 0.132, w: 5.1, d: 1.7, yaw: 0, style: 'park-heritage', beacons: true }, // Central Plaza <-> Sunrise Hub Pavilion
-    { x: 7.62, z: -14.48, y: 0.132, w: 3.45, d: 1.65, yaw: Math.atan2(7.0, -16.0), style: 'park-heritage', beacons: true }, // Central Plaza <-> Tore ng Gintong Susi
-    { x: 14.55, z: -7.06, y: 0.132, w: 3.45, d: 1.65, yaw: Math.atan2(10.4, -3.5), style: 'park-heritage', beacons: true }, // Central Plaza <-> Agos ng Diwata Rapids
-    { x: 14.62, z: 6.85, y: 0.132, w: 4.0, d: 1.65, yaw: Math.atan2(7.6, 4.8), style: 'park-heritage', beacons: true }, // Central Plaza <-> Karwahe Grand Carousel
-    { x: 10.58, z: 12.52, y: 0.132, w: 3.35, d: 1.65, yaw: Math.atan2(12.9, 24.3), style: 'park-heritage', beacons: true }, // Central Plaza <-> Klinika & Garden Loop
-    { x: -10.58, z: 12.52, y: 0.132, w: 3.35, d: 1.65, yaw: Math.atan2(-12.9, 24.3), style: 'park-heritage', beacons: true }, // Central Plaza <-> Tindahan ng Agimat
-    { x: -15.75, z: -3.41, y: 0.132, w: 3.45, d: 1.65, yaw: Math.atan2(-12.2, -1.2), style: 'park-heritage', beacons: true }, // Central Plaza <-> Tilaok Laban sa Bakunawa
-    { x: -11.45, z: -12.39, y: 0.132, w: 3.35, d: 1.65, yaw: Math.atan2(-9.4, -10.2), style: 'park-heritage', beacons: true }, // Central Plaza <-> Lipad ng Sarimanok
-
-    // D. Outer Inter-Zone Promenade Crossings (Carousel <-> Garden, Lakeside Pier & South Exit)
-    { x: 21.25, z: 21.08, y: 0.132, w: 3.05, d: 1.6, yaw: Math.atan2(4.4, -8.0), style: 'park-heritage', beacons: false }, // Carousel Plaza <-> SE Garden Loop
-    { x: -20.85, z: 21.2, y: 0.132, w: 3.05, d: 1.6, yaw: Math.atan2(-0.7, -6.0), style: 'park-heritage', beacons: false }, // Agimat Forecourt <-> Lakeside Boardwalk
-    { x: -21.84, z: 42.87, y: 0.132, w: 3.05, d: 1.65, yaw: Math.atan2(2.8, 15.0), style: 'park-heritage', beacons: false }, // Agimat Forecourt <-> South Exit Gate
+    // Main Parkway Drop-Off Crossing right south of the Main Security Plaza curb (linking West & East Parkway sidewalks)
+    { x: 0, z: 71.2, y: 0.146, w: 11.4, d: 2.8, yaw: 0, beacons: true },
+    // Lot A & Lot B Driveway Crossings aligned flush with the Parkway North/South pedestrian sidewalks (x = ±6.6)
+    { x: -6.8, z: 78.2, y: 0.156, w: 7.4, d: 2.4, yaw: Math.PI / 2, beacons: true },
+    { x: 6.8, z: 78.2, y: 0.156, w: 7.4, d: 2.4, yaw: Math.PI / 2, beacons: true },
+    // Lot A & Lot B Internal Parking-Aisle Pedestrian Crossings stepping onto the raised Entrance Security walkways
+    { x: -22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2, beacons: false },
+    { x: 22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2, beacons: false },
   ];
 
-  const plazaZones: [number, number, number][] = [
-    [0, 0, 17.5], // Central Sunrise Plaza + zone crosswalk setback
-    [0, 44, 10.2], // Entrance Arch Circular Court + setback
-    [26, 14, 10.1], // Grand Carousel Circular Plaza + setback
-    [-23.2, 35.6, 5.75], // Tindahan ng Agimat Forecourt + setback
-    [23.2, 35.6, 5.75], // Klinika & Info Forecourt + setback
+  // Exact plaza curb boundaries so red-carpet runners meet every plaza rim cleanly with zero jagged gaps.
+  // Note: Entrance Arch Court (0, 44) is intentionally omitted here so the Grand Royal Processional Carpet
+  // flows continuously from Central Sunrise Plaza straight under the Grand Welcome Arch to Takilya Ticket Plaza!
+  const runnerPlazaStops: [number, number, number][] = [
+    [0, 0, 14.62], // Central Sunrise Plaza rim
+    [26, 14, 9.28], // Grand Carousel Circular Plaza rim
+    [-23.2, 35.6, 4.88], // Tindahan ng Agimat Forecourt rim
+    [23.2, 35.6, 4.88], // Klinika & Info Forecourt rim
+  ];
+
+  // Circular promenade elbow & landing hubs where two red-carpet runner segments meet around a gold-rimmed medallion
+  const runnerJointHubs: [number, number, number][] = [];
+
+  const studPlazaZones: [number, number, number][] = [
+    [0, 0, 15.1],
+    [0, 44, 9.8],
+    [26, 14, 9.6],
+    [-23.2, 35.6, 5.2],
+    [23.2, 35.6, 5.2],
+    [-16.2, 15.5, 2.25],
   ];
 
   const segDist = (
@@ -781,37 +917,60 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     return Math.hypot(px - (ax + sdx * t), pz - (az + sdz * t));
   };
 
+  // Detect whether two spokes meet seamlessly at a shared vertex (e.g. Garden & Lakeside elbow bends)
+  const spokesShareEndpoint = (aIdx: number, bIdx: number): boolean => {
+    const a = spokes[aIdx];
+    const b = spokes[bIdx];
+    const ptsA: [number, number][] = [
+      [a[0], a[1]],
+      [a[2], a[3]],
+    ];
+    const ptsB: [number, number][] = [
+      [b[0], b[1]],
+      [b[2], b[3]],
+    ];
+    for (const [ax, az] of ptsA) {
+      for (const [bx, bz] of ptsB) {
+        if (Math.hypot(ax - bx, az - bz) < 0.25) return true;
+      }
+    }
+    return false;
+  };
+
   const isRunnerBlocked = (px: number, pz: number, spokeIdx: number, runnerHalfW: number) => {
-    for (let c = 0; c < plazaZones.length; c++) {
-      const [cx, cz, cr] = plazaZones[c];
+    for (let c = 0; c < runnerPlazaStops.length; c++) {
+      const [cx, cz, cr] = runnerPlazaStops[c];
       if (Math.hypot(px - cx, pz - cz) < cr) return true;
     }
-    // Keep clean breathing room around every pedestrian crosswalk so runners never overlap stripes
-    for (let wIdx = 0; wIdx < crosswalkSpecs.length; wIdx++) {
-      const cw = crosswalkSpecs[wIdx];
-      if (Math.hypot(px - cw.x, pz - cw.z) < cw.d * 0.5 + 1.15) return true;
+    // Trim cleanly right at circular corner medallions so the runner joins the medallion without z-fighting overlap
+    for (let h = 0; h < runnerJointHubs.length; h++) {
+      const [hx, hz, hr] = runnerJointHubs[h];
+      if (Math.hypot(px - hx, pz - hz) < hr * 0.72) return true;
     }
-    // Keep Takilya Ticket Plaza, turnstiles & Security Checkpoint apron free of runner stripes
-    if (Math.abs(px) < 9.5 && pz > 49.0) return true;
-    // Keep away from any intersecting spoke or bend junction so runners never crisscross
+    // Stop cleanly at the north threshold of Takilya Ticket Plaza (z = 48.35)
+    if (Math.abs(px) < 9.6 && pz > 48.35) return true;
+    // Never let narrow secondary connectors/restroom spurs (w < 3.0) chop a primary avenue's red carpet!
+    // Only avoid genuine crossings with other primary thoroughfares that do NOT share an elbow joint.
     for (let j = 0; j < spokes.length; j++) {
       if (j === spokeIdx) continue;
       const [ox1, oz1, ox2, oz2, ow] = spokes[j];
-      if (segDist(px, pz, ox1, oz1, ox2, oz2) < ow * 0.5 + runnerHalfW + 0.85) return true;
+      if (ow < 3.0) continue;
+      if (spokesShareEndpoint(spokeIdx, j)) continue;
+      if (segDist(px, pz, ox1, oz1, ox2, oz2) < ow * 0.5 + runnerHalfW + 0.25) return true;
     }
     return false;
   };
 
   const isStudBlocked = (px: number, pz: number, spokeIdx: number) => {
-    for (let c = 0; c < plazaZones.length; c++) {
-      const [cx, cz, cr] = plazaZones[c];
-      if (Math.hypot(px - cx, pz - cz) < cr - 0.8) return true;
+    for (let c = 0; c < studPlazaZones.length; c++) {
+      const [cx, cz, cr] = studPlazaZones[c];
+      if (Math.hypot(px - cx, pz - cz) < cr) return true;
     }
     for (let wIdx = 0; wIdx < crosswalkSpecs.length; wIdx++) {
       const cw = crosswalkSpecs[wIdx];
       if (Math.hypot(px - cw.x, pz - cw.z) < Math.max(cw.w, cw.d) * 0.5 + 0.65) return true;
     }
-    if (Math.abs(px) < 11.4 && pz > 49.5 && pz < 69.5) return true;
+    if (Math.abs(px) < 11.4 && pz > 48.35 && pz < 69.6) return true;
     for (let j = 0; j < spokes.length; j++) {
       if (j === spokeIdx) continue;
       const [ox1, oz1, ox2, oz2, ow] = spokes[j];
@@ -819,6 +978,23 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     }
     return false;
   };
+
+  // Place matching royal-maroon & antique-gold circular corner medallions at promenade bends & Lakeside Landing
+  for (const [hx, hz, hr] of runnerJointHubs) {
+    const outerGold = new THREE.Mesh(
+      new THREE.CylinderGeometry(hr + 0.09, hr + 0.09, 0.014, 20),
+      runnerTrimMat
+    );
+    outerGold.position.set(hx, 0.131, hz);
+    root.add(outerGold);
+
+    const innerMaroon = new THREE.Mesh(
+      new THREE.CylinderGeometry(hr, hr, 0.016, 20),
+      runnerMat
+    );
+    innerMaroon.position.set(hx, 0.132, hz);
+    root.add(innerMaroon);
+  }
 
   for (let s = 0; s < spokes.length; s++) {
     const [x1, z1, x2, z2, w] = spokes[s];
@@ -832,20 +1008,20 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     const nx = -uz;
     const nz = ux;
 
-    // Decorative center runner inlay ONLY on clean straight open stretches of major thoroughfares (w >= 3.2m)
-    if (w >= 3.2 && len >= 6.0) {
+    // Continuous Royal Maroon & Antique-Gold center carpet runner on every primary promenade & attraction avenue (w >= 3.2m)
+    if (w >= 3.2 && len >= 4.0) {
       const bandW = w * 0.22;
       const pinOff = w * 0.13;
-      const step = 0.28;
+      const step = 0.2;
       const samples = Math.ceil(len / step);
       let runStart = -1;
 
       const emitRunnerRun = (tStart: number, tEnd: number) => {
-        // Trim both ends by 0.45m for crisp breathing space & require at least 3.0m clean span
-        const s0 = tStart + 0.45;
-        const s1 = tEnd - 0.45;
+        // Minimal crisp end inset so the carpet runs cleanly right up to plazas, hubs, and attraction thresholds
+        const s0 = tStart + 0.1;
+        const s1 = tEnd - 0.1;
         const stripLen = s1 - s0;
-        if (stripLen < 3.0) return;
+        if (stripLen < 1.4) return;
 
         const tMid = (s0 + s1) * 0.5;
         const cx = x1 + ux * tMid;
@@ -857,11 +1033,12 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         );
         centerBand.position.set(cx, 0.128, cz);
         centerBand.rotation.y = yaw;
+        centerBand.receiveShadow = true;
         root.add(centerBand);
 
         for (const side of [-1, 1]) {
           const goldPin = new THREE.Mesh(
-            new THREE.BoxGeometry(0.085, 0.014, stripLen + 0.08),
+            new THREE.BoxGeometry(0.085, 0.014, stripLen + 0.06),
             runnerTrimMat
           );
           goldPin.position.set(
@@ -873,28 +1050,47 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
           root.add(goldPin);
         }
 
-        // Clean perpendicular gold end-cap bars framing both ends of every runner segment
+        // Clean perpendicular gold end-cap bars framing both ends (omitted where segment flows directly into a circular corner medallion)
         for (const endSign of [-1, 1]) {
+          const ex = cx + ux * endSign * (stripLen * 0.5);
+          const ez = cz + uz * endSign * (stripLen * 0.5);
+          let touchesJointHub = false;
+          for (let h = 0; h < runnerJointHubs.length; h++) {
+            const [hx, hz, hr] = runnerJointHubs[h];
+            if (Math.hypot(ex - hx, ez - hz) < hr + 0.25) {
+              touchesJointHub = true;
+              break;
+            }
+          }
+          if (touchesJointHub) continue;
           const endBar = new THREE.Mesh(
             new THREE.BoxGeometry(pinOff * 2 + 0.085, 0.014, 0.09),
             runnerTrimMat
           );
-          endBar.position.set(
-            cx + ux * endSign * (stripLen * 0.5),
-            0.131,
-            cz + uz * endSign * (stripLen * 0.5)
-          );
+          endBar.position.set(ex, 0.131, ez);
           endBar.rotation.y = yaw;
           root.add(endBar);
         }
       };
 
+      // Check whether each spoke endpoint terminates at an open attraction/gate threshold vs. a plaza/joint hub
+      const isAtHubOrPlaza = (ex: number, ez: number) => {
+        for (const [cx, cz, cr] of runnerPlazaStops) {
+          if (Math.hypot(ex - cx, ez - cz) < cr + 0.4) return true;
+        }
+        for (const [hx, hz, hr] of runnerJointHubs) {
+          if (Math.hypot(ex - hx, ez - hz) < hr + 0.4) return true;
+        }
+        return false;
+      };
+      const startPad = isAtHubOrPlaza(x1, z1) ? 0 : 0.45;
+      const endPad = isAtHubOrPlaza(x2, z2) ? 0 : 0.45;
+
       for (let k = 0; k <= samples; k++) {
         const dist = Math.min(len, k * step);
         const px = x1 + ux * dist;
         const pz = z1 + uz * dist;
-        // Keep 0.8m setback from spoke endpoints too (clean stop before boarding arches / stations)
-        const nearEnd = dist < 0.8 || dist > len - 0.8;
+        const nearEnd = dist < startPad || dist > len - endPad;
         const blocked = nearEnd || isRunnerBlocked(px, pz, s, pinOff);
         if (!blocked && runStart < 0) {
           runStart = dist;
@@ -927,15 +1123,22 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     }
   }
 
-  // Also ring the Central Plaza curb with 24 recessed solar LED ground markers
+  // Also ring the Central Plaza curb with 24 recessed solar LED ground markers (omitting spoke openings)
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
-    studSpots.push({
-      x: Math.cos(a) * 14.7,
-      y: 0.175,
-      z: Math.sin(a) * 14.7,
-      yaw: a,
-    });
+    const sx = Math.cos(a) * 14.7;
+    const sz = Math.sin(a) * 14.7;
+    let inSpoke = false;
+    for (let s = 0; s < spokes.length; s++) {
+      const [ox1, oz1, ox2, oz2, ow] = spokes[s];
+      if (segDist(sx, sz, ox1, oz1, ox2, oz2) < ow * 0.5 + 0.2) {
+        inSpoke = true;
+        break;
+      }
+    }
+    if (!inSpoke) {
+      studSpots.push({ x: sx, y: 0.175, z: sz, yaw: a });
+    }
   }
 
   const studBaseGeo = new THREE.CylinderGeometry(0.12, 0.15, 0.05, 8);
@@ -961,9 +1164,8 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   studGlowInst.computeBoundingSphere();
   root.add(studBaseInst, studGlowInst);
 
-  // 1B-2. Realistic High-Visibility Pedestrian Crosswalks (Entrance Plaza, Parking Driveways & Zone Gateways)
+  // 1B-2. Realistic High-Visibility Municipal Pedestrian Crosswalks (ONLY on active Entrance Parkway & Parking Driveways)
   const muniCwPair = makeCrosswalkTexturePair('municipal', maxAniso);
-  const parkCwPair = makeCrosswalkTexturePair('park-heritage', maxAniso);
   const pedXingTex = makePedXingSignTexture(maxAniso);
 
   const muniCwMat = new THREE.MeshStandardMaterial({
@@ -977,17 +1179,6 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
-  const parkCwMat = new THREE.MeshStandardMaterial({
-    map: parkCwPair.map,
-    emissive: 0xffffff,
-    emissiveMap: parkCwPair.emissiveMap,
-    emissiveIntensity: 0.28,
-    roughness: 0.68,
-    metalness: 0.08,
-    polygonOffset: true,
-    polygonOffsetFactor: -3,
-    polygonOffsetUnits: -3,
-  });
   const pedSignMat = new THREE.MeshStandardMaterial({
     map: pedXingTex,
     emissive: 0xffffff,
@@ -996,10 +1187,8 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     roughness: 0.36,
   });
   const amberBeaconMat = new THREE.MeshBasicMaterial({ color: 0xffc13b });
-  const bollardLensMat = new THREE.MeshBasicMaterial({ color: 0xffe094 });
 
   const crosswalkBeaconGlows: THREE.Sprite[] = [];
-  const cwBollardSpots: { x: number; z: number }[] = [];
 
   for (let ci = 0; ci < crosswalkSpecs.length; ci++) {
     const cw = crosswalkSpecs[ci];
@@ -1007,15 +1196,14 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     cwGroup.position.set(cw.x, 0, cw.z);
     cwGroup.rotation.y = cw.yaw;
 
-    // High-visibility crosswalk deck slab (flush on road/cobblestone with polygonOffset preventing any Z-fighting)
-    const deckMat = cw.style === 'municipal' ? muniCwMat : parkCwMat;
-    const cwPlane = new THREE.Mesh(new THREE.PlaneGeometry(cw.w, cw.d), deckMat);
+    // High-visibility municipal zebra crosswalk slab flush on asphalt road/driveway
+    const cwPlane = new THREE.Mesh(new THREE.PlaneGeometry(cw.w, cw.d), muniCwMat);
     cwPlane.rotation.x = -Math.PI / 2;
     cwPlane.position.y = cw.y;
     cwPlane.receiveShadow = true;
     cwGroup.add(cwPlane);
 
-    if (cw.style === 'municipal' && cw.beacons) {
+    if (cw.beacons) {
       // Twin official illuminated PED XING diamond signposts + pulsing amber crossing beacons on flanking curbs
       const postX = cw.w * 0.5 + 0.55;
       for (const side of [-1, 1]) {
@@ -1052,58 +1240,16 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         const bGlow = glow(cwGroup, side * postX, 2.7, 0, 1.85, gGold, false);
         crosswalkBeaconGlows.push(bGlow);
       }
-    } else if (cw.style === 'park-heritage' && cw.beacons) {
-      // Flanking low-profile ornamental cast-iron & brass LED pedestrian guidance bollards (clear of walkway!)
-      const cosY = Math.cos(cw.yaw);
-      const sinY = Math.sin(cw.yaw);
-      const offX = cw.w * 0.5 + 0.36;
-      for (const side of [-1, 1]) {
-        const bx = cw.x + side * offX * cosY;
-        const bz = cw.z - side * offX * sinY;
-        cwBollardSpots.push({ x: bx, z: bz });
-      }
     }
 
     root.add(cwGroup);
   }
 
-  // Instanced Ornamental Cast-Iron & Brass Illuminated Crossing Bollards for all Heritage Zone Crosswalks
-  if (cwBollardSpots.length > 0) {
-    const bolShaftGeo = new THREE.CylinderGeometry(0.085, 0.11, 0.62, 8);
-    bolShaftGeo.translate(0, 0.31, 0);
-    const bolCapGeo = new THREE.CylinderGeometry(0.115, 0.105, 0.08, 8);
-    bolCapGeo.translate(0, 0.72, 0);
-    const bolBodyGeo = mergeGeometries([bolShaftGeo, bolCapGeo], false) || bolShaftGeo;
-    bolShaftGeo.dispose();
-    bolCapGeo.dispose();
-
-    const bolLensGeo = new THREE.CylinderGeometry(0.082, 0.082, 0.12, 8);
-    bolLensGeo.translate(0, 0.63, 0);
-
-    const bolBodyInst = new THREE.InstancedMesh(bolBodyGeo, ironMat, cwBollardSpots.length);
-    const bolLensInst = new THREE.InstancedMesh(bolLensGeo, bollardLensMat, cwBollardSpots.length);
-
-    cwBollardSpots.forEach((bp, i) => {
-      dummy.position.set(bp.x, 0.12, bp.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      bolBodyInst.setMatrixAt(i, dummy.matrix);
-      bolLensInst.setMatrixAt(i, dummy.matrix);
-      glow(root, bp.x, 0.78, bp.z, 1.35, gGold, true);
-    });
-    bolBodyInst.instanceMatrix.needsUpdate = true;
-    bolBodyInst.computeBoundingSphere();
-    bolLensInst.instanceMatrix.needsUpdate = true;
-    bolLensInst.computeBoundingSphere();
-    root.add(bolBodyInst, bolLensInst);
-  }
-
-  // 1C. Illuminated Bahay-na-Bato Wayfinding Directory Totems at Major Intersections
+  // 1C. Illuminated Bahay-na-Bato Wayfinding Directory Totems on Landscaped Shoulders (100% clear of all cobblestone spokes!)
   const wayfindingSpecs: { x: number; z: number; yaw: number; lines: string[] }[] = [
     {
-      x: 5.4,
-      z: 62.6,
+      x: 8.1,
+      z: 61.8,
       yaw: 0.35,
       lines: ['↑ TICKETS & ARCH', '← LOT A (CARS)', '→ LOT B (BUSES)', '↓ SLEX PARKWAY', '★ SECURITY GATE'],
     },
@@ -1114,14 +1260,14 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
       lines: ['← BAKUNAWA RIDE', '↖ SARIMANOK SKY', '↑ SUNRISE HUB', '→ CAROUSEL & RAPIDS', '↓ EXIT & PARKING'],
     },
     {
-      x: 16.8,
-      z: 24.4,
+      x: 14.0,
+      z: 25.2,
       yaw: 2.3,
       lines: ['↑ GRAND CAROUSEL', '↖ CENTRAL PLAZA', '↓ KLINIKA & INFO', '→ RESTROOMS', '★ GARDEN LOOP'],
     },
     {
-      x: -18.5,
-      z: 27.8,
+      x: -15.4,
+      z: 27.4,
       yaw: -2.2,
       lines: ['↑ LAKESIDE PIER', '↗ CENTRAL PLAZA', '↓ TINDAHAN AGIMAT', '↓ SOUTH EXIT GATE', '★ LAKESIDE LOOP'],
     },
@@ -1158,7 +1304,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     }
 
     // Small pagoda hip cap with gold finial
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.42, 4), maroonMat);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.42, 4), maroonRoofMat);
     cap.rotation.y = Math.PI / 4;
     cap.position.y = 2.66;
     grp.add(cap);
@@ -1168,6 +1314,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
 
     glow(grp, 0, 2.0, 0.2, 2.2, gGold, true);
     root.add(grp);
+    collisionWorld.addCylinder(wf.x, wf.z, 0.52, 0, 2.9, true);
   }
 
   /* ==========================================================================
@@ -1189,9 +1336,9 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const mainSec = new THREE.Group();
   mainSec.position.set(0, 0, 65.2);
 
-  // Extended Security Plaza Apron (upgraded high-visibility municipal zebra crosswalk & PED XING beacons are mounted in Section 1B-2 at z = 68.1)
-  const secApron = new THREE.Mesh(new THREE.BoxGeometry(26.0, 0.14, 7.6), sidewalkMat);
-  secApron.position.set(0, 0.04, 1.4);
+  // Raised Main Security Forecourt Plaza (z = 63.2..69.4, flush with Lot A/B walkways & cleanly above Parkway asphalt)
+  const secApron = new THREE.Mesh(new THREE.BoxGeometry(26.4, 0.14, 6.2), sidewalkMat);
+  secApron.position.set(0, 0.1, 1.1);
   secApron.receiveShadow = true;
   mainSec.add(secApron);
 
@@ -1217,14 +1364,18 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     collisionWorld.addCylinder(sx, 65.2, 0.85, 0, 5.2, true);
   }
 
-  // Overhead Official Maroon & Gold Security Checkpoint Canopy + Backlit Sign
-  const secBeam = new THREE.Mesh(new THREE.BoxGeometry(13.2, 1.08, 1.05), maroonMat);
+  // Overhead Official Maroon & Gold Security Checkpoint Canopy (Clean flat level soffit & gold cornice trim)
+  const secBeam = new THREE.Mesh(new THREE.BoxGeometry(13.2, 1.08, 1.04), maroonMat);
   secBeam.position.set(0, 4.42, 0);
+  secBeam.castShadow = true;
+  secBeam.receiveShadow = true;
   mainSec.add(secBeam);
-  const secRoof = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.26, 2.8), maroonMat);
-  secRoof.position.set(0, 5.05, 0);
-  mainSec.add(secRoof);
-  const secTrim = new THREE.Mesh(new THREE.BoxGeometry(14.35, 0.12, 2.9), goldMat);
+  const secSoffit = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.24, 3.1), timberMat);
+  secSoffit.position.set(0, 5.02, 0);
+  secSoffit.castShadow = true;
+  secSoffit.receiveShadow = true;
+  mainSec.add(secSoffit);
+  const secTrim = new THREE.Mesh(new THREE.BoxGeometry(14.55, 0.12, 3.2), goldMat);
   secTrim.position.set(0, 4.92, 0);
   mainSec.add(secTrim);
 
@@ -1243,7 +1394,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     emissiveIntensity: 0.72,
     roughness: 0.35,
   });
-  for (const sz of [0.54, -0.54]) {
+  for (const sz of [0.56, -0.56]) {
     const sPlane = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 0.94), secSignMat);
     sPlane.position.set(0, 4.42, sz);
     if (sz < 0) sPlane.rotation.y = Math.PI;
@@ -1259,6 +1410,8 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
       const panel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.22, 0.62), steelMat);
       panel.position.set(dx + side, 1.18, 0);
       mainSec.add(panel);
+      // Slim solid archway side pillar (leaves clean open walkthrough center at dx)
+      collisionWorld.addBox(dx + side, 1.18, 65.2, 0.12, 2.36, 0.62, true);
     }
     const topBox = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.66), ironMat);
     topBox.position.set(dx, 2.38, 0);
@@ -1285,34 +1438,74 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         mainSec.add(leg);
       }
     }
+    collisionWorld.addBox(bx, 0.55, 65.55, 1.2, 1.1, 1.7, true);
   }
 
-  // Main Glass-Fronted Security Guardhouse Booth (West flank of Main Checkpoint at x = -10.5, z = 65.4)
+  // Main Brick & Reflective-Glass Security Guardhouse Booth (with recessed windows, doorway & pitched overhanging hip roof)
   const buildSentryBooth = (bx: number, bz: number, yaw: number, label: string) => {
     const b = new THREE.Group();
     b.position.set(bx, 0.06, bz);
     b.rotation.y = yaw;
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.15, 2.4), stoneMat);
-    base.position.y = 0.58;
+    // Stepped stone foundation & brick lower walls
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.84, 0.22, 2.64), stoneDarkMat);
+    plinth.position.y = 0.11;
+    plinth.receiveShadow = true;
+    b.add(plinth);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.64, 1.02, 2.44), brickMat);
+    base.position.y = 0.72;
+    base.castShadow = true;
+    base.receiveShadow = true;
     b.add(base);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.25, 2.18), boothGlassMat);
-    glass.position.y = 1.75;
+    // Projecting beveled stone window sill ledge wrapping all 4 walls
+    const sillBand = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 2.6), stoneMat);
+    sillBand.position.y = 1.24;
+    b.add(sillBand);
+
+    // Recessed reflective glass observation enclosure set back behind timber posts & mullions
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(2.28, 1.22, 2.08), boothGlassMat);
+    glass.position.y = 1.88;
     b.add(glass);
-    for (const cx of [-1.22, 1.22]) {
-      for (const cz of [-1.12, 1.12]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.48, 0.18), maroonMat);
-        post.position.set(cx, 1.25, cz);
+    // Horizontal & vertical window mullions
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.07, 2.24), ironMat);
+    midBar.position.y = 2.18;
+    b.add(midBar);
+    for (const mx of [-0.45, 0.45]) {
+      const mFront = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.22, 2.24), ironMat);
+      mFront.position.set(mx, 1.88, 0);
+      b.add(mFront);
+    }
+
+    // Recessed rear staff doorway with step & timber door
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.96, 2.02, 0.18), timberMat);
+    doorFrame.position.set(0, 1.2, -1.2);
+    b.add(doorFrame);
+    const doorStep = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.16, 0.44), stoneMat);
+    doorStep.position.set(0, 0.08, -1.44);
+    b.add(doorStep);
+
+    for (const cx of [-1.24, 1.24]) {
+      for (const cz of [-1.14, 1.14]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.42, 0.22), stoneMat);
+        post.position.set(cx, 1.38, cz);
+        post.castShadow = true;
         b.add(post);
       }
     }
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.25, 0.85, 4), maroonMat);
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = 2.95;
-    b.add(roof);
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.14, 2.85), goldMat);
+    // Overhanging timber soffit + beveled gold eaves + pitched clay-shingle hip roof
+    const soffit = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.16, 3.02), timberMat);
+    soffit.position.y = 2.6;
+    soffit.castShadow = true;
+    b.add(soffit);
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(3.32, 0.1, 3.12), goldMat);
     roofTrim.position.y = 2.52;
     b.add(roofTrim);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.48, 1.08, 4), maroonRoofMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 3.18;
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    b.add(roof);
 
     const bTex = makeOfficialSignTexture(label, 'TANDANG MYTHOS', '#142648', '#0a1428', '#ffd778', maxAniso);
     const bSign = new THREE.Mesh(
@@ -1325,7 +1518,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         roughness: 0.35,
       })
     );
-    bSign.position.set(0, 2.66, 1.44);
+    bSign.position.set(0, 2.74, 1.56);
     b.add(bSign);
 
     glow(b, 0, 2.2, 0.4, 3.6, gGold, true);
@@ -1387,6 +1580,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     }
 
     root.add(fGrp);
+    collisionWorld.addOrientedBox((x1 + x2) * 0.5, 1.3, (z1 + z2) * 0.5, 0.56, 2.6, len, yaw, true);
   };
 
   // Official front security perimeter fence flanking the Entrance, Ticket Plaza & South Exit
@@ -1410,26 +1604,49 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const vehGate = new THREE.Group();
   vehGate.position.set(0, 0, 82.8);
 
-  const tollBooth = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.4, 3.0), stoneMat);
-  tollBooth.position.set(0, 1.25, 0);
-  vehGate.add(tollBooth);
-  const tollGlass = new THREE.Mesh(new THREE.BoxGeometry(1.82, 1.05, 2.55), boothGlassMat);
-  tollGlass.position.set(0, 1.8, 0);
+  const tollBase = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.15, 3.1), brickMat);
+  tollBase.position.set(0, 0.58, 0);
+  tollBase.castShadow = true;
+  tollBase.receiveShadow = true;
+  vehGate.add(tollBase);
+  const tollSill = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.12, 3.25), stoneMat);
+  tollSill.position.set(0, 1.2, 0);
+  vehGate.add(tollSill);
+  const tollGlass = new THREE.Mesh(new THREE.BoxGeometry(1.66, 1.15, 2.76), boothGlassMat);
+  tollGlass.position.set(0, 1.84, 0);
   vehGate.add(tollGlass);
+  for (const cz of [-1.42, 0, 1.42]) {
+    for (const cx of [-0.88, 0.88]) {
+      const mPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.32, 0.14), ironMat);
+      mPost.position.set(cx, 1.85, cz);
+      vehGate.add(mPost);
+    }
+  }
+  const tollCap = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.22, 3.35), stoneMat);
+  tollCap.position.set(0, 2.52, 0);
+  vehGate.add(tollCap);
 
-  // Wide cantilevered Vehicle Gate Canopy spanning both Parkway lanes
+  // Wide cantilevered Vehicle Gate Canopy (Clean flat level canopy & gold trim spanning both Parkway lanes)
   const tollCanopy = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.55, 3.6), maroonMat);
   tollCanopy.position.set(0, 4.45, 0);
+  tollCanopy.castShadow = true;
+  tollCanopy.receiveShadow = true;
   vehGate.add(tollCanopy);
   const tollTrim = new THREE.Mesh(new THREE.BoxGeometry(15.0, 0.14, 3.72), goldMat);
   tollTrim.position.set(0, 4.18, 0);
   vehGate.add(tollTrim);
 
   for (const px of [-6.6, 6.6]) {
+    const colFoot = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.55, 0.82), stoneDarkMat);
+    colFoot.position.set(px, 0.28, 0);
+    vehGate.add(colFoot);
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 4.2, 8), stoneMat);
     col.position.set(px, 2.1, 0);
+    col.castShadow = true;
     vehGate.add(col);
+    collisionWorld.addCylinder(px, 82.8, 0.46, 0, 4.3, true);
   }
+  collisionWorld.addBox(0, 1.4, 82.8, 2.1, 2.8, 3.35, true);
 
   const tollSignTex = makeOfficialSignTexture(
     'TANDANG MYTHOS PARKWAY',
@@ -1501,6 +1718,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     const guard = buildSecurityGuard(guardMats, gs.duty, gs.x, gs.z, gs.yaw, i * 1.37);
     root.add(guard.group);
     securityGuards.push(guard);
+    collisionWorld.addCylinder(gs.x, gs.z, 0.34, 0, 1.85, true);
   });
 
   /* ==========================================================================
@@ -1516,7 +1734,14 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const lotATex = makeParkingAsphaltTexture(2, 10, true, false, maxAniso);
   const lotAMesh = new THREE.Mesh(
     new THREE.BoxGeometry(lotAW, 0.22, lotAD),
-    new THREE.MeshStandardMaterial({ map: lotATex, roughness: 0.84, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      map: lotATex,
+      normalMap: pbrLib.asphaltPbr.normalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughnessMap: pbrLib.asphaltPbr.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.05,
+    })
   );
   lotAMesh.position.set(lotACx, 0.04, lotACz);
   lotAMesh.receiveShadow = true;
@@ -1530,7 +1755,14 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const lotBTex = makeParkingAsphaltTexture(2, 11, false, true, maxAniso);
   const lotBMesh = new THREE.Mesh(
     new THREE.BoxGeometry(lotBW, 0.22, lotBD),
-    new THREE.MeshStandardMaterial({ map: lotBTex, roughness: 0.84, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      map: lotBTex,
+      normalMap: pbrLib.asphaltPbr.normalMap,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughnessMap: pbrLib.asphaltPbr.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.05,
+    })
   );
   lotBMesh.position.set(lotBCx, 0.04, lotBCz);
   lotBMesh.receiveShadow = true;
@@ -1544,18 +1776,21 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     root.add(drive);
   }
 
-  // Dedicated Raised Pedestrian Walkways connecting Lot A & Lot B directly to Main Security Plaza & South Exit
-  const lotAWalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.24, 3.6), sidewalkMat);
-  lotAWalk.position.set(-15.5, 0.08, 66.2);
+  // Dedicated Raised Pedestrian Walkways connecting Lot A & Lot B parking crosswalks directly to Main Security Plaza
+  const lotAWalk = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.18, 3.2), sidewalkMat);
+  lotAWalk.position.set(-15.8, 0.08, 67.6);
+  lotAWalk.receiveShadow = true;
   root.add(lotAWalk);
 
-  const lotBWalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.24, 3.6), sidewalkMat);
-  lotBWalk.position.set(15.5, 0.08, 66.2);
+  const lotBWalk = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.18, 3.2), sidewalkMat);
+  lotBWalk.position.set(15.8, 0.08, 67.6);
+  lotBWalk.receiveShadow = true;
   root.add(lotBWalk);
 
   // Connecting South Exit Walkway cleanly into Lot A North Sidewalk (z = 50..56)
   const exitToLotA = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.2, 6.2), sidewalkMat);
   exitToLotA.position.set(-20.4, 0.06, 53.2);
+  exitToLotA.receiveShadow = true;
   root.add(exitToLotA);
 
   // Perimeter Concrete Curbs framing Lot A and Lot B
@@ -1603,23 +1838,37 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   buildLotSignArch(-12.2, 78.2, 'PARKING LOT A', 'CARS · SUVs · PWD PRIORITY');
   buildLotSignArch(12.2, 78.2, 'PARKING LOT B', 'CARS · MOTORCYCLES · TOUR BUSES');
 
-  // Covered Philippine Motorcycle Parking Shelter & Shaded Tour-Bus Drop-Off Shelter in Lot B
+  // Covered Philippine Motorcycle Parking Shelter & Shaded Tour-Bus Drop-Off Shelter with Pitched Roof & Concrete Pier Bases
   const buildParkingShelter = (x: number, z: number, w: number, d: number, label: string) => {
     const sh = new THREE.Group();
     sh.position.set(x, 0, z);
     for (const sx of [-w * 0.44, 0, w * 0.44]) {
       for (const sz of [-d * 0.42, d * 0.42]) {
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), concreteMat);
+        foot.position.set(sx, 0.18, sz);
+        sh.add(foot);
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.75, 6), ironMat);
-        post.position.set(sx, 1.38, sz);
+        post.position.set(sx, 1.48, sz);
+        post.castShadow = true;
         sh.add(post);
       }
+      // Roof purlin truss beam
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, d * 0.92), ironMat);
+      beam.position.set(sx, 2.8, 0);
+      sh.add(beam);
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), maroonMat);
-    roof.position.y = 2.82;
-    roof.rotation.x = 0.08;
+    const soffit = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.12, d + 0.3), timberMat);
+    soffit.position.y = 2.86;
+    sh.add(soffit);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 0.95, 4), maroonRoofMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set((w + 0.6) * 0.72, 1, (d + 0.6) * 0.72);
+    roof.position.y = 3.36;
+    roof.castShadow = true;
+    roof.receiveShadow = true;
     sh.add(roof);
-    const fascia = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.12, 0.12), goldMat);
-    fascia.position.set(0, 2.72, d * 0.5);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(w + 0.38, 0.12, 0.14), goldMat);
+    fascia.position.set(0, 2.78, d * 0.5 + 0.14);
     sh.add(fascia);
 
     const sTex = makeOfficialSignTexture(label, 'COVERED BAY', '#1d324d', '#0f1c2e', '#f5d276', maxAniso);
@@ -1633,7 +1882,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         roughness: 0.4,
       })
     );
-    s.position.set(0, 2.95, d * 0.5 + 0.06);
+    s.position.set(0, 2.95, d * 0.5 + 0.28);
     sh.add(s);
     glow(sh, 0, 2.55, 0, 3.6, gGold, true);
     root.add(sh);
@@ -1642,12 +1891,12 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   buildParkingShelter(21.5, 58.6, 11.5, 3.8, 'MOTORCYCLE PARKING');
   buildParkingShelter(53.0, 57.6, 13.5, 4.0, 'TOUR BUS & SHUTTLE BAY');
 
-  // 3C. Landscaped Concrete Shade-Tree Islands Inside Both Parking Lots (aligned flush with bay dividers, clear of aisles & tour buses)
+  // 3C. Landscaped Concrete Shade-Tree Islands Inside Both Parking Lots (clear of aisles, walkways & tour buses)
   const islandTrees: { x: number; z: number; s: number }[] = [
     { x: -53.5, z: 65.2, s: 1.04 },
     { x: -35.2, z: 65.2, s: 1.1 },
-    { x: -17.0, z: 65.2, s: 1.0 },
-    { x: 16.6, z: 65.2, s: 1.02 },
+    { x: -17.0, z: 62.2, s: 1.0 },
+    { x: 16.6, z: 62.2, s: 1.02 },
     { x: 34.4, z: 65.2, s: 1.1 },
     { x: 42.8, z: 65.2, s: 1.05 },
   ];
@@ -1659,6 +1908,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     const soil = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.38, 1.9), islandSoilMat);
     soil.position.set(it.x, 0.18, it.z);
     root.add(soil);
+    collisionWorld.addBox(it.x, 1.6, it.z, 3.4, 3.2, 2.4, true);
   }
 
   const lotBarkTex = getTreeBarkTextures(maxAniso);
@@ -1794,10 +2044,21 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   root.add(lotBLight);
 
   /* ==========================================================================
-   *  4. DIVERSE PARKED VEHICLES (~58 MULTI-PART VEHICLES + SECURITY PATROL SUV)
+   *  4. DIVERSE PARKED VEHICLES (SCULPTED CARS, SPORTS, SUVs, PICKUPS, VANS,
+   *     JEEPNEYS, TOUR BUSES, SECURITY PATROL SUV & MOTORCYCLES)
    * ========================================================================== */
 
-  type ParkedKind = 'sedan' | 'hatch' | 'suv' | 'van' | 'pickup' | 'jeepney' | 'bus' | 'truck' | 'patrol';
+  type ParkedKind =
+    | 'sedan'
+    | 'hatchback'
+    | 'sports'
+    | 'suv'
+    | 'van'
+    | 'pickup'
+    | 'jeepney'
+    | 'bus'
+    | 'truck'
+    | 'patrol';
 
   interface ParkedVehicleSpec {
     x: number;
@@ -1805,7 +2066,6 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     yaw: number;
     kind: ParkedKind;
     color: number;
-    cabColor?: number;
   }
 
   const parkedList: ParkedVehicleSpec[] = [];
@@ -1815,28 +2075,27 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const jeepPalette = [0xe83b35, 0x1ca3d4, 0xf2b522, 0x28b86b, 0xcf388c];
   const busPalette = [0x1c5aa6, 0x8f1d28, 0x1c6b47, 0xd49b24];
 
-  // ---- LOT A (West Guest Cars, SUVs, Vans, Pickups & PWD Priority Stalls) ----
-  // North row of Lot A (z = 59.0, facing South or North)
+  // ---- LOT A (West Guest Cars, Sports Coupes, SUVs, Vans, Pickups & PWD Priority Stalls) ----
   const lotANorthXs = [-54.5, -50.2, -46.0, -41.8, -37.5, -33.2, -29.0, -24.8, -16.2];
-  const lotAKinds: ParkedKind[] = ['sedan', 'suv', 'hatch', 'pickup', 'van', 'sedan', 'suv', 'hatch', 'suv'];
+  const lotAKinds: ParkedKind[] = ['sedan', 'suv', 'hatchback', 'pickup', 'van', 'sports', 'suv', 'hatchback', 'suv'];
   lotANorthXs.forEach((px, idx) => {
     parkedList.push({
       x: px,
       z: 59.0 + (idx % 2) * 0.25,
       yaw: idx % 3 === 0 ? Math.PI : 0,
       kind: lotAKinds[idx % lotAKinds.length],
-      color: carPalette[(idx * 3) % carPalette.length],
+      color: lotAKinds[idx % lotAKinds.length] === 'sports' ? 0xd6242b : carPalette[(idx * 3) % carPalette.length],
     });
   });
 
-  // Middle North-facing bank of Lot A (z = 65.4, leaving island gaps at -53.5, -35, -16.8)
-  const lotAMidXs = [-49.4, -45.2, -41.0, -30.5, -26.2, -22.0];
+  // Middle North-facing bank of Lot A (z = 65.2, leaving island gaps & open pedestrian crosswalk access at x = -22.0)
+  const lotAMidXs = [-49.4, -45.2, -41.0, -30.5, -26.2];
   lotAMidXs.forEach((px, idx) => {
     parkedList.push({
       x: px,
       z: 65.2,
       yaw: 0,
-      kind: (['suv', 'sedan', 'van', 'pickup', 'hatch', 'sedan'] as ParkedKind[])[idx % 6],
+      kind: (['suv', 'sedan', 'van', 'pickup', 'hatchback', 'sedan'] as ParkedKind[])[idx % 6],
       color: carPalette[(idx * 5 + 2) % carPalette.length],
     });
   });
@@ -1845,12 +2104,13 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const lotASouthXs = [-54.2, -49.8, -45.4, -41.0, -36.6, -32.2, -27.8, -23.4, -19.0];
   lotASouthXs.forEach((px, idx) => {
     if (idx === 4) return; // Realistic open empty stall!
+    const kind = (['sedan', 'pickup', 'suv', 'hatchback', 'van', 'sports', 'suv', 'hatchback', 'pickup'] as ParkedKind[])[idx];
     parkedList.push({
       x: px,
       z: 79.0 - (idx % 2) * 0.2,
       yaw: Math.PI + (idx % 3 - 1) * 0.04,
-      kind: (['sedan', 'pickup', 'suv', 'hatch', 'van', 'sedan', 'suv', 'hatch', 'pickup'] as ParkedKind[])[idx],
-      color: carPalette[(idx * 2 + 4) % carPalette.length],
+      kind,
+      color: kind === 'sports' ? 0xf2b718 : carPalette[(idx * 2 + 4) % carPalette.length],
     });
   });
 
@@ -1861,18 +2121,16 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     yaw: Math.PI * 0.5,
     kind: 'patrol',
     color: 0xf4f7fb,
-    cabColor: 0x162b52,
   });
 
   // ---- LOT B (East Guest Cars, Vans, 5 Jeepneys, 4 Tour Buses & Utility Truck) ----
-  // West half of Lot B: Guest Cars, SUVs, Vans & Pickups (z = 65.2 & z = 79.0)
-  const lotBCarNorthXs = [21.2, 25.4, 29.6, 38.6];
+  const lotBCarNorthXs = [25.4, 29.6, 38.6];
   lotBCarNorthXs.forEach((px, idx) => {
     parkedList.push({
       x: px,
       z: 65.2,
       yaw: idx % 2 === 0 ? 0 : Math.PI,
-      kind: (['suv', 'sedan', 'van', 'pickup', 'hatch'] as ParkedKind[])[idx % 5],
+      kind: (['suv', 'sedan', 'van', 'pickup', 'hatchback'] as ParkedKind[])[idx % 5],
       color: carPalette[(idx * 4 + 1) % carPalette.length],
     });
   });
@@ -1880,12 +2138,13 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const lotBCarSouthXs = [18.0, 22.4, 26.8, 31.2, 35.6, 40.0];
   lotBCarSouthXs.forEach((px, idx) => {
     if (idx === 2) return; // Realistic open stall
+    const kind = (['sedan', 'van', 'suv', 'pickup', 'sports', 'suv'] as ParkedKind[])[idx];
     parkedList.push({
       x: px,
       z: 79.0,
       yaw: Math.PI,
-      kind: (['sedan', 'van', 'suv', 'pickup', 'hatch', 'suv'] as ParkedKind[])[idx],
-      color: carPalette[(idx * 3 + 6) % carPalette.length],
+      kind,
+      color: kind === 'sports' ? 0x1678c2 : carPalette[(idx * 3 + 6) % carPalette.length],
     });
   });
 
@@ -1897,7 +2156,6 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
       yaw: Math.PI + 0.14,
       kind: 'jeepney',
       color: jeepPalette[j % jeepPalette.length],
-      cabColor: 0xf7f2e4,
     });
   }
 
@@ -1909,7 +2167,6 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
       yaw: -0.22,
       kind: 'bus',
       color: busPalette[b % busPalette.length],
-      cabColor: 0xdbe6f2,
     });
   }
 
@@ -1919,117 +2176,58 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     z: 59.0,
     yaw: 0,
     kind: 'truck',
-    color: 0xe6ebf0,
-    cabColor: 0x264b78,
+    color: 0x264b78,
   });
 
-  // Build Instanced Multi-Part Parked Vehicles (Chassis, Cabin, 4 Wheels, Headlights, Taillights)
+  // Bake all static parked cars, SUVs, jeepneys, buses, trucks, and motorcycles into
+  // 5 world-space merged THREE.Meshes (slashing 72 draw calls -> 5 with 100% identical detail!)
   const vCount = parkedList.length;
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-
-  // Merged 4-wheel unit geometry (scaled per vehicle width & length!)
-  const wheelParts: THREE.BufferGeometry[] = [];
-  for (const wx of [-0.48, 0.48]) {
-    for (const wz of [-0.32, 0.32]) {
-      const wh = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8);
-      wh.rotateZ(Math.PI / 2);
-      wh.translate(wx, 0.16, wz);
-      wheelParts.push(wh);
-    }
-  }
-  const fourWheelsGeo = mergeGeometries(wheelParts, false) || wheelParts[0];
-  wheelParts.forEach((g) => g.dispose());
-
-  // Concrete wheel-stop bumper per car bay
   const wheelStopGeo = new THREE.BoxGeometry(1.75, 0.14, 0.2);
-
-  const pChassisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.45 });
-  const pCabinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.38 });
-  const pWheelMat = new THREE.MeshStandardMaterial({ color: 0x191c22, roughness: 0.88 });
-
-  const pChassisInst = new THREE.InstancedMesh(unitBox, pChassisMat, vCount);
-  const pCabinInst = new THREE.InstancedMesh(unitBox, pCabinMat, vCount);
-  const pWheelInst = new THREE.InstancedMesh(fourWheelsGeo, pWheelMat, vCount);
   const pStopInst = new THREE.InstancedMesh(wheelStopGeo, concreteMat, vCount);
-  const col = new THREE.Color();
 
   let patrolPos: THREE.Vector3 | null = null;
+  const allParkedPlacements: StaticVehiclePlacement[] = [];
 
   parkedList.forEach((pv, i) => {
-    let len = 4.2, wid = 1.85, bodyH = 0.72, cabLen = 2.15, cabH = 0.62, cabOff = -0.15;
-    let cabHex = pv.cabColor ?? 0x1c2636;
-
-    if (pv.kind === 'hatch') {
-      len = 3.7; wid = 1.76; bodyH = 0.72; cabLen = 2.25; cabH = 0.62; cabOff = -0.25;
-    } else if (pv.kind === 'suv' || pv.kind === 'patrol') {
-      len = 4.65; wid = 2.02; bodyH = 0.88; cabLen = 2.9; cabH = 0.78; cabOff = -0.28;
-    } else if (pv.kind === 'van') {
-      len = 4.95; wid = 2.02; bodyH = 0.96; cabLen = 3.75; cabH = 0.92; cabOff = -0.22;
-    } else if (pv.kind === 'pickup') {
-      len = 5.1; wid = 2.02; bodyH = 0.88; cabLen = 1.85; cabH = 0.76; cabOff = 0.45;
-    } else if (pv.kind === 'jeepney') {
-      len = 5.4; wid = 1.96; bodyH = 0.92; cabLen = 4.15; cabH = 0.96; cabOff = -0.52;
-      cabHex = pv.cabColor ?? 0xf7f2e4;
-    } else if (pv.kind === 'bus') {
-      len = 9.8; wid = 2.48; bodyH = 1.35; cabLen = 9.4; cabH = 1.55; cabOff = 0;
-      cabHex = pv.cabColor ?? 0xdbe6f2;
-    } else if (pv.kind === 'truck') {
-      len = 6.8; wid = 2.3; bodyH = 0.96; cabLen = 4.6; cabH = 1.82; cabOff = -0.85;
-      cabHex = 0xeff3f7;
-    }
+    const designKind: VehicleDesignKind = pv.kind === 'patrol' ? 'suv' : pv.kind;
+    const dims = VEHICLE_DIMENSIONS[designKind];
+    allParkedPlacements.push({
+      kind: designKind,
+      x: pv.x,
+      y: 0.15,
+      z: pv.z,
+      yaw: pv.yaw,
+      colorHex: pv.color,
+    });
 
     const fwdX = Math.sin(pv.yaw);
     const fwdZ = Math.cos(pv.yaw);
 
-    // Lower body chassis
-    dummy.position.set(pv.x, 0.16 + bodyH * 0.5 + 0.14, pv.z);
-    dummy.rotation.set(0, pv.yaw, 0);
-    dummy.scale.set(wid, bodyH, len);
-    dummy.updateMatrix();
-    pChassisInst.setMatrixAt(i, dummy.matrix);
-
-    // Upper cabin / roof / cargo box
-    dummy.position.set(pv.x + fwdX * cabOff, 0.16 + bodyH + cabH * 0.5 + 0.12, pv.z + fwdZ * cabOff);
-    dummy.rotation.set(0, pv.yaw, 0);
-    dummy.scale.set(wid * 0.88, cabH, cabLen);
-    dummy.updateMatrix();
-    pCabinInst.setMatrixAt(i, dummy.matrix);
-
-    // 4 rubber wheels
-    dummy.position.set(pv.x, 0.16, pv.z);
-    dummy.rotation.set(0, pv.yaw, 0);
-    dummy.scale.set(wid, pv.kind === 'bus' ? 1.5 : 1.0, len);
-    dummy.updateMatrix();
-    pWheelInst.setMatrixAt(i, dummy.matrix);
-
     // Concrete wheel-stop curb ahead of vehicle
-    dummy.position.set(pv.x + fwdX * (len * 0.44), 0.21, pv.z + fwdZ * (len * 0.44));
+    dummy.position.set(pv.x + fwdX * (dims.len * 0.44), 0.21, pv.z + fwdZ * (dims.len * 0.44));
     dummy.rotation.set(0, pv.yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     pStopInst.setMatrixAt(i, dummy.matrix);
 
-    col.setHex(pv.color);
-    pChassisInst.setColorAt(i, col);
-    col.setHex(cabHex);
-    pCabinInst.setColorAt(i, col);
-
     if (pv.kind === 'patrol') {
-      patrolPos = new THREE.Vector3(pv.x, 0.16 + bodyH + cabH + 0.2, pv.z);
+      patrolPos = new THREE.Vector3(pv.x, 0.15 + dims.height + 0.08, pv.z);
     }
+    collisionWorld.addOrientedBox(
+      pv.x,
+      0.15 + dims.height * 0.5,
+      pv.z,
+      dims.wid,
+      dims.height,
+      dims.len,
+      pv.yaw,
+      true
+    );
   });
 
-  pChassisInst.instanceMatrix.needsUpdate = true;
-  if (pChassisInst.instanceColor) pChassisInst.instanceColor.needsUpdate = true;
-  pChassisInst.computeBoundingSphere();
-  pCabinInst.instanceMatrix.needsUpdate = true;
-  if (pCabinInst.instanceColor) pCabinInst.instanceColor.needsUpdate = true;
-  pCabinInst.computeBoundingSphere();
-  pWheelInst.instanceMatrix.needsUpdate = true;
-  pWheelInst.computeBoundingSphere();
   pStopInst.instanceMatrix.needsUpdate = true;
   pStopInst.computeBoundingSphere();
-  root.add(pChassisInst, pCabinInst, pWheelInst, pStopInst);
+  root.add(pStopInst);
 
   // Security Patrol SUV Rooftop Alternating Red-and-Blue LED Lightbar
   let patrolRedGlow: THREE.Sprite | null = null;
@@ -2042,36 +2240,40 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     patrolBlueGlow = glow(root, patrolPos.x, patrolPos.y + 0.14, patrolPos.z + 0.36, 2.2, gCyan, false);
   }
 
-  // 4B. 10 Parked Motorcycles / Scooters inside the Covered Lot B Motorcycle Bay
-  const motoCount = 10;
-  const motoBodyGeo = new THREE.BoxGeometry(0.42, 0.65, 1.75);
-  motoBodyGeo.translate(0, 0.62, 0);
-  const motoSeatGeo = new THREE.BoxGeometry(0.36, 0.16, 0.82);
-  motoSeatGeo.translate(0, 0.96, -0.15);
-  const motoHandleGeo = new THREE.BoxGeometry(0.76, 0.08, 0.08);
-  motoHandleGeo.translate(0, 1.12, 0.56);
-  const motoGeo = mergeGeometries([motoBodyGeo, motoSeatGeo, motoHandleGeo], false) || motoBodyGeo;
-  [motoBodyGeo, motoSeatGeo, motoHandleGeo].forEach((g) => g.dispose());
+  // 4B. 10 Sculpted Parked Motorcycles (Scooters, Sportbikes & Cruisers) in Covered Lot B Motorcycle Bay
+  const motoColors = [0xd62828, 0x1d4e89, 0x22262e, 0xf2b705, 0xe8edf2, 0x2a9d8f, 0xe85a1c];
+  const parkedMotoKinds: VehicleDesignKind[] = [
+    'scooter',
+    'sportbike',
+    'scooter',
+    'cruiser',
+    'sportbike',
+    'scooter',
+    'cruiser',
+    'scooter',
+    'sportbike',
+    'scooter',
+  ];
 
-  const motoInst = new THREE.InstancedMesh(
-    motoGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.45 }),
-    motoCount
-  );
-  const motoColors = [0xd62828, 0x1d4e89, 0x22262e, 0xf2b705, 0xe8edf2, 0x2a9d8f];
-  for (let m = 0; m < motoCount; m++) {
-    dummy.position.set(16.6 + m * 1.08, 0.15, 58.6);
-    dummy.rotation.set(0, 0.12 + (m % 3 - 1) * 0.08, 0.08); // Slight kickstand lean!
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    motoInst.setMatrixAt(m, dummy.matrix);
-    col.setHex(motoColors[m % motoColors.length]);
-    motoInst.setColorAt(m, col);
-  }
-  motoInst.instanceMatrix.needsUpdate = true;
-  if (motoInst.instanceColor) motoInst.instanceColor.needsUpdate = true;
-  motoInst.computeBoundingSphere();
-  root.add(motoInst);
+  parkedMotoKinds.forEach((mk, m) => {
+    allParkedPlacements.push({
+      kind: mk,
+      x: 16.6 + m * 1.08,
+      y: 0.15,
+      z: 58.6,
+      yaw: 0.12 + ((m % 3) - 1) * 0.08,
+      roll: 0.11, // Natural parked kickstand tilt
+      colorHex: motoColors[m % motoColors.length],
+    });
+  });
+
+  const bakedParkedGroup = buildBakedStaticVehicleGroup(allParkedPlacements, {
+    lightsOn: false,
+    includeRider: false,
+  });
+  root.add(bakedParkedGroup);
+
+  collisionWorld.addBox(21.5, 0.7, 58.6, 10.6, 1.4, 1.9, true);
 
   return {
     markDynamic: () => {
@@ -2082,36 +2284,105 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
       if (patrolRedGlow) markDynamicSubtree(patrolRedGlow);
       if (patrolBlueGlow) markDynamicSubtree(patrolBlueGlow);
     },
-    update: (t: number, _dt: number, eco: boolean) => {
-      // 1. Animate all 8 Uniformed Security Guards (bag wanding, guest waving, traffic baton marshaling)
+    update: (t: number, dt: number, eco: boolean) => {
+      const safeDt = dt > 0.0005 ? Math.min(dt, 0.06) : 0.016;
+      // 1. Natural everyday animations for all 8 Uniformed Security Guards
+      //    (breathing, subtle weight shifts, elbow-articulated gestures with calm observant pauses)
       for (let i = 0; i < securityGuards.length; i++) {
         const sg = securityGuards[i];
         const ph = t + sg.phase;
+        const breath = Math.sin(ph * 1.85);
+        const shift = Math.sin(ph * 0.58);
 
-        // Attentive head scanning left/right
-        sg.head.rotation.y = Math.sin(ph * 0.95) * 0.34;
-        sg.head.rotation.x = Math.sin(ph * 0.6) * 0.06;
+        let targetTorsoX = 0.015 + breath * 0.015;
+        let targetTorsoY = shift * 0.06;
+        let targetTorsoZ = shift * 0.02;
+        let targetHeadY = Math.sin(ph * 0.65) * 0.28 + Math.sin(ph * 0.27) * 0.1;
+        let targetHeadX = 0.02 + Math.sin(ph * 0.45) * 0.05;
+
+        let targetRArmX = -0.08 + breath * 0.02;
+        let targetRArmZ = 0.07;
+        let targetRElbowX = -0.26;
+
+        let targetLArmX = -0.08 - breath * 0.02;
+        let targetLArmZ = -0.07;
+        let targetLElbowX = -0.24;
 
         if (sg.duty === 'wand') {
-          // Smooth horizontal bag-check metal-detector wand sweep
-          sg.rightArm.rotation.x = -0.88 + Math.sin(ph * 2.6) * 0.12;
-          sg.rightArm.rotation.z = 0.18 + Math.sin(ph * 3.1) * 0.34;
-          sg.leftArm.rotation.x = -0.22;
+          // Bag-inspection metal-detector wand sweep interleaved with attentive rest pauses
+          const active = evaluateStaffDutyPulse(t, sg.phase * 1.4, 7.2, 0.52);
+          const sweep = Math.sin(ph * 2.35);
+          targetTorsoX += active * 0.09;
+          targetTorsoY += active * sweep * 0.12;
+          targetHeadX = 0.04 + active * 0.16;
+          targetHeadY = (1 - active) * targetHeadY + active * sweep * 0.18;
+
+          targetRArmX = -0.18 - active * (0.58 - Math.cos(ph * 2.35) * 0.08);
+          targetRArmZ = 0.08 + active * (0.14 + sweep * 0.28);
+          targetRElbowX = -0.34 - active * (0.46 - Math.abs(sweep) * 0.12);
+
+          targetLArmX = -0.16 - active * 0.14;
+          targetLElbowX = -0.32 - active * 0.22;
         } else if (sg.duty === 'wave') {
-          // Welcoming gesture guiding guests through metal detector lanes
-          sg.rightArm.rotation.x = -0.72 + Math.sin(ph * 2.2) * 0.38;
-          sg.rightArm.rotation.z = 0.22;
-          sg.leftArm.rotation.x = -0.35;
+          // Courteous welcoming beckon guiding guests through security lanes, then resting at ready
+          const active = evaluateStaffDutyPulse(t, sg.phase * 1.8, 6.8, 0.46);
+          const beckon = Math.sin(ph * 2.9);
+          targetTorsoY += active * 0.1;
+          targetHeadX = -0.02 + active * Math.sin(ph * 2.1) * 0.05;
+          targetHeadY = (1 - active) * targetHeadY + active * 0.12;
+
+          targetRArmX = -0.14 - active * (0.52 + beckon * 0.24);
+          targetRArmZ = 0.08 + active * (0.16 + beckon * 0.08);
+          targetRElbowX = -0.26 - active * (0.72 + beckon * 0.26);
+
+          // Left hand holds clipboard steadily near hip/chest
+          targetLArmX = -0.32;
+          targetLArmZ = -0.06;
+          targetLElbowX = -0.68;
         } else if (sg.duty === 'traffic') {
-          // Crisp upward/sweeping traffic baton marshaling toward Lot A & Lot B
-          sg.rightArm.rotation.x = -1.35 + Math.sin(ph * 3.4) * 0.55;
-          sg.rightArm.rotation.z = 0.24 + Math.cos(ph * 3.4) * 0.22;
-          sg.leftArm.rotation.x = -0.25 + Math.sin(ph * 1.4) * 0.1;
+          // Crisp everyday traffic-baton marshaling cycles toward Lot A & Lot B with observant breaks
+          const active = evaluateStaffDutyPulse(t, sg.phase * 1.2, 6.2, 0.62);
+          const marshal = Math.sin(ph * 3.0);
+          targetTorsoY += active * (0.12 + marshal * 0.08);
+          targetTorsoZ += active * marshal * 0.03;
+
+          targetRArmX = -0.24 - active * (0.96 + marshal * 0.44);
+          targetRArmZ = 0.1 + active * (0.2 + Math.cos(ph * 3.0) * 0.18);
+          targetRElbowX = -0.32 - active * (0.42 - marshal * 0.24);
+
+          targetLArmX = -0.18 - active * 0.28;
+          targetLArmZ = -0.08 - active * 0.1;
+          targetLElbowX = -0.34 - active * 0.36;
         } else {
-          // Attentive South Exit guard holding clipboard & nodding to departing guests
-          sg.rightArm.rotation.x = -0.28 + Math.sin(ph * 1.5) * 0.14;
-          sg.leftArm.rotation.x = -0.58;
+          // Attentive South Exit guard consulting clipboard & giving polite nods to departing guests
+          const check = evaluateStaffDutyPulse(t, sg.phase * 1.5, 8.0, 0.42);
+          targetHeadX = 0.03 + check * 0.22;
+          targetHeadY = (1 - check) * targetHeadY - check * 0.14;
+          targetTorsoX += check * 0.04;
+
+          targetLArmX = -0.34 - check * 0.28;
+          targetLArmZ = -0.06;
+          targetLElbowX = -0.66 - check * 0.38;
+
+          targetRArmX = -0.14 - check * (0.36 + Math.sin(ph * 3.2) * 0.08);
+          targetRArmZ = 0.08 - check * 0.14;
+          targetRElbowX = -0.26 - check * (0.68 + Math.sin(ph * 3.2) * 0.12);
         }
+
+        sg.upperBody.rotation.x = dampValue(sg.upperBody.rotation.x, targetTorsoX, 6.0, safeDt);
+        sg.upperBody.rotation.y = dampValue(sg.upperBody.rotation.y, targetTorsoY, 5.5, safeDt);
+        sg.upperBody.rotation.z = dampValue(sg.upperBody.rotation.z, targetTorsoZ, 5.5, safeDt);
+
+        sg.head.rotation.y = dampValue(sg.head.rotation.y, targetHeadY, 6.0, safeDt);
+        sg.head.rotation.x = dampValue(sg.head.rotation.x, targetHeadX, 6.0, safeDt);
+
+        sg.rightArm.rotation.x = dampValue(sg.rightArm.rotation.x, targetRArmX, 7.5, safeDt);
+        sg.rightArm.rotation.z = dampValue(sg.rightArm.rotation.z, targetRArmZ, 7.5, safeDt);
+        sg.rightElbow.rotation.x = dampValue(sg.rightElbow.rotation.x, targetRElbowX, 8.0, safeDt);
+
+        sg.leftArm.rotation.x = dampValue(sg.leftArm.rotation.x, targetLArmX, 7.0, safeDt);
+        sg.leftArm.rotation.z = dampValue(sg.leftArm.rotation.z, targetLArmZ, 7.0, safeDt);
+        sg.leftElbow.rotation.x = dampValue(sg.leftElbow.rotation.x, targetLElbowX, 7.5, safeDt);
       }
 
       // 2. Smooth periodic open/close cycle on Incoming Parkway Boom Barrier Arm

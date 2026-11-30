@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { markDynamicSubtree } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
+import { getDetailedHumanGeometries } from './RealisticHumanBuilder';
 
 export interface TicketBoothMaterials {
   stM: THREE.MeshStandardMaterial;
@@ -49,9 +50,12 @@ interface TurnstileLaneState {
 
 interface CashierAnimState {
   group: THREE.Group;
+  upperBody: THREE.Group;
   head: THREE.Object3D;
   rightArm: THREE.Object3D;
+  rightElbow: THREE.Object3D;
   leftArm: THREE.Object3D;
+  leftElbow: THREE.Object3D;
   ticketProp: THREE.Mesh;
   baseYaw: number;
   payTimer: number;
@@ -259,15 +263,19 @@ export function buildTicketBoothPlaza(
   });
 
   const glassTex = createWindowGlassTexture();
-  const glassMat = new THREE.MeshStandardMaterial({
+  const glassMat = new THREE.MeshPhysicalMaterial({
     map: glassTex,
     color: 0xfff5db,
     emissive: 0xffd57c,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.3,
     transparent: true,
-    opacity: 0.48,
-    roughness: 0.12,
-    metalness: 0.25,
+    opacity: 0.56,
+    roughness: 0.07,
+    metalness: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 0.96,
+    envMapIntensity: 1.85,
     depthWrite: false,
   });
 
@@ -299,7 +307,7 @@ export function buildTicketBoothPlaza(
     kg.position.set(kx, 0.12, kioskZ);
 
     // Register solid-body collision box for booth footprint so camera/agents never clip inside
-    collisionWorld.addBox(kx, kioskZ, 2.05, 1.85, 0, 5.2, true);
+    collisionWorld.addBox(kx, 2.6, kioskZ, 3.56, 5.2, 3.36, true);
 
     // Stepped adobe stone foundation plinth
     const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.75, 0.32, 3.25), mats.plinthM);
@@ -472,77 +480,100 @@ export function buildTicketBoothPlaza(
     eFace.position.set(0, 1.48, 0.1);
     easel.add(eFace);
     kg.add(easel);
+    collisionWorld.addCylinder(kx + side * 2.38, kioskZ + 1.48, 0.56, 0, 2.1, true);
 
     // -----------------------------------------------------------------------
-    // 2B. ANIMATED UNIFORMED PARK CASHIER INSIDE EACH BOOTH
+    // 2B. ANIMATED UNIFORMED PARK CASHIER INSIDE EACH BOOTH (SCULPTED 3D RIG)
     // -----------------------------------------------------------------------
+    const hGeo = getDetailedHumanGeometries();
     const cGroup = new THREE.Group();
-    cGroup.position.set(0, 0.62, 0.18);
+    cGroup.position.set(0, 0.44, 0.18);
     const baseYaw = -side * 0.28; // Gently angled toward South & Inner teller windows
     cGroup.rotation.y = baseYaw;
 
-    const cTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.56, 8), vestMat);
-    cTorso.position.y = 0.72;
-    cGroup.add(cTorso);
+    // Articulated upperBody spine pivot so cashier breathes and leans gently toward teller window
+    const cUpperBody = new THREE.Group();
+    cUpperBody.position.set(0, 0.56, 0);
+    cGroup.add(cUpperBody);
+
+    const cTorso = new THREE.Mesh(hGeo.torso, vestMat);
+    cTorso.position.y = 0;
+    cUpperBody.add(cTorso);
+
+    const cCollar = new THREE.Mesh(hGeo.collar, brassMat);
+    cCollar.position.set(0, 0.535, 0.002);
+    cUpperBody.add(cCollar);
 
     // Antique-gold ceremonial sash across cashier vest
-    const cSash = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.07, 0.36), brassMat);
-    cSash.position.set(0, 0.76, 0);
-    cSash.rotation.z = 0.52;
-    cGroup.add(cSash);
+    const cSash = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.022, 6, 14), brassMat);
+    cSash.rotation.x = Math.PI / 2;
+    cSash.rotation.y = 0.52;
+    cSash.scale.set(1.05, 0.72, 1.0);
+    cSash.position.set(0, 0.32, 0.01);
+    cUpperBody.add(cSash);
 
     const cHead = new THREE.Group();
-    cHead.position.y = 1.14;
-    const headBall = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), skinMat);
+    cHead.position.set(0, 0.715, 0.006);
+    const headBall = new THREE.Mesh(hGeo.head, skinMat);
     cHead.add(headBall);
-    const hairCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.152, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      hairMat
-    );
-    hairCap.position.y = 0.02;
+    const hairCap = new THREE.Mesh(kIdx % 2 === 0 ? hGeo.hairFull : hGeo.hairShort, hairMat);
     cHead.add(hairCap);
+    // Subtle eyes
+    const eyeGeo = new THREE.SphereGeometry(0.013, 6, 5);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x161218 });
+    for (const sx of [-0.036, 0.036]) {
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(sx, 0.014, 0.098);
+      cHead.add(eye);
+    }
     // Uniform royal-maroon pillbox attendant cap with gold trim
-    const hatBase = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.145, 0.09, 10), vestMat);
-    hatBase.position.y = 0.14;
+    const hatBase = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.124, 0.085, 12), vestMat);
+    hatBase.position.set(0, 0.13, -0.006);
     cHead.add(hatBase);
-    const hatTrim = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.016, 6, 12), brassMat);
+    const hatTrim = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.014, 6, 14), brassMat);
     hatTrim.rotation.x = Math.PI / 2;
-    hatTrim.position.y = 0.11;
+    hatTrim.position.set(0, 0.102, -0.006);
     cHead.add(hatTrim);
-    cGroup.add(cHead);
+    cUpperBody.add(cHead);
 
-    const armGeo = new THREE.CylinderGeometry(0.052, 0.044, 0.42, 6);
-    armGeo.translate(0, -0.18, 0);
+    const makeCashierArm = (ax: number) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(ax * 0.196, 0.465, 0.01);
+      const upper = new THREE.Mesh(hGeo.upperArm, vestMat);
+      shoulder.add(upper);
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.268, 0);
+      elbow.rotation.x = -0.38;
+      const fore = new THREE.Mesh(hGeo.forearm, skinMat);
+      elbow.add(fore);
+      const hand = new THREE.Mesh(hGeo.hand, skinMat);
+      hand.position.set(0, -0.275, 0.008);
+      elbow.add(hand);
+      shoulder.add(elbow);
+      cUpperBody.add(shoulder);
+      return { shoulder, elbow };
+    };
 
-    const rightArm = new THREE.Group();
-    rightArm.position.set(-0.22, 0.94, 0.02);
-    const rArmMesh = new THREE.Mesh(armGeo, vestMat);
-    rightArm.add(rArmMesh);
-    const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), skinMat);
-    rHand.position.y = -0.39;
-    rightArm.add(rHand);
+    const rightRig = makeCashierArm(-1);
+    const rightArm = rightRig.shoulder;
     const heldTicket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.09), goldenTicketMat);
-    heldTicket.position.set(0, -0.4, 0.09);
+    heldTicket.position.set(0, -0.275, 0.075);
     heldTicket.visible = false;
-    rightArm.add(heldTicket);
-    cGroup.add(rightArm);
+    rightRig.elbow.add(heldTicket);
 
-    const leftArm = new THREE.Group();
-    leftArm.position.set(0.22, 0.94, 0.02);
-    const lArmMesh = new THREE.Mesh(armGeo, vestMat);
-    leftArm.add(lArmMesh);
-    const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), skinMat);
-    lHand.position.y = -0.39;
-    leftArm.add(lHand);
-    cGroup.add(leftArm);
+    const leftRig = makeCashierArm(1);
+    const leftArm = leftRig.shoulder;
 
     markDynamicSubtree(cGroup);
     kg.add(cGroup);
     cashiers.push({
       group: cGroup,
+      upperBody: cUpperBody,
       head: cHead,
       rightArm,
+      rightElbow: rightRig.elbow,
       leftArm,
+      leftElbow: leftRig.elbow,
       ticketProp: heldTicket,
       baseYaw,
       payTimer: 0,
@@ -587,7 +618,8 @@ export function buildTicketBoothPlaza(
     const hg = new THREE.Group();
     hg.position.set(hx, 0.12, turnstileZ);
 
-    // Solid brass & maroon turnstile housing pedestal
+    // Solid brass & maroon turnstile housing pedestal (leaving 1.28m open lane between housings)
+    collisionWorld.addBox(hx, 0.65, turnstileZ, 0.42, 1.3, 1.32, true);
     const hFoot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 1.34), brassMat);
     hFoot.position.y = 0.06;
     hg.add(hFoot);
@@ -689,6 +721,7 @@ export function buildTicketBoothPlaza(
     midBar.position.y = 0.56;
     railGroup.add(midBar);
     root.add(railGroup);
+    collisionWorld.addOrientedBox(mid.x, 0.56, mid.z, 0.2, 1.1, len, yaw, true);
   }
 
   // -------------------------------------------------------------------------
@@ -737,6 +770,9 @@ export function buildTicketBoothPlaza(
         addVelvetRope(innerX, queueZs[qi - 1], innerX, qz);
       }
     });
+    // Solid velvet-rope lane borders so passing guests & player never walk sideways through the ticket queues
+    collisionWorld.addBox(outerX, 0.55, 59.8, 0.24, 1.1, 5.4, true);
+    collisionWorld.addBox(innerX, 0.55, 59.8, 0.24, 1.1, 5.4, true);
   }
 
   // Reusable colors for zero-GC animation updates
@@ -809,35 +845,70 @@ export function buildTicketBoothPlaza(
       }
     }
 
-    // 2. Smooth cashier idle breathing & payment ticket hand-off gesture
+    // 2. Natural everyday cashier breathing, counter posture & articulated ticket hand-off
     for (let i = 0; i < cashiers.length; i++) {
       const c = cashiers[i];
+      const breath = Math.sin(t * 2.0 + c.phase);
+      const shift = Math.sin(t * 0.72 + c.phase);
+
       if (c.payTimer > 0) {
         c.payTimer = Math.max(0, c.payTimer - dt);
-        const wave = Math.sin((1 - c.payTimer / 2.2) * Math.PI);
-        c.rightArm.rotation.x = THREE.MathUtils.damp(c.rightArm.rotation.x, -1.25 * wave - 0.25, 10, dt);
-        c.leftArm.rotation.x = THREE.MathUtils.damp(c.leftArm.rotation.x, -0.55 * wave, 8, dt);
-        c.head.rotation.x = THREE.MathUtils.damp(c.head.rotation.x, 0.14 * wave, 8, dt);
-        c.head.rotation.y = THREE.MathUtils.damp(c.head.rotation.y, 0, 8, dt);
-        c.ticketProp.visible = c.payTimer > 0.35;
+        const u = THREE.MathUtils.clamp(1 - c.payTimer / 2.2, 0, 1);
+        // Smooth bell curve: reach forward -> extend golden pass -> retract smoothly
+        const reach = Math.sin(u * Math.PI);
+        const nod = Math.sin(Math.min(1, u * 1.4) * Math.PI) * 0.14;
+
+        c.upperBody.rotation.x = THREE.MathUtils.damp(c.upperBody.rotation.x, 0.09 * reach + breath * 0.012, 7.5, dt);
+        c.upperBody.rotation.y = THREE.MathUtils.damp(c.upperBody.rotation.y, 0.08 * reach, 7.0, dt);
+        c.upperBody.rotation.z = THREE.MathUtils.damp(c.upperBody.rotation.z, 0, 7.0, dt);
+
+        c.rightArm.rotation.x = THREE.MathUtils.damp(c.rightArm.rotation.x, -0.22 - 0.88 * reach, 8.5, dt);
+        c.rightArm.rotation.z = THREE.MathUtils.damp(c.rightArm.rotation.z, -0.1 * reach, 8.0, dt);
+        c.rightElbow.rotation.x = THREE.MathUtils.damp(c.rightElbow.rotation.x, -0.82 + 0.42 * reach, 9.0, dt);
+
+        c.leftArm.rotation.x = THREE.MathUtils.damp(c.leftArm.rotation.x, -0.24 - 0.34 * reach, 7.5, dt);
+        c.leftElbow.rotation.x = THREE.MathUtils.damp(c.leftElbow.rotation.x, -0.68 - 0.18 * reach, 8.0, dt);
+
+        c.head.rotation.x = THREE.MathUtils.damp(c.head.rotation.x, nod, 8.0, dt);
+        c.head.rotation.y = THREE.MathUtils.damp(c.head.rotation.y, -0.06 * reach, 8.0, dt);
+        c.ticketProp.visible = c.payTimer > 0.3;
       } else {
+        c.upperBody.rotation.x = THREE.MathUtils.damp(c.upperBody.rotation.x, 0.02 + breath * 0.016, 5.5, dt);
+        c.upperBody.rotation.y = THREE.MathUtils.damp(c.upperBody.rotation.y, shift * 0.07, 4.5, dt);
+        c.upperBody.rotation.z = THREE.MathUtils.damp(c.upperBody.rotation.z, shift * 0.02, 4.5, dt);
+
         c.rightArm.rotation.x = THREE.MathUtils.damp(
           c.rightArm.rotation.x,
-          -0.25 + Math.sin(t * 1.6 + c.phase) * 0.08,
-          6,
+          -0.22 + Math.sin(t * 1.15 + c.phase) * 0.06,
+          5.5,
           dt
         );
+        c.rightArm.rotation.z = THREE.MathUtils.damp(c.rightArm.rotation.z, -0.04, 5.5, dt);
+        c.rightElbow.rotation.x = THREE.MathUtils.damp(
+          c.rightElbow.rotation.x,
+          -0.62 + Math.sin(t * 1.15 + c.phase) * 0.08,
+          6.0,
+          dt
+        );
+
         c.leftArm.rotation.x = THREE.MathUtils.damp(
           c.leftArm.rotation.x,
-          -0.2 + Math.cos(t * 1.4 + c.phase) * 0.06,
-          6,
+          -0.24 + Math.cos(t * 1.05 + c.phase) * 0.05,
+          5.5,
           dt
         );
-        c.head.rotation.x = THREE.MathUtils.damp(c.head.rotation.x, 0.03, 5, dt);
+        c.leftElbow.rotation.x = THREE.MathUtils.damp(
+          c.leftElbow.rotation.x,
+          -0.66 + Math.cos(t * 1.05 + c.phase) * 0.07,
+          6.0,
+          dt
+        );
+
+        c.head.rotation.x = THREE.MathUtils.damp(c.head.rotation.x, 0.02 + breath * 0.02, 5.0, dt);
         c.head.rotation.y = THREE.MathUtils.damp(
           c.head.rotation.y,
-          Math.sin(t * 0.85 + c.phase) * 0.22,
-          5,
+          Math.sin(t * 0.62 + c.phase) * 0.24,
+          4.5,
           dt
         );
         c.ticketProp.visible = false;

@@ -56,43 +56,42 @@ export function VirtualThumbstick({ onChange }: VirtualThumbstickProps) {
         if (activePointerId.current !== e.pointerId) return;
         resetStick();
       }}
-      className={`relative w-[116px] h-[116px] rounded-full select-none touch-none flex items-center justify-center transition-colors duration-150 ${
+      className={`relative w-[112px] h-[112px] rounded-full select-none touch-none flex items-center justify-center transition-colors duration-150 ${
         puck.sprint
-          ? 'bg-maroon-deep/75 border-2 border-gold-bright shadow-[0_0_20px_rgba(255,210,117,0.45)]'
-          : 'bg-maroon-deep/65 border border-gold/45 shadow-[0_8px_22px_rgba(0,0,0,0.55)]'
+          ? 'bg-[#26101B]/92 border border-[#D4AF37]'
+          : 'bg-[#1D0F1C]/86 border border-[#D4AF37]/34'
       }`}
     >
       {/* Inner sprint threshold ring */}
       <div
         aria-hidden="true"
-        className={`w-[74px] h-[74px] rounded-full border border-dashed pointer-events-none transition-colors ${
-          puck.sprint ? 'border-gold-bright/80' : 'border-gold/25'
+        className={`w-[72px] h-[72px] rounded-full border border-dashed pointer-events-none transition-colors ${
+          puck.sprint ? 'border-[#D4AF37]/75' : 'border-[#D4AF37]/22'
         }`}
       />
 
-      {/* Directional tick hints */}
-      <span className="absolute top-1.5 text-[8px] font-bold tracking-widest text-gold-bright/65 pointer-events-none">
+      <span className="absolute top-1.5 font-mono text-[8px] font-semibold tracking-widest text-[#C6B7A9] pointer-events-none">
         {puck.sprint ? 'RUN' : 'N'}
       </span>
 
       {/* Analog Draggable Puck */}
       <div
         aria-hidden="true"
-        className={`absolute w-12 h-12 rounded-full pointer-events-none border flex items-center justify-center ${
+        className={`absolute w-11 h-11 rounded-full pointer-events-none border flex items-center justify-center ${
           puck.sprint
-            ? 'bg-gradient-to-br from-gold-pale via-gold-bright to-gold border-white/80 shadow-[0_0_14px_rgba(255,210,117,0.85)]'
+            ? 'bg-[#D4AF37] border-[#FAF3E3]'
             : puck.active
-              ? 'bg-gradient-to-br from-maroon-light to-maroon border-gold-bright shadow-[0_4px_14px_rgba(0,0,0,0.65)]'
-              : 'bg-gradient-to-br from-maroon/90 to-maroon-deep border-gold/65 shadow-[0_4px_12px_rgba(0,0,0,0.6)]'
+              ? 'bg-[#4A1426] border-[#D4AF37]/85'
+              : 'bg-[#2E1422] border-[#D4AF37]/45'
         }`}
         style={{
           transform: `translate3d(${puck.x}px, ${puck.y}px, 0)`,
-          transition: puck.active ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
+          transition: puck.active ? 'none' : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
         <span
-          className={`w-2.5 h-2.5 rounded-full ${
-            puck.sprint ? 'bg-maroon-deep' : 'bg-gold-bright/85'
+          className={`w-2 h-2 rounded-full ${
+            puck.sprint ? 'bg-[#240A10]' : 'bg-[#F2D28B]'
           }`}
         />
       </div>

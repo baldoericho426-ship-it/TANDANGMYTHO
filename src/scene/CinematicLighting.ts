@@ -42,80 +42,80 @@ interface MoodPreset {
 
 const MOOD_PRESETS: Record<LightingMood, MoodPreset> = {
   twilight: {
-    hemiSky: 0x5678c8,
-    hemiGround: 0x1b3a28,
-    hemiIntensity: 1.32,
-    keyColor: 0x99bbf5,
-    keyIntensity: 1.38,
-    keyDir: [-46, 68, 56],
-    rimColor: 0xff944d,
-    rimIntensity: 1.28,
-    rimPos: [38, 26, -112],
-    bounceColor: 0x4b74c9,
-    bounceIntensity: 0.28,
-    exposure: 1.04,
-    envIntensity: 0.36,
-    fogTint: 0x0b1634,
-    fogDensityScale: 1.0,
-    beamOpacity: 0.17,
+    hemiSky: 0x6288d4,
+    hemiGround: 0x263a24,
+    hemiIntensity: 1.12,
+    keyColor: 0xffce8c,
+    keyIntensity: 2.08,
+    keyDir: [-54, 48, 48],
+    rimColor: 0x86a8f2,
+    rimIntensity: 0.78,
+    rimPos: [44, 30, -108],
+    bounceColor: 0xffb366,
+    bounceIntensity: 0.24,
+    exposure: 1.06,
+    envIntensity: 0.72,
+    fogTint: 0x161f3b,
+    fogDensityScale: 0.88,
+    beamOpacity: 0.16,
     beamColor: 0xffd27a,
-    skyHorizon: 0x452866,
-    skyMid: 0x132459,
-    skyZenith: 0x050c29,
-    skyGlowWarm: 0xff7a42,
-    skyGlowGold: 0xffcc6e,
-    starVis: 1.0,
-    moonVis: 1.0,
+    skyHorizon: 0x6b3a5e,
+    skyMid: 0x1a2d62,
+    skyZenith: 0x071130,
+    skyGlowWarm: 0xff8947,
+    skyGlowGold: 0xffd47a,
+    starVis: 0.85,
+    moonVis: 0.95,
   },
   golden: {
-    hemiSky: 0xffb36b,
-    hemiGround: 0x34341e,
-    hemiIntensity: 1.38,
-    keyColor: 0xffb55c,
-    keyIntensity: 1.72,
-    keyDir: [64, 34, -58],
-    rimColor: 0x7c98f2,
-    rimIntensity: 0.85,
+    hemiSky: 0xffb873,
+    hemiGround: 0x38361f,
+    hemiIntensity: 1.24,
+    keyColor: 0xffae52,
+    keyIntensity: 2.42,
+    keyDir: [64, 32, -54],
+    rimColor: 0x7fa0f5,
+    rimIntensity: 0.82,
     rimPos: [-58, 38, 82],
     bounceColor: 0xff9d4d,
-    bounceIntensity: 0.32,
-    exposure: 1.02,
-    envIntensity: 0.42,
-    fogTint: 0x3b222a,
-    fogDensityScale: 0.92,
-    beamOpacity: 0.24,
+    bounceIntensity: 0.3,
+    exposure: 1.05,
+    envIntensity: 0.84,
+    fogTint: 0x42262c,
+    fogDensityScale: 0.82,
+    beamOpacity: 0.22,
     beamColor: 0xffd478,
-    skyHorizon: 0xc95b42,
-    skyMid: 0x483266,
-    skyZenith: 0x151e4a,
-    skyGlowWarm: 0xff8a3d,
-    skyGlowGold: 0xffe48f,
-    starVis: 0.22,
-    moonVis: 0.45,
+    skyHorizon: 0xd46346,
+    skyMid: 0x4c356b,
+    skyZenith: 0x172252,
+    skyGlowWarm: 0xff8f40,
+    skyGlowGold: 0xffe694,
+    starVis: 0.2,
+    moonVis: 0.42,
   },
   starlight: {
-    hemiSky: 0x33529c,
-    hemiGround: 0x0e211a,
-    hemiIntensity: 0.94,
-    keyColor: 0x749ce8,
-    keyIntensity: 1.05,
-    keyDir: [-52, 74, 42],
-    rimColor: 0x5c85ff,
-    rimIntensity: 0.88,
+    hemiSky: 0x3b5eb0,
+    hemiGround: 0x10241b,
+    hemiIntensity: 0.92,
+    keyColor: 0x8db6ff,
+    keyIntensity: 1.22,
+    keyDir: [-52, 72, 42],
+    rimColor: 0x6990ff,
+    rimIntensity: 0.86,
     rimPos: [44, 34, -108],
-    bounceColor: 0x2f4d9c,
+    bounceColor: 0x3556a8,
     bounceIntensity: 0.22,
-    exposure: 1.0,
-    envIntensity: 0.28,
-    fogTint: 0x050b1d,
-    fogDensityScale: 1.08,
-    beamOpacity: 0.24,
+    exposure: 1.02,
+    envIntensity: 0.52,
+    fogTint: 0x070e24,
+    fogDensityScale: 0.98,
+    beamOpacity: 0.22,
     beamColor: 0xffcf70,
-    skyHorizon: 0x1a1738,
-    skyMid: 0x091233,
-    skyZenith: 0x020514,
-    skyGlowWarm: 0x5c3673,
-    skyGlowGold: 0x829eff,
+    skyHorizon: 0x1c1a3d,
+    skyMid: 0x0a1438,
+    skyZenith: 0x020616,
+    skyGlowWarm: 0x603a78,
+    skyGlowGold: 0x8aa6ff,
     starVis: 1.45,
     moonVis: 1.35,
   },
@@ -156,8 +156,8 @@ export class CinematicLightingController {
   private keyDirCur = new THREE.Vector3(...MOOD_PRESETS.twilight.keyDir);
   private keyDirTarget = new THREE.Vector3(...MOOD_PRESETS.twilight.keyDir);
   private rimPosTarget = new THREE.Vector3(...MOOD_PRESETS.twilight.rimPos);
-  private shadowExtentCur = 64;
-  private shadowCenterCur = new THREE.Vector3(0, 0, 4);
+  private shadowExtentCur = 78;
+  private shadowCenterCur = new THREE.Vector3(0, 0, 8);
   private eco = false;
 
   constructor(
@@ -182,16 +182,16 @@ export class CinematicLightingController {
     this.key.castShadow = !isSoftwareGl;
     this.key.shadow.mapSize.set(2048, 2048);
     Object.assign(this.key.shadow.camera, {
-      near: 12,
-      far: 215,
-      left: -64,
-      right: 64,
-      top: 64,
-      bottom: -64,
+      near: 10,
+      far: 210,
+      left: -58,
+      right: 58,
+      top: 58,
+      bottom: -58,
     });
-    this.key.shadow.bias = -0.00038;
-    this.key.shadow.normalBias = 0.024;
-    this.key.shadow.radius = 2.6;
+    this.key.shadow.bias = -0.00028;
+    this.key.shadow.normalBias = 0.022;
+    this.key.shadow.radius = 1.8;
     scene.add(this.key);
     scene.add(this.key.target);
 
@@ -435,9 +435,10 @@ export class CinematicLightingController {
       this.beamMat.uniforms.uTint.value.copy(this.beamColorCur);
     }
 
-    // Tight texel-snapped shadow frustum tracking in Walk Mode (2x sharper shadows right around the player!)
+    // Tight texel-snapped 2048x2048 shadow frustum tracking (4x sharper shadows with zero edge crawl!)
+    let shadowChanged = false;
     if (!this.isSoftwareGl && !this.eco && this.key.castShadow) {
-      const wantExtent = isWalkMode ? 32 : 64;
+      const wantExtent = isWalkMode ? 28 : 56;
       const targetCx = isWalkMode && focusCenter ? focusCenter.x : 0;
       const targetCz = isWalkMode && focusCenter ? focusCenter.z : 4;
 
@@ -446,13 +447,27 @@ export class CinematicLightingController {
       this.shadowCenterCur.x = THREE.MathUtils.lerp(this.shadowCenterCur.x, targetCx, sk);
       this.shadowCenterCur.z = THREE.MathUtils.lerp(this.shadowCenterCur.z, targetCz, sk);
 
-      // Snap center to ~0.5m increments so shadow edges stay rock-steady with zero pixel crawl
-      const snap = this.shadowExtentCur * 2 / 2048 * 8;
+      // Snap center to 2048 shadow texel grid so shadow edges stay rock-steady with zero pixel crawl
+      const snap = ((this.shadowExtentCur * 2) / 2048) * 4;
       const sx = Math.round(this.shadowCenterCur.x / snap) * snap;
       const sz = Math.round(this.shadowCenterCur.z / snap) * snap;
 
+      const nextPosX = sx + this.keyDirCur.x;
+      const nextPosY = this.keyDirCur.y;
+      const nextPosZ = sz + this.keyDirCur.z;
+
+      if (
+        Math.abs(this.key.target.position.x - sx) > 0.01 ||
+        Math.abs(this.key.target.position.z - sz) > 0.01 ||
+        Math.abs(this.key.position.x - nextPosX) > 0.04 ||
+        Math.abs(this.key.position.y - nextPosY) > 0.04 ||
+        Math.abs(this.key.position.z - nextPosZ) > 0.04
+      ) {
+        shadowChanged = true;
+      }
+
       this.key.target.position.set(sx, 0, sz);
-      this.key.position.set(sx + this.keyDirCur.x, this.keyDirCur.y, sz + this.keyDirCur.z);
+      this.key.position.set(nextPosX, nextPosY, nextPosZ);
 
       const cam = this.key.shadow.camera;
       if (Math.abs(cam.right - this.shadowExtentCur) > 0.25) {
@@ -461,10 +476,13 @@ export class CinematicLightingController {
         cam.top = this.shadowExtentCur;
         cam.bottom = -this.shadowExtentCur;
         cam.updateProjectionMatrix();
+        shadowChanged = true;
       }
     } else {
       this.key.target.position.set(0, 0, 4);
       this.key.position.copy(this.keyDirCur);
     }
+
+    return shadowChanged;
   }
 }

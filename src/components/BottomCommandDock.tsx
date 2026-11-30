@@ -56,43 +56,42 @@ export function BottomCommandDock({
 
   return (
     <div
-      className={`fixed bottom-2 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1rem)] max-w-[520px] pointer-events-none flex flex-col items-center gap-1 pb-[env(safe-area-inset-bottom)] ${
+      className={`fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-[540px] pointer-events-none flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)] ${
         mode === 'walk' ? 'hidden md:flex' : 'flex'
       }`}
     >
-      {/* Contextual Top Shelf 1: Tour or Focused Landmark Capsule (Always mounted so railFillRef stays attached to one DOM node) */}
+      {/* Contextual Shelf 1: Guided Tour or Focused Landmark (kept mounted so railFillRef persists) */}
       <aside
-        className={`pointer-events-auto w-full glass rounded-2xl overflow-hidden transition-all duration-300 ease-butter ${
+        className={`pointer-events-auto w-full hud-surface rounded-xl overflow-hidden transition-all duration-250 ease-butter ${
           showLoreCapsule ? 'block' : 'hidden'
         }`}
       >
-        <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center justify-between gap-2">
-          {/* Compact Title & Stop Counter */}
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onToggleLoreExpanded}
             className="min-w-0 flex-1 text-left cursor-pointer group"
           >
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold tracking-[0.14em] text-gold-bright tabular-nums shrink-0">
+            <div className="flex items-center gap-2 text-[11px] leading-none">
+              <span className="font-mono font-semibold text-[#D4AF37] tabular-nums shrink-0">
                 {loreCard.badge}
               </span>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[9px] font-semibold bg-forest/90 text-amber-100 border border-gold/30 truncate max-w-[140px]">
-                {loreCard.tag}
+              <span className="text-[#D4AF37]/30" aria-hidden="true">
+                /
               </span>
+              <span className="text-[#C6B7A9] truncate">{loreCard.tag}</span>
             </div>
-            <h2 className="font-myth text-xs sm:text-sm font-bold gold-text truncate mt-0.5 group-hover:brightness-110 transition">
+            <h2 className="font-myth text-sm font-semibold text-[#FAF3E3] truncate mt-1 group-hover:text-[#F2D28B] transition-colors">
               {loreCard.title}
             </h2>
           </button>
 
-          {/* Contextual Action + Prev/Next + Expand */}
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {loreCard.pov && (
               <button
                 type="button"
                 onClick={() => onEnterPov(loreCard.pov!)}
-                className="px-2.5 h-8 rounded-xl bg-gradient-to-r from-maroon-light to-maroon border border-gold/60 text-gold-bright text-[10px] font-bold hover:brightness-110 active:scale-95 transition cursor-pointer whitespace-nowrap"
+                className="px-2.5 h-8 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Ride POV
               </button>
@@ -101,7 +100,7 @@ export function BottomCommandDock({
               <button
                 type="button"
                 onClick={onOpenTicketBooth}
-                className="px-2.5 h-8 rounded-xl bg-gradient-to-r from-gold-bright to-gold text-maroon-deep text-[10px] font-extrabold hover:brightness-105 active:scale-95 transition cursor-pointer whitespace-nowrap"
+                className="px-2.5 h-8 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Tickets
               </button>
@@ -110,33 +109,34 @@ export function BottomCommandDock({
               <button
                 type="button"
                 onClick={onOpenFeastMenu}
-                className="px-2.5 h-8 rounded-xl bg-gradient-to-r from-gold-bright to-gold text-maroon-deep text-[10px] font-extrabold hover:brightness-105 active:scale-95 transition cursor-pointer whitespace-nowrap"
+                className="px-2.5 h-8 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                Feast
+                Feast Menu
               </button>
             )}
 
             {mode === 'scroll' && (
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center border border-[#D4AF37]/25 rounded-lg overflow-hidden bg-[#1D0F1B]">
                 <button
                   type="button"
                   aria-label="Previous tour stop"
                   onClick={() => onSelectStop(stopIdx - 1)}
                   disabled={stopIdx <= 0}
-                  className="w-8 h-8 rounded-xl bg-white/5 hover:bg-maroon/80 border border-gold/25 flex items-center justify-center text-amber-100 disabled:opacity-35 transition cursor-pointer"
+                  className="w-8 h-8 flex items-center justify-center text-[#FAF3E3] hover:bg-[#4A1426] disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
                   </svg>
                 </button>
+                <span className="w-px h-4 bg-[#D4AF37]/22" aria-hidden="true" />
                 <button
                   type="button"
                   aria-label="Next tour stop"
                   onClick={() => onSelectStop(stopIdx + 1)}
                   disabled={stopIdx >= TOUR_STOPS.length - 1}
-                  className="w-8 h-8 rounded-xl bg-white/5 hover:bg-maroon/80 border border-gold/25 flex items-center justify-center text-amber-100 disabled:opacity-35 transition cursor-pointer"
+                  className="w-8 h-8 flex items-center justify-center text-[#FAF3E3] hover:bg-[#4A1426] disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                   </svg>
                 </button>
@@ -145,19 +145,19 @@ export function BottomCommandDock({
 
             <button
               type="button"
-              aria-label={loreExpanded ? 'Collapse landmark story' : 'Expand landmark story'}
+              aria-label={loreExpanded ? 'Collapse details' : 'Expand details'}
               aria-expanded={loreExpanded}
               onClick={onToggleLoreExpanded}
-              className="w-8 h-8 rounded-xl bg-white/5 hover:bg-maroon/80 border border-gold/30 flex items-center justify-center text-gold-bright transition cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-[#1D0F1B] hover:bg-[#4A1426] border border-[#D4AF37]/25 flex items-center justify-center text-[#C6B7A9] hover:text-[#F2D28B] transition-colors cursor-pointer"
             >
               <svg
-                className={`w-3.5 h-3.5 transition-transform duration-250 ease-butter ${
+                className={`w-3.5 h-3.5 transition-transform duration-200 ease-butter ${
                   loreExpanded ? 'rotate-180' : ''
                 }`}
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.4"
+                strokeWidth="2"
               >
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
               </svg>
@@ -168,9 +168,9 @@ export function BottomCommandDock({
                 type="button"
                 aria-label="Dismiss landmark card"
                 onClick={onClearFocus}
-                className="w-8 h-8 rounded-xl bg-white/5 hover:bg-maroon/80 border border-gold/25 flex items-center justify-center text-amber-100/80 hover:text-gold-bright transition cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-[#1D0F1B] hover:bg-[#4A1426] border border-[#D4AF37]/25 flex items-center justify-center text-[#C6B7A9] hover:text-[#F2D28B] transition-colors cursor-pointer"
               >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
                 </svg>
               </button>
@@ -178,28 +178,21 @@ export function BottomCommandDock({
           </div>
         </div>
 
-        {/* Expandable Bilingual Lore Body */}
+        {/* Expandable Bilingual Description */}
         {loreExpanded && (
-          <div className="px-3 pb-2.5 pt-1.5 border-t border-gold/15 space-y-1">
-            <p className="text-[11px] sm:text-xs text-amber-50/95 leading-snug">
-              {loreCard.tl}
-            </p>
-            <p className="text-[10px] sm:text-[11px] text-amber-100/70 italic leading-snug">
-              {loreCard.en}
-            </p>
+          <div className="px-3.5 pb-3 pt-2 border-t border-[#D4AF37]/18 space-y-1.5 bg-[#160C16]/75">
+            <p className="text-xs text-[#FAF3E3]/92 leading-relaxed">{loreCard.tl}</p>
+            <p className="text-[11px] text-[#C6B7A9] leading-relaxed">{loreCard.en}</p>
           </div>
         )}
 
-        {/* Integrated Horizontal Tour Scrubber (Replaces Right Vertical Rail) */}
-        <div
-          className={`px-2.5 sm:px-3 pb-1.5 pt-0 ${mode === 'scroll' ? 'block' : 'hidden'}`}
-        >
-          <div className="relative flex items-center justify-between h-3">
-            {/* Track background */}
-            <div className="absolute inset-x-1 top-1/2 -translate-y-1/2 h-[3px] rounded-full bg-white/15 overflow-hidden pointer-events-none">
+        {/* Hairline Tour Scrubber */}
+        <div className={`px-3.5 pb-2 pt-0.5 ${mode === 'scroll' ? 'block' : 'hidden'}`}>
+          <div className="relative flex items-center justify-between h-4">
+            <div className="absolute inset-x-1.5 top-1/2 -translate-y-1/2 h-[2px] bg-[#D4AF37]/20 overflow-hidden pointer-events-none">
               <div
                 ref={railFillRef}
-                className="w-full h-full bg-gradient-to-r from-gold-bright via-gold to-cyanbio origin-left"
+                className="w-full h-full bg-[#D4AF37] origin-left"
                 style={{ transform: 'scaleX(0)' }}
               />
             </div>
@@ -216,12 +209,12 @@ export function BottomCommandDock({
                   className="relative z-10 w-5 h-5 flex items-center justify-center cursor-pointer group"
                 >
                   <span
-                    className={`rounded-full transition-all duration-200 ${
+                    className={`rounded-full transition-all duration-150 ${
                       active
-                        ? 'w-2.5 h-2.5 bg-gold-bright ring-2 ring-gold-pale/70 shadow-[0_0_8px_rgba(255,210,117,0.9)]'
+                        ? 'w-2.5 h-2.5 bg-[#F2D28B] ring-2 ring-[#240A10]'
                         : passed
-                          ? 'w-1.5 h-1.5 bg-gold/90 group-hover:scale-125'
-                          : 'w-1.5 h-1.5 bg-maroon-deep border border-gold/60 group-hover:border-gold-bright group-hover:scale-125'
+                          ? 'w-1.5 h-1.5 bg-[#D4AF37] group-hover:scale-125'
+                          : 'w-1.5 h-1.5 bg-[#462635] group-hover:bg-[#C6B7A9]'
                     }`}
                   />
                 </button>
@@ -231,35 +224,41 @@ export function BottomCommandDock({
         </div>
       </aside>
 
-      {/* Contextual Top Shelf 2: Ride POV Live Telemetry & Ride Picker (Always mounted so povTelRef stays valid) */}
+      {/* Contextual Shelf 2: Ride POV Telemetry & Ride Switcher (kept mounted for povTelRef) */}
       <div
-        className={`pointer-events-auto w-full flex-col items-center gap-1.5 ${
+        className={`pointer-events-auto w-full flex-col items-center gap-2 ${
           mode === 'pov' ? 'flex' : 'hidden'
         }`}
       >
-        <div className="glass rounded-full px-3.5 py-1.5 flex items-center gap-2 text-[11px] max-w-full">
-          <span className="px-1.5 py-0.5 rounded bg-maroon-light border border-gold/50 text-[9px] font-extrabold tracking-wider text-gold-bright shrink-0">
-            POV
-          </span>
-          <span className="font-myth font-bold gold-text truncate">
-            {activePovAttraction.name}
-          </span>
-          <span className="text-gold/40 shrink-0">|</span>
-          <span
-            ref={povTelRef}
-            className="font-mono text-[10px] sm:text-[11px] text-cyanbio tabular-nums whitespace-nowrap"
-          >
-            ALT 12m · 64 km/h
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectMode('explore')}
-            className="ml-1 px-2 py-0.5 rounded-full bg-red-900/90 hover:bg-red-800 border border-gold/45 text-[10px] font-bold text-amber-50 cursor-pointer shrink-0 transition"
-          >
-            Exit
-          </button>
+        <div className="hud-surface rounded-xl px-3.5 py-2 flex items-center justify-between gap-3 w-full">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#D4AF37] shrink-0">
+              POV
+            </span>
+            <span className="w-px h-3.5 bg-[#D4AF37]/25 shrink-0" aria-hidden="true" />
+            <span className="text-xs font-semibold text-[#FAF3E3] truncate">
+              {activePovAttraction.name}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              ref={povTelRef}
+              className="font-mono text-[11px] text-[#C6B7A9] tabular-nums whitespace-nowrap"
+            >
+              ALT 12m · 64 km/h
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectMode('explore')}
+              className="px-2.5 h-7 rounded-md bg-[#2E1422] hover:bg-[#5E1629] border border-[#D4AF37]/28 hover:border-red-400/50 text-[11px] font-medium text-[#FAF3E3] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Exit
+            </button>
+          </div>
         </div>
-        <div className="glass rounded-2xl p-1 flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+
+        <div className="hud-surface rounded-xl p-1 flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
           {ATTRACTIONS.map((ride) => {
             const active = ride.id === povRide;
             return (
@@ -267,10 +266,10 @@ export function BottomCommandDock({
                 key={ride.id}
                 type="button"
                 onClick={() => onEnterPov(ride.id)}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
+                className={`px-3 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                   active
-                    ? 'bg-gradient-to-r from-maroon-light to-maroon text-gold-bright border border-gold/65 shadow'
-                    : 'text-amber-100/80 hover:text-gold-bright'
+                    ? 'bg-[#4A1426] text-[#F2D28B] border border-[#D4AF37]/50'
+                    : 'text-[#C6B7A9] hover:text-[#FAF3E3] border border-transparent'
                 }`}
               >
                 {ride.short}
@@ -280,62 +279,53 @@ export function BottomCommandDock({
         </div>
       </div>
 
-      {/* Unified 4-Mode Sliding Segmented Command Bar */}
+      {/* Primary 4-Mode Segmented Command Bar */}
       <nav
         aria-label="Navigation Modes"
-        className="pointer-events-auto w-full max-w-[400px] glass rounded-2xl p-1"
+        className="pointer-events-auto w-full max-w-[408px] hud-surface rounded-xl p-1"
       >
         <div className="relative grid grid-cols-4">
-          {/* Butter-smooth sliding pill indicator */}
           <div
             aria-hidden="true"
-            className={`absolute top-0 bottom-0 left-0 w-1/4 rounded-xl transition-transform duration-300 ease-butter ${
-              mode === 'walk'
-                ? 'bg-gradient-to-r from-gold-bright via-gold to-[#C89B2E] border border-gold-pale shadow-[0_0_14px_rgba(255,210,117,0.45)]'
-                : 'bg-gradient-to-r from-maroon-light to-maroon border border-gold/60 shadow'
-            }`}
+            className="absolute top-0 bottom-0 left-0 w-1/4 rounded-lg bg-[#4A1426] border border-[#D4AF37]/52 transition-transform duration-250 ease-butter"
             style={{ transform: `translateX(${activeModeIdx * 100}%)` }}
           />
 
           {NAV_MODES.map((m) => {
             const active = m.id === mode;
-            const isWalkActive = active && m.id === 'walk';
             return (
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSelectMode(m.id)}
-                className={`relative z-10 min-h-[40px] sm:min-h-[36px] px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer select-none ${
-                  isWalkActive
-                    ? 'text-maroon-deep'
-                    : active
-                      ? 'text-gold-bright'
-                      : 'text-amber-100/80 hover:text-gold-pale'
+                className={`relative z-10 min-h-[40px] sm:min-h-[38px] px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer select-none whitespace-nowrap ${
+                  active ? 'text-[#F2D28B]' : 'text-[#C6B7A9] hover:text-[#FAF3E3]'
                 }`}
               >
                 {m.id === 'scroll' && (
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 12h16M13 6l6 6-6 6" />
                   </svg>
                 )}
                 {m.id === 'explore' && (
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <circle cx="12" cy="12" r="9" />
                     <path strokeLinecap="round" strokeLinejoin="round" d="M14.5 9.5l-5 2-2 5 5-2 2-5z" />
                   </svg>
                 )}
                 {m.id === 'walk' && (
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <circle cx="12" cy="5" r="2.2" />
                     <path strokeLinecap="round" strokeLinejoin="round" d="M10 10.5l2-1.5 3 2.5m-3-2.5l-1.5 5.5-2.5 4.5m4-4.5l3 4.5" />
                   </svg>
                 )}
                 {m.id === 'pov' && (
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.5-2.5v9L15 14M4 7h9a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V9a2 2 0 012-2z" />
                   </svg>
                 )}
-                <span className="truncate">{m.short}</span>
+                <span>{m.short}</span>
               </button>
             );
           })}

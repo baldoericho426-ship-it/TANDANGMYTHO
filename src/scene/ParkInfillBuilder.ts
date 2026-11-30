@@ -8,9 +8,11 @@ import {
   getTreeBarkTextures,
   getTreeFoliageTextures,
 } from './RealisticTreeBuilder';
+import { ParkCollisionWorld } from './CollisionSystem';
 
 export interface ParkInfillContext {
   scene: THREE.Scene;
+  collisionWorld?: ParkCollisionWorld;
   tex: ReturnType<typeof createTextures>;
   spokes: [number, number, number, number, number][];
   groundY: (x: number, z: number) => number;
@@ -126,6 +128,7 @@ function createWayfinderBladeTex(label: string, arrowRight: boolean): THREE.Canv
 export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   const {
     scene,
+    collisionWorld,
     tex,
     spokes,
     groundY,
@@ -511,7 +514,9 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
         ry: -qa + Math.PI / 2,
       });
       addFloralCluster(fx + px, fy + 0.92, fz + pz, 0.65, 6, qi + side * 3);
+      collisionWorld?.addOrientedBox(fx + px, fy + 0.55, fz + pz, 2.0, 1.1, 0.92, -qa + Math.PI / 2, true);
     }
+    collisionWorld?.addCylinder(fx, fz, 2.78, fy, fy + 3.2, true);
 
     // 2 Small Heritage Garden Bollard Lamps beside each fountain facing Main Avenue
     for (const bz of [-2.9, 2.9]) {
@@ -547,10 +552,10 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     const pierLen = pierVec.length();
     const pierYaw = Math.atan2(pierVec.x, pierVec.z);
 
-    // 4 Adobe Stepping Stones bridging the grassy edge from the SW Spoke toward the boardwalk
-    for (let si = 0; si < 4; si++) {
-      const sx = THREE.MathUtils.lerp(-15.5, -17.15, si / 3);
-      const sz = THREE.MathUtils.lerp(15.2, 15.48, si / 3);
+    // 3 Flush Adobe Threshold Stepping Stones bridging the Lakeside Cobblestone Landing (-16.2, 15.5) onto the boardwalk ramp
+    for (let si = 0; si < 3; si++) {
+      const sx = THREE.MathUtils.lerp(-16.1, -17.15, si / 2);
+      const sz = THREE.MathUtils.lerp(15.5, 15.5, si / 2);
       const step = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.12, 7), stoneM);
       step.position.set(sx, Math.max(0.02, groundY(sx, sz)) + 0.05, sz);
       step.receiveShadow = true;
@@ -942,6 +947,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     addFloralCluster(x - Math.cos(yaw) * 1.9, gy + 0.14, z + Math.sin(yaw) * 1.9, 0.55, 4, ph + 2);
 
     root.add(cart);
+    collisionWorld?.addOrientedBox(x, gy + 1.4, z, 2.85, 2.8, 1.68, yaw, true);
   };
 
   // 3 Distinct Filipino Fiesta Food Carts in Open Hub-Side Lawns
@@ -1000,6 +1006,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     glow(mon, 0, 3.1, 0, 4.4, gGold, false);
     addFloralCluster(sx, sy + 0.38, sz, 2.05, 16, 4.2);
     root.add(mon);
+    collisionWorld?.addCylinder(sx, sz, 2.72, sy, sy + 3.6, true);
   }
 
   // Mythical Sculpture 2: Celestial Diwata Lotus Lantern Totem (17.6, -18.2)
@@ -1056,6 +1063,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
 
     addFloralCluster(tx, ty + 0.36, tz, 1.85, 14, 7.5);
     root.add(totem);
+    collisionWorld?.addCylinder(tx, tz, 2.42, ty, ty + 3.5, true);
   }
 
   /* =====================================================================
@@ -1180,6 +1188,8 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     }
 
     root.add(gz);
+    // Solid gazebo perimeter pillars & built-in rest benches
+    collisionWorld?.addCylinder(x, z, 3.25, gy, gy + 4.8, true);
   };
 
   buildRestGazebo(19.6, -2.2, -Math.PI * 0.35, 0.8); // Diwata Breeze Gazebo
@@ -1243,6 +1253,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     glow(wf, 0, 3.65, 0, 1.5, gGold, true);
     addFloralCluster(x, gy + 0.14, z, 0.68, 4, x + z);
     root.add(wf);
+    collisionWorld?.addCylinder(x, z, 0.44, gy, gy + 3.4, true);
   };
 
   buildWayfinder(-4.9, 34.0, 0, [
@@ -1255,7 +1266,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     { label: 'CAROUSEL', angle: 0.52, right: true },
     { label: 'SUNRISE HUB', angle: -1.52, right: true },
   ]);
-  buildWayfinder(-11.4, -12.8, 0.4, [
+  buildWayfinder(-9.2, -14.8, 0.4, [
     { label: 'SARIMANOK', angle: 0.35, right: false },
     { label: 'SUNRISE HUB', angle: 0.15, right: true },
     { label: 'BAKUNAWA', angle: -1.1, right: false },
@@ -1278,7 +1289,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     [14.2, 31.8, 5.6, 32.4],
     // NE Fiesta Stall & SE Carousel Gazebo festive framing
     [10.8, -15.8, 16.8, -12.4],
-    [21.4, 24.4, 30.2, 24.4],
+    [23.1, 24.4, 30.2, 24.4],
   ];
 
   // Collect unique timber fiesta posts at span endpoints
@@ -1506,6 +1517,10 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     palmCrownMat,
     Math.max(1, validPalms.length)
   );
+  palmTrunkI.castShadow = true;
+  palmTrunkI.receiveShadow = true;
+  palmCrownI.castShadow = true;
+  palmCrownI.receiveShadow = true;
 
   validPalms.forEach(([px, pz, ps, rot], idx) => {
     _d.position.set(px, groundY(px, pz) - 0.05, pz);
@@ -1517,6 +1532,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     const shade = 0.84 + (idx % 4) * 0.075;
     tmpCol.setRGB(0.2 * shade, 0.54 * shade, 0.23 * shade);
     palmCrownI.setColorAt(idx, tmpCol);
+    collisionWorld?.addCylinder(px, pz, 0.34, groundY(px, pz), groundY(px, pz) + 5.0 * ps, true);
   });
   palmTrunkI.instanceMatrix.needsUpdate = true;
   palmTrunkI.computeBoundingSphere();
@@ -1548,18 +1564,49 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     addFloralCluster(hx, hy + 0.56, hz, 0.85, 6, seed);
   });
 
-  // Instanced Manicured Tropical Hedges (subtle vertex-shader leaf rustle)
-  const hedgeGeo = new THREE.IcosahedronGeometry(0.68, 1);
+  // Instanced Organic Multi-Lobe Tropical Foliage Shrubs (sculpted clusters + leaf PBR texture & wind rustle)
+  const shrubLobes: THREE.BufferGeometry[] = [];
+  const lobeSpecs: [number, number, number, number, number, number][] = [
+    [0.0, 0.06, 0.0, 0.64, 0.56, 0.62],
+    [-0.38, -0.04, 0.14, 0.44, 0.42, 0.46],
+    [0.36, -0.02, -0.12, 0.46, 0.44, 0.44],
+    [0.12, 0.24, 0.22, 0.42, 0.38, 0.4],
+    [-0.18, 0.18, -0.24, 0.4, 0.36, 0.42],
+  ];
+  for (let li = 0; li < lobeSpecs.length; li++) {
+    const [lx, ly, lz, sx, sy, sz] = lobeSpecs[li];
+    const g = new THREE.SphereGeometry(1, 10, 8);
+    const pAttr = g.attributes.position;
+    for (let vi = 0; vi < pAttr.count; vi++) {
+      const vx = pAttr.getX(vi);
+      const vy = pAttr.getY(vi);
+      const vz = pAttr.getZ(vi);
+      const n =
+        1 +
+        0.14 * Math.sin(vx * 5.2 + li * 1.7) * Math.cos(vy * 4.8 - li) +
+        0.09 * Math.sin(vz * 6.4 + vy * 5.1);
+      pAttr.setXYZ(vi, vx * sx * n + lx, vy * sy * n + ly, vz * sz * n + lz);
+    }
+    g.computeVertexNormals();
+    shrubLobes.push(g);
+  }
+  const hedgeGeo = mergeGeometries(shrubLobes, false) || new THREE.SphereGeometry(0.66, 10, 8);
+  shrubLobes.forEach((g) => g.dispose());
+
+  const shrubLeafTex = getTreeFoliageTextures(4);
   const hedgeMat = new THREE.MeshStandardMaterial({
+    map: shrubLeafTex.leafVolumeMap,
+    bumpMap: shrubLeafTex.leafVolumeBump,
+    bumpScale: 0.06,
     color: 0xffffff,
-    roughness: 0.86,
-    flatShading: true,
+    roughness: 0.78,
+    metalness: 0.02,
   });
   applyTreeWindShader(hedgeMat, windUniforms, {
-    baseY: -0.6,
+    baseY: -0.5,
     heightSpan: 1.25,
     swayAmp: 0.09,
-    flutterAmp: 0.038,
+    flutterAmp: 0.042,
     tag: 'infill-hedge',
   });
   const hedgeMesh = new THREE.InstancedMesh(
@@ -1567,18 +1614,21 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     hedgeMat,
     Math.max(1, hedgeCollectors.length)
   );
+  hedgeMesh.castShadow = false;
+  hedgeMesh.receiveShadow = true;
   hedgeCollectors.forEach((h, idx) => {
     _d.position.set(h.x, h.y, h.z);
     _d.rotation.set(0, h.ry, 0);
     _d.scale.set(h.sx, h.sy, h.sz);
     _d.updateMatrix();
     hedgeMesh.setMatrixAt(idx, _d.matrix);
-    const v = 0.82 + (idx % 5) * 0.06;
-    tmpCol.setRGB(0.09 * v, 0.34 * v, 0.16 * v);
+    const v = 0.86 + (idx % 5) * 0.06;
+    tmpCol.setRGB(0.28 * v, 0.64 * v, 0.34 * v);
     hedgeMesh.setColorAt(idx, tmpCol);
   });
   hedgeMesh.instanceMatrix.needsUpdate = true;
   if (hedgeMesh.instanceColor) hedgeMesh.instanceColor.needsUpdate = true;
+  hedgeMesh.computeBoundingSphere();
   root.add(hedgeMesh);
 
   // Instanced Tropical Flower Clusters (Eco-scalable lushness)
