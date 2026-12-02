@@ -261,10 +261,8 @@ export class ParkCollisionWorld {
     this.addBox(0, mez.floorY - 0.14, (mez.outerMinZ + mez.innerMinZ) * 0.5, mez.outerMaxX - mez.outerMinX, 0.28, mez.innerMinZ - mez.outerMinZ, false);
     this.addBox((mez.outerMinX + mez.innerMinX) * 0.5, mez.floorY - 0.14, (mez.innerMinZ + mez.outerMaxZ) * 0.5, mez.innerMinX - mez.outerMinX, 0.28, mez.outerMaxZ - mez.innerMinZ, false);
     this.addBox((mez.innerMaxX + mez.outerMaxX) * 0.5, mez.floorY - 0.14, (mez.innerMinZ + mez.outerMaxZ) * 0.5, mez.outerMaxX - mez.innerMaxX, 0.28, mez.outerMaxZ - mez.innerMinZ, false);
-    this.addBox(-6.36, 6.02, 0.17, 3.5, 0.45, 13.6, false);
-    this.addBox(6.36, 6.02, 0.17, 3.5, 0.45, 13.6, false);
-    this.addBox(0, 6.2, -4.54, 9.5, 0.4, 3.85, false);
-    this.addBox(0, 8.4, mez.crestZ, 9.8, 4.6, 0.8, false);
+    this.addBox(0, 6.62, 0.17, 16.3, 1.85, 13.7, false);
+    this.addBox(0, 8.65, 7.68, 9.8, 4.85, 1.9, false);
 
     // U-Shaped Mezzanine Safety Railings (minY = 3.10, maxY = 4.18 -> solid ONLY to mezzanine walkers!)
     const railMinY = mez.floorY;
@@ -293,9 +291,12 @@ export class ParkCollisionWorld {
     this.addBox(0, railCy, iMinZ, iMaxX - iMinX + rT, railH, rT, true); // North center balcony rail
     this.addBox(iMaxX, railCy, (iMinZ + oMaxZ) * 0.5, rT, railH, oMaxZ - iMinZ + rT, true); // East inner balcony rail
 
-    // Upper Mezzanine Canopy Columns, Sunset Bar & 4 High-Top Bistro Tables (solid at mezzanine height!)
+    // Upper Mezzanine Canopy Columns, North Roof Columns, Sunset Bar & 4 High-Top Bistro Tables (solid at mezzanine height!)
     for (const [px, pz] of mez.canopyPosts) {
       this.addCylinder(px, pz, mez.canopyPostRadius, mez.floorY, 6.2, true);
+    }
+    for (const nx of [-2.25, 2.25]) {
+      this.addCylinder(nx, -6.28, 0.11, mez.floorY, 6.2, true);
     }
     this.addBox(
       mez.sunsetBar.cx,

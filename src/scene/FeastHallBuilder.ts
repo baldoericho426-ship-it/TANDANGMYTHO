@@ -387,7 +387,8 @@ let cachedNarraDeck: TexPair | null = null;
 let cachedAdobePlinth: TexPair | null = null;
 let cachedWarmTileWall: TexPair | null = null;
 let cachedTeakTop: TeakTexTriple | null = null;
-let cachedCopperCrest: TexPair | null = null;
+let cachedCreamStucco: TexPair | null = null;
+let cachedWarmWalnutWood: TexPair | null = null;
 let cachedStandingSeam: TexPair | null = null;
 const cachedStallSigns = new Map<string, THREE.CanvasTexture>();
 
@@ -418,10 +419,15 @@ export function resetFeastHallCaches() {
     cachedTeakTop.bumpMap.dispose();
     cachedTeakTop = null;
   }
-  if (cachedCopperCrest) {
-    cachedCopperCrest.map.dispose();
-    cachedCopperCrest.bumpMap.dispose();
-    cachedCopperCrest = null;
+  if (cachedCreamStucco) {
+    cachedCreamStucco.map.dispose();
+    cachedCreamStucco.bumpMap.dispose();
+    cachedCreamStucco = null;
+  }
+  if (cachedWarmWalnutWood) {
+    cachedWarmWalnutWood.map.dispose();
+    cachedWarmWalnutWood.bumpMap.dispose();
+    cachedWarmWalnutWood = null;
   }
   if (cachedStandingSeam) {
     cachedStandingSeam.map.dispose();
@@ -800,9 +806,9 @@ function getSlattedTeakTopTextures(maxAniso: number): TeakTexTriple {
   return cachedTeakTop;
 }
 
-/** Burnished hammered copper-terracotta patina texture for the 11-blade Sunburst Fan Crown */
-function getCopperCrestTextures(maxAniso: number): TexPair {
-  if (cachedCopperCrest) return cachedCopperCrest;
+/** Warm sun-baked Filipino Bahay-na-Bato cream stucco plaster for readable first-floor exterior walls */
+function getCreamStuccoTextures(maxAniso: number): TexPair {
+  if (cachedCreamStucco) return cachedCreamStucco;
   const size = 256;
   const col = document.createElement('canvas');
   col.width = size;
@@ -813,10 +819,97 @@ function getCopperCrestTextures(maxAniso: number): TexPair {
   bump.height = size;
   const bctx = bump.getContext('2d')!;
 
-  const grad = ctx.createLinearGradient(0, 0, size, size);
-  grad.addColorStop(0, '#c96838');
-  grad.addColorStop(0.5, '#b6542c');
-  grad.addColorStop(1, '#984220');
+  // Warm sandstone-cream stucco base with subtle vertical plaster warmth gradient
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
+  baseGrad.addColorStop(0, '#eee2cb');
+  baseGrad.addColorStop(0.55, '#f2e8d4');
+  baseGrad.addColorStop(1, '#e6d6bc');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  let seed = 4729;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Soft hand-troweled limewash mottling
+  for (let i = 0; i < 65; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 14 + rand() * 34;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    grad.addColorStop(
+      0,
+      rand() > 0.45 ? 'rgba(255,250,238,0.22)' : 'rgba(182,154,118,0.16)'
+    );
+    grad.addColorStop(1, 'rgba(240,228,205,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine mineral plaster aggregate & subtle trowel strokes
+  for (let i = 0; i < 1600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 1 + rand() * 2.2;
+    const bright = rand() > 0.48;
+    ctx.fillStyle = bright ? 'rgba(255,252,244,0.16)' : 'rgba(148,122,92,0.12)';
+    ctx.fillRect(x, y, s, s * 0.85);
+
+    const bv = bright ? 152 + Math.floor(rand() * 44) : 84 + Math.floor(rand() * 38);
+    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bctx.fillRect(x, y, s, s);
+  }
+
+  // Subtle architectural plaster joint lines
+  ctx.strokeStyle = 'rgba(148,124,96,0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.5);
+  ctx.lineTo(size, size * 0.5);
+  ctx.stroke();
+
+  const map = new THREE.CanvasTexture(col);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 1.2);
+  map.anisotropy = maxAniso;
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 1.2);
+  bumpMap.anisotropy = maxAniso;
+
+  cachedCreamStucco = { map, bumpMap };
+  return cachedCreamStucco;
+}
+
+/** Rich warm honey-walnut / cedar laminated timber texture for the 3D Sunrise Crest petals & walnut framing */
+function getWarmWalnutWoodTextures(maxAniso: number): TexPair {
+  if (cachedWarmWalnutWood) return cachedWarmWalnutWood;
+  const size = 256;
+  const col = document.createElement('canvas');
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext('2d')!;
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bctx = bump.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, size, 0);
+  grad.addColorStop(0, '#b5743c');
+  grad.addColorStop(0.28, '#cc894b');
+  grad.addColorStop(0.62, '#bc7a40');
+  grad.addColorStop(1, '#a96832');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
@@ -828,42 +921,48 @@ function getCopperCrestTextures(maxAniso: number): TexPair {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  // Fine brushed metallic flutes & hand-hammered artisanal copper dimples
-  for (let i = 0; i < 64; i++) {
-    const x = rand() * size;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,204,148,0.12)' : 'rgba(92,34,14,0.12)';
-    ctx.fillRect(x, 0, 2 + rand() * 3, size);
+
+  // Smooth laminated timber planks & warm longitudinal wood grain streaks
+  const strips = 6;
+  const sw = size / strips;
+  for (let s = 0; s < strips; s++) {
+    const sx = s * sw;
+    const tone = Math.round((rand() - 0.5) * 18);
+    ctx.fillStyle = `rgba(${198 + tone},${130 + Math.round(tone * 0.65)},${72 + Math.round(tone * 0.4)},0.34)`;
+    ctx.fillRect(sx + 1, 0, sw - 2, size);
+    ctx.fillStyle = 'rgba(84,42,16,0.28)';
+    ctx.fillRect(sx, 0, 1.5, size);
+    bctx.fillStyle = '#4a4a4a';
+    bctx.fillRect(sx, 0, 2, size);
   }
-  for (let i = 0; i < 240; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const r = 4 + rand() * 8;
-    const v = Math.round(115 + (rand() - 0.5) * 44);
-    ctx.fillStyle = rand() > 0.45 ? 'rgba(244,162,102,0.08)' : 'rgba(104,38,16,0.08)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    bctx.fillStyle = `rgb(${v},${v},${v})`;
-    bctx.beginPath();
-    bctx.arc(cx, cy, r * 0.85, 0, Math.PI * 2);
-    bctx.fill();
+
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * size;
+    const w = 1 + rand() * 2.8;
+    const warm = rand() > 0.45;
+    ctx.fillStyle = warm ? 'rgba(255,212,152,0.16)' : 'rgba(82,40,16,0.16)';
+    ctx.fillRect(x, 0, w, size);
+
+    const bv = warm ? 156 : 96;
+    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.42)`;
+    bctx.fillRect(x, 0, w, size);
   }
 
   const map = new THREE.CanvasTexture(col);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(0.45, 0.45);
+  map.repeat.set(1.2, 1.8);
   map.anisotropy = maxAniso;
 
   const bumpMap = new THREE.CanvasTexture(bump);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(0.45, 0.45);
+  bumpMap.repeat.set(1.2, 1.8);
   bumpMap.anisotropy = maxAniso;
 
-  cachedCopperCrest = { map, bumpMap };
-  return cachedCopperCrest;
+  cachedWarmWalnutWood = { map, bumpMap };
+  return cachedWarmWalnutWood;
 }
 
 /** Standing-seam copper-terracotta architectural roofing sheathing for flanking wing canopies */
@@ -963,7 +1062,8 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   const adobeTex = getAdobePlinthTextures(maxAniso);
   const tileTex = getWarmTileWallTextures(maxAniso);
   const teakTopTex = getSlattedTeakTopTextures(maxAniso);
-  const copperCrestTex = getCopperCrestTextures(maxAniso);
+  const creamStuccoTex = getCreamStuccoTextures(maxAniso);
+  const walnutWoodTex = getWarmWalnutWoodTextures(maxAniso);
   const standingSeamTex = getStandingSeamCopperTextures(maxAniso);
 
   const courtyardTileMat = registerBumpMat(
@@ -984,20 +1084,34 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   });
 
   const limestoneTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xe3d6bf,
-    roughness: 0.76,
-    metalness: 0.04,
+    color: 0xe9ddc7,
+    roughness: 0.74,
+    metalness: 0.03,
   });
 
   const adobePlinthMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
       map: adobeTex.map,
       bumpMap: adobeTex.bumpMap,
-      color: 0xe8dcc8,
-      roughness: 0.85,
+      color: 0xf0e4d0,
+      roughness: 0.84,
       metalness: 0.03,
     }),
     0.07
+  );
+
+  // Warm Bahay-na-Bato Cream Stucco for ground-floor exterior facades (readable in all lighting moods!)
+  const exteriorStuccoMat = registerBumpMat(
+    new THREE.MeshStandardMaterial({
+      map: creamStuccoTex.map,
+      bumpMap: creamStuccoTex.bumpMap,
+      color: 0xfff8ec,
+      emissive: 0x2e2114,
+      emissiveIntensity: 0.1,
+      roughness: 0.86,
+      metalness: 0.02,
+    }),
+    0.045
   );
 
   const narraDeckMat = registerBumpMat(
@@ -1011,65 +1125,99 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     0.05
   );
 
-  const darkNarraMat = new THREE.MeshStandardMaterial({
-    color: 0x3b1f12,
-    roughness: 0.62,
-    metalness: 0.06,
+  // Rich Oiled Walnut-Narra structural timber (lifted from near-black so beams & pilasters read as warm wood!)
+  const darkNarraMat = registerBumpMat(
+    new THREE.MeshStandardMaterial({
+      map: walnutWoodTex.map,
+      bumpMap: walnutWoodTex.bumpMap,
+      color: 0x7e4d2e,
+      roughness: 0.56,
+      metalness: 0.05,
+    }),
+    0.035
+  );
+
+  const warmTimberMat = registerBumpMat(
+    new THREE.MeshStandardMaterial({
+      map: walnutWoodTex.map,
+      bumpMap: walnutWoodTex.bumpMap,
+      color: 0xc27e46,
+      roughness: 0.52,
+      metalness: 0.05,
+    }),
+    0.035
+  );
+
+  // Warm backlit cream-amber coffered ceiling backing panel visible beneath the wing & North roofs
+  const slatCeilingBackMat = new THREE.MeshStandardMaterial({
+    color: 0xffe2b0,
+    emissive: 0xffb34e,
+    emissiveIntensity: 0.62,
+    roughness: 0.55,
+    metalness: 0.02,
   });
 
-  const warmTimberMat = new THREE.MeshStandardMaterial({
-    color: 0x8a5128,
-    roughness: 0.56,
-    metalness: 0.06,
-  });
+  const slatLouverMat = registerBumpMat(
+    new THREE.MeshStandardMaterial({
+      map: walnutWoodTex.map,
+      bumpMap: walnutWoodTex.bumpMap,
+      color: 0x9b5a2c,
+      emissive: 0x4f2308,
+      emissiveIntensity: 0.22,
+      roughness: 0.52,
+      metalness: 0.04,
+    }),
+    0.03
+  );
 
-  const slatLouverMat = new THREE.MeshStandardMaterial({
-    color: 0xc98442,
-    emissive: 0x6b320c,
-    emissiveIntensity: 0.24,
-    roughness: 0.52,
-    metalness: 0.05,
-  });
-
-  // Sculpted Burnished Copper-Terracotta material for the 11-Blade Sunburst Fan Crest
+  // Sculpted Warm Honey-Cedar / Walnut Wood material for the 11-Blade Arched Sunrise Crest Canopy
   const sunburstPetalMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
-      map: copperCrestTex.map,
-      bumpMap: copperCrestTex.bumpMap,
-      color: 0xd97442,
-      emissive: 0x6e2608,
-      emissiveIntensity: 0.22,
-      roughness: 0.34,
-      metalness: 0.58,
+      map: walnutWoodTex.map,
+      bumpMap: walnutWoodTex.bumpMap,
+      color: 0xdf9854,
+      emissive: 0x6a2f0c,
+      emissiveIntensity: 0.26,
+      roughness: 0.44,
+      metalness: 0.07,
     }),
     0.04
   );
 
-  // Standing-seam copper-terracotta architectural upper roof deck capping both wing canopies
+  // Standing-seam architectural terracotta-bronze roof deck capping both wing canopies & enclosed North roof
   const standingSeamRoofMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
       map: standingSeamTex.map,
       bumpMap: standingSeamTex.bumpMap,
-      color: 0xc86438,
-      roughness: 0.4,
-      metalness: 0.46,
+      color: 0xb85e36,
+      roughness: 0.44,
+      metalness: 0.36,
     }),
     0.055
   );
 
   const brassSunHubMat = new THREE.MeshStandardMaterial({
-    color: 0xf7c544,
-    emissive: 0xffa824,
-    emissiveIntensity: 1.05,
-    roughness: 0.24,
-    metalness: 0.68,
+    color: 0xfad04e,
+    emissive: 0xffae28,
+    emissiveIntensity: 1.12,
+    roughness: 0.26,
+    metalness: 0.56,
   });
 
   const sunCoveStripMat = new THREE.MeshStandardMaterial({
-    color: 0xffe8a6,
-    emissive: 0xffb844,
-    emissiveIntensity: 1.45,
+    color: 0xffeaa8,
+    emissive: 0xffbc48,
+    emissiveIntensity: 1.48,
     roughness: 0.22,
+    metalness: 0.04,
+  });
+
+  // Glowing Bahay-na-Bato Capiz-shell exterior accent window panes
+  const capizWindowMat = new THREE.MeshStandardMaterial({
+    color: 0xfff3d8,
+    emissive: 0xffc264,
+    emissiveIntensity: 0.92,
+    roughness: 0.28,
     metalness: 0.05,
   });
 
@@ -1202,36 +1350,188 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
 
   // -------------------------------------------------------------------------
   // 3. Ground-Level U-Shaped Open-Front Palengke Architectural Bays
-  //    (Replaces sealed stone blocks with 6 bright glowing open kitchens &
-  //     vibrant color-coded fiesta marquee signs + wide 4.50m central portal!)
+  //    (Warm Filipino Bahay-na-Bato Cream Stucco, Manila Adobe Stone Plinth,
+  //     Walnut Timber Pilasters & Lit Capiz-Shell Exterior Windows + 6 Open Stalls!)
   // -------------------------------------------------------------------------
   const mez = FEAST_HALL_SPEC.mezzanine;
-  const groundH = mez.floorY - 0.24; // 2.86m underside of bold dark-Narra mezzanine fascia
+  const groundH = mez.floorY - 0.24; // 2.86m underside of bold walnut mezzanine fascia
+  const plinthH = 0.58; // Grounded continuous Manila adobe stone wainscoting height
+  const stuccoH = groundH - plinthH;
   const bayDetailGroup = new THREE.Group();
 
-  // 3A. NW & NE Corner Prep/Pantry Enclosures (solid grounding at the U-turns, warm paneled outer faces)
+  // Reusable Bahay-na-Bato mullioned Capiz-shell glowing exterior window builder (local +Z faces outward)
+  const buildCapizFacadeWindow = (winW: number, winH: number): THREE.Group => {
+    const wg = new THREE.Group();
+    // Recessed warm walnut casing frame
+    const frameD = 0.08;
+    const fThick = 0.065;
+    const topF = new THREE.Mesh(new THREE.BoxGeometry(winW + fThick * 2, fThick, frameD), darkNarraMat);
+    topF.position.set(0, winH * 0.5 + fThick * 0.5, 0.02);
+    wg.add(topF);
+    const botSill = new THREE.Mesh(
+      new THREE.BoxGeometry(winW + fThick * 2 + 0.08, 0.075, frameD + 0.06),
+      limestoneTrimMat
+    );
+    botSill.position.set(0, -winH * 0.5 - 0.038, 0.035);
+    wg.add(botSill);
+    for (const sx of [-1, 1]) {
+      const sideF = new THREE.Mesh(new THREE.BoxGeometry(fThick, winH, frameD), darkNarraMat);
+      sideF.position.set(sx * (winW * 0.5 + fThick * 0.5), 0, 0.02);
+      wg.add(sideF);
+    }
+    // Glowing mother-of-pearl Capiz-shell pane
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), capizWindowMat);
+    pane.position.set(0, 0, 0.025);
+    wg.add(pane);
+    // Traditional criss-cross Capiz wooden lattice muntins (3 columns x 2 rows)
+    for (const mx of [-winW * 0.22, winW * 0.22]) {
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.028, winH, 0.025), warmTimberMat);
+      vBar.position.set(mx, 0, 0.04);
+      wg.add(vBar);
+    }
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.03, 0.025), warmTimberMat);
+    hBar.position.set(0, 0, 0.04);
+    wg.add(hBar);
+    return wg;
+  };
+
+  // Helper to dress any flat exterior wall face (local +Z faces outward) with adobe plinth,
+  // honed-limestone water-table ledge, cream stucco plaster, walnut pilasters, and optional Capiz window
+  const buildHeritageExteriorSkin = (
+    spanW: number,
+    includeCapizWindow: boolean,
+    pilasterCols = 2
+  ): THREE.Group => {
+    const fg = new THREE.Group();
+    // 1. Manila adobe stone wainscoting base (y = 0 .. 0.58m)
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(spanW + 0.04, plinthH, 0.07),
+      adobePlinthMat
+    );
+    plinth.position.set(0, plinthH * 0.5, 0.015);
+    plinth.receiveShadow = true;
+    fg.add(plinth);
+
+    // 2. Projecting honed-limestone water-table sill molding at y = 0.58m
+    const ledge = new THREE.Mesh(
+      new THREE.BoxGeometry(spanW + 0.08, 0.065, 0.11),
+      limestoneTrimMat
+    );
+    ledge.position.set(0, plinthH + 0.02, 0.03);
+    ledge.receiveShadow = true;
+    fg.add(ledge);
+
+    // 3. Warm cream Bahay-na-Bato stucco plaster upper panel (y = 0.58 .. groundH)
+    const stucco = new THREE.Mesh(
+      new THREE.BoxGeometry(spanW + 0.02, stuccoH, 0.045),
+      exteriorStuccoMat
+    );
+    stucco.position.set(0, plinthH + stuccoH * 0.5, 0.005);
+    stucco.castShadow = true;
+    stucco.receiveShadow = true;
+    fg.add(stucco);
+
+    // 4. Crisp walnut timber top frieze rail & horizontal timber cornice molding beneath mezzanine fascia
+    const frieze = new THREE.Mesh(
+      new THREE.BoxGeometry(spanW + 0.06, 0.14, 0.08),
+      warmTimberMat
+    );
+    frieze.position.set(0, groundH - 0.07, 0.025);
+    fg.add(frieze);
+
+    // 5. Rhythmic vertical warm-walnut pilasters articulating the facade
+    const pCount = Math.max(2, pilasterCols);
+    for (let i = 0; i < pCount; i++) {
+      const u = i / (pCount - 1);
+      const px = THREE.MathUtils.lerp(-spanW * 0.48, spanW * 0.48, u);
+      const pilaster = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, stuccoH + 0.02, 0.095),
+        darkNarraMat
+      );
+      pilaster.position.set(px, plinthH + stuccoH * 0.5, 0.03);
+      pilaster.castShadow = true;
+      fg.add(pilaster);
+    }
+
+    // 6. Optional glowing mullioned Capiz-shell accent window centered on clear facade spans
+    if (includeCapizWindow && spanW >= 1.65) {
+      const winW = Math.min(1.32, spanW * 0.48);
+      const winH = 0.96;
+      const win = buildCapizFacadeWindow(winW, winH);
+      win.position.set(0, plinthH + stuccoH * 0.52, 0.02);
+      fg.add(win);
+    }
+
+    return fg;
+  };
+
+  // 3A. NW & NE Corner Prep/Pantry Enclosures (solid grounding at the U-turns, warm cream stucco + adobe plinth)
   for (const pantry of FEAST_HALL_SPEC.cornerPantries) {
     const pw = pantry.maxX - pantry.minX;
     const pd = pantry.maxZ - pantry.minZ;
     const pcx = (pantry.minX + pantry.maxX) * 0.5;
     const pcz = (pantry.minZ + pantry.maxZ) * 0.5;
+    const isWest = pantry.id === 'nw_pantry';
 
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.06, 0.42, pd + 0.06), adobePlinthMat);
-    plinth.position.set(pcx, 0.21, pcz);
+    // Grounded Manila adobe stone base + limestone water-table cap
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(pw + 0.08, plinthH, pd + 0.08),
+      adobePlinthMat
+    );
+    plinth.position.set(pcx, plinthH * 0.5, pcz);
     plinth.receiveShadow = true;
     root.add(plinth);
 
-    const upperBox = new THREE.Mesh(new THREE.BoxGeometry(pw, groundH - 0.42, pd), darkNarraMat);
-    upperBox.position.set(pcx, 0.42 + (groundH - 0.42) * 0.5, pcz);
+    const waterTable = new THREE.Mesh(
+      new THREE.BoxGeometry(pw + 0.14, 0.065, pd + 0.14),
+      limestoneTrimMat
+    );
+    waterTable.position.set(pcx, plinthH + 0.02, pcz);
+    root.add(waterTable);
+
+    // Warm Bahay-na-Bato cream stucco enclosure replacing the old dark box!
+    const upperBox = new THREE.Mesh(
+      new THREE.BoxGeometry(pw, stuccoH, pd),
+      exteriorStuccoMat
+    );
+    upperBox.position.set(pcx, plinthH + stuccoH * 0.5, pcz);
     upperBox.castShadow = true;
     upperBox.receiveShadow = true;
     root.add(upperBox);
 
-    // Warm bamboo-lattice light window on the North face overlooking Sunrise Hub
-    const winPanel = new THREE.Mesh(new THREE.PlaneGeometry(pw * 0.58, 1.1), capizLanternMat);
-    winPanel.position.set(pcx, 1.65, pantry.minZ - 0.015);
-    winPanel.rotation.y = Math.PI;
-    bayDetailGroup.add(winPanel);
+    // Warm walnut corner pilasters & top timber frieze band framing the corner mass
+    const friezeBox = new THREE.Mesh(
+      new THREE.BoxGeometry(pw + 0.08, 0.14, pd + 0.08),
+      warmTimberMat
+    );
+    friezeBox.position.set(pcx, groundH - 0.07, pcz);
+    root.add(friezeBox);
+
+    for (const cx of [pantry.minX, pantry.maxX]) {
+      for (const cz of [pantry.minZ, pantry.maxZ]) {
+        const cornerPil = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, groundH, 0.18),
+          darkNarraMat
+        );
+        cornerPil.position.set(cx, groundH * 0.5, cz);
+        cornerPil.castShadow = true;
+        root.add(cornerPil);
+      }
+    }
+
+    // Glowing mullioned Capiz-shell window on the North face overlooking Sunrise Hub
+    const northWin = buildCapizFacadeWindow(pw * 0.56, 1.02);
+    northWin.position.set(pcx, plinthH + stuccoH * 0.52, pantry.minZ - 0.01);
+    northWin.rotation.y = Math.PI;
+    bayDetailGroup.add(northWin);
+
+    // Glowing Capiz-shell window on the East flank of NE pantry (NW flank hosts the exterior staircase landing!)
+    if (!isWest) {
+      const eastWin = buildCapizFacadeWindow(pd * 0.44, 1.02);
+      eastWin.position.set(pantry.maxX + 0.01, plinthH + stuccoH * 0.52, pcz);
+      eastWin.rotation.y = Math.PI / 2;
+      bayDetailGroup.add(eastWin);
+    }
   }
 
   // 3B. Six Illuminated Open-Front Ground-Level Palengke Stalls
@@ -1279,28 +1579,36 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     const wallY = pad.floorY + wallH * 0.5;
 
     if (stall.frontSignFace === '+Z') {
-      // Rear North wall (solid tiled interior back + dark timber exterior back)
+      const isSouthEndCap = stall.id === 'seafood_paluto' || stall.id === 'merienda_drinks';
+
+      // Rear North wall (solid tiled interior back + Bahay-na-Bato exterior stucco/adobe facade on North stalls)
       const backWall = new THREE.Mesh(new THREE.BoxGeometry(bw, wallH, 0.14), warmTileInteriorMat);
       backWall.position.set(0, wallY, -bd * 0.5 + 0.07);
       backWall.castShadow = true;
       backWall.receiveShadow = true;
       bg.add(backWall);
 
-      const backSkin = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.02, wallH, 0.04), darkNarraMat);
-      backSkin.position.set(0, wallY, -bd * 0.5 - 0.01);
-      bg.add(backSkin);
+      if (!isSouthEndCap) {
+        // Outer North facade overlooking Sunrise Hub — bright cream stucco, adobe plinth, walnut pilasters & Capiz window!
+        const northFacade = buildHeritageExteriorSkin(bw, true, 2);
+        northFacade.position.set(0, 0, -bd * 0.5);
+        northFacade.rotation.y = Math.PI;
+        bg.add(northFacade);
+      }
 
       // Side partition walls (for SW & SE front end-caps, keep inner courtyard side half-open with counter-height dwarf wall!)
-      const isSouthEndCap = stall.id === 'seafood_paluto' || stall.id === 'merienda_drinks';
       for (const sx of [-1, 1]) {
         const isInnerCourtyardWall =
           isSouthEndCap && ((stall.id === 'seafood_paluto' && sx === 1) || (stall.id === 'merienda_drinks' && sx === -1));
         if (isInnerCourtyardWall) {
-          // Open side display window overlooking the dining tables!
-          const dwarf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, bd - 0.14), darkNarraMat);
-          dwarf.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.46, 0);
+          // Open side display counter overlooking the dining tables (adobe plinth + cream stucco + warm teak counter sill)
+          const dwarfBase = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, bd - 0.12), adobePlinthMat);
+          dwarfBase.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.21, 0);
+          bg.add(dwarfBase);
+          const dwarf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, bd - 0.14), exteriorStuccoMat);
+          dwarf.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.67, 0);
           bg.add(dwarf);
-          const sill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, bd - 0.1), warmTimberMat);
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.065, bd - 0.08), warmTimberMat);
           sill.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.94, 0);
           bg.add(sill);
         } else {
@@ -1308,13 +1616,14 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
           sWall.position.set(sx * (bw * 0.5 - 0.07), wallY, 0);
           sWall.castShadow = true;
           bg.add(sWall);
-          // Outer dark timber cladding on outer wing walls
+          // Outer West / East cream stucco + adobe plinth + walnut pilasters + glowing Capiz window!
           const isOuterWing =
             (stall.id === 'seafood_paluto' && sx === -1) || (stall.id === 'merienda_drinks' && sx === 1);
           if (isOuterWing) {
-            const outerClad = new THREE.Mesh(new THREE.BoxGeometry(0.04, wallH, bd), darkNarraMat);
-            outerClad.position.set(sx * (bw * 0.5 + 0.01), wallY, 0);
-            bg.add(outerClad);
+            const sideFacade = buildHeritageExteriorSkin(bd, true, 3);
+            sideFacade.position.set(sx * (bw * 0.5), 0, 0);
+            sideFacade.rotation.y = sx * (Math.PI / 2);
+            bg.add(sideFacade);
           }
         }
       }
@@ -1337,7 +1646,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
         }
       }
 
-      // Vibrant Backlit Marquee Signboard right under the dark-Narra mezzanine fascia!
+      // Vibrant Backlit Marquee Signboard right under the walnut mezzanine fascia!
       const signTex = getStallMarqueeTexture(stall, maxAniso);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
@@ -1381,9 +1690,13 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       backWall.castShadow = true;
       bg.add(backWall);
 
-      const outerClad = new THREE.Mesh(new THREE.BoxGeometry(0.04, wallH, bd + 0.02), darkNarraMat);
-      outerClad.position.set(-faceDir * (bw * 0.5 + 0.01), wallY, 0);
-      bg.add(outerClad);
+      // Outer West / East cream stucco + adobe plinth + walnut pilasters
+      // (East flank gets a glowing Capiz window; West flank keeps clean stucco & pilasters flush behind the NW staircase!)
+      const isEastOuterWall = stall.frontSignFace === '-X';
+      const outerFacade = buildHeritageExteriorSkin(bd, isEastOuterWall, 3);
+      outerFacade.position.set(-faceDir * (bw * 0.5), 0, 0);
+      outerFacade.rotation.y = -faceDir * (Math.PI / 2);
+      bg.add(outerFacade);
 
       // North & South divider walls
       for (const sz of [-1, 1]) {
@@ -1687,18 +2000,29 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   root.add(mezGroup);
 
   // -------------------------------------------------------------------------
-  // 5. HERO ARCHITECTURE: COMPLETE MULTI-LAYERED SLATTED WOOD & STANDING-SEAM
-  //    COPPER WING CANOPIES + FRONT-CENTER 11-BLADE SCULPTED COPPER-TERRACOTTA
-  //    SUNBURST FAN CREST + REAR NORTH-BRIDGE PERGOLA LATTICE!
+  // 5. HERO ARCHITECTURE: 100% WATERTIGHT FULL-SPAN DUAL-PITCHED PAVILION ROOF
+  //    (Continuous Zero-Gap Standing-Seam Roof + Backlit Slatted Timber Ceiling +
+  //     Cathedral King-Post Trusses + Closed North/South Gables + Sculpted 11-Blade
+  //     3D Arched Warm-Wood Sunrise Crest Fan Canopy!)
   // -------------------------------------------------------------------------
   const roofGroup = new THREE.Group();
   const roofDetail = new THREE.Group();
 
-  // 5A. Structural Upper Mezzanine Columns rising cleanly to support both Wing Canopies
+  const roofHalfSpanX = 8.08; // Full width 16.16m covering West & East mezzanine eaves with overhang
+  const roofMinZ = -6.62;
+  const roofMaxZ = 6.96;
+  const roofLenZ = roofMaxZ - roofMinZ; // 13.58m
+  const roofCenterZ = (roofMinZ + roofMaxZ) * 0.5; // +0.17m
+  const roofEaveY = 5.66; // Outer eave height at |x| = 8.08m
+  const roofRidgeY = 7.36; // Central ridge height at x = 0m
+  const roofRise = roofRidgeY - roofEaveY; // 1.70m
+  const roofSlope = roofRise / roofHalfSpanX; // 0.2104 (11.88 deg pitch)
+  const roofTiltAngle = Math.atan2(roofRise, roofHalfSpanX);
+  const roofYAt = (x: number) => roofRidgeY - Math.abs(x) * roofSlope;
+
+  // 5A. Structural Upper Mezzanine Columns rising flush to the exact underside of the pitched roof
   for (const [px, pz] of mez.canopyPosts) {
-    // Inner columns rise slightly higher than outer columns to match the dramatic upward inward pitch
-    const isInner = Math.abs(px) < 6.0;
-    const colTopY = isInner ? mez.canopyInnerY - 0.1 : mez.canopyOuterY - 0.1;
+    const colTopY = roofYAt(px) - 0.14;
     const colH = colTopY - mezY;
 
     const baseShoe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.22), wroughtIronMat);
@@ -1715,238 +2039,396 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     roofGroup.add(cap);
   }
 
-  // 5B. Complete 4-Layer Flanking Cantilevered Wing Canopies (Standing-Seam Copper Top + Warm Slatted Wood Underside!)
-  const buildWingCanopy = (side: -1 | 1) => {
-    const cg = new THREE.Group();
-    const minX = side < 0 ? -8.08 : 4.64;
-    const maxX = side < 0 ? -4.64 : 8.08;
-    const minZ = -6.62;
-    const maxZ = 6.96;
-    const cw = maxX - minX; // 3.44m
-    const cd = maxZ - minZ; // 13.58m (spans entire lengthened wing!)
-    const ccx = (minX + maxX) * 0.5; // ±6.36m
-    const ccz = (minZ + maxZ) * 0.5; // +0.17m (centered!)
-    const midY = (mez.canopyOuterY + mez.canopyInnerY) * 0.5; // 5.99m
-    const tiltAngle = Math.atan2(mez.canopyInnerY - mez.canopyOuterY, 2.25) * (side < 0 ? 1 : -1);
+  // Twin slender North-rail support columns tucked cleanly at the outer North rail to anchor the North gable
+  for (const nx of [-2.25, 2.25]) {
+    const colTopY = roofYAt(nx) - 0.16;
+    const colH = colTopY - mezY;
+    const baseShoe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.2), wroughtIronMat);
+    baseShoe.position.set(nx, mezY + 0.07, -6.28);
+    roofGroup.add(baseShoe);
 
-    cg.position.set(ccx, midY, ccz);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.092, colH, 8), darkNarraMat);
+    shaft.position.set(nx, mezY + colH * 0.5, -6.28);
+    shaft.castShadow = true;
+    roofGroup.add(shaft);
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.24), antiqueBronzeMat);
+    cap.position.set(nx, colTopY, -6.28);
+    roofGroup.add(cap);
+  }
+
+  // 5B. Continuous Full-Span Dual-Pitched Roof Halves (West -8.08..0 & East 0..+8.08 — ZERO GAPS!)
+  const slopeSpanW = Math.hypot(roofHalfSpanX, roofRise); // 8.257m exact sloped run from eave to ridge
+  const buildFullRoofHalf = (side: -1 | 1) => {
+    const cg = new THREE.Group();
+    const ccx = side * (roofHalfSpanX * 0.5); // ±4.04m
+    const ccy = (roofEaveY + roofRidgeY) * 0.5; // 6.51m
+    const tiltAngle = side < 0 ? roofTiltAngle : -roofTiltAngle;
+
+    cg.position.set(ccx, ccy, roofCenterZ);
     cg.rotation.z = tiltAngle;
 
-    // Layer 1: Bold Dark-Narra Rectangular Perimeter Fascia Frame + Antique-Bronze Drip Flashing
     const beamH = 0.26;
     const beamT = 0.2;
+    const innerDir = side < 0 ? 1 : -1;
+
+    // Layer 1: Bold Warm-Walnut Perimeter Fascia Bargeboards & Outer Eave Beam + Antique-Bronze Drip Flashing
     for (const sz of [-1, 1]) {
-      const endBeam = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.12, beamH, beamT), darkNarraMat);
-      endBeam.position.set(0, 0, sz * (cd * 0.5 - beamT * 0.5));
-      endBeam.castShadow = true;
-      cg.add(endBeam);
+      const bargeBeam = new THREE.Mesh(new THREE.BoxGeometry(slopeSpanW + 0.16, beamH, beamT), darkNarraMat);
+      bargeBeam.position.set(0, 0, sz * (roofLenZ * 0.5 - beamT * 0.5));
+      bargeBeam.castShadow = true;
+      cg.add(bargeBeam);
 
-      const endTrim = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.18, 0.045, 0.05), antiqueBronzeMat);
-      endTrim.position.set(0, beamH * 0.5 + 0.02, sz * (cd * 0.5 + 0.01));
-      cg.add(endTrim);
-    }
-    for (const sx of [-1, 1]) {
-      const sideBeam = new THREE.Mesh(new THREE.BoxGeometry(beamT, beamH, cd + 0.04), darkNarraMat);
-      sideBeam.position.set(sx * (cw * 0.5 - beamT * 0.5), 0, 0);
-      sideBeam.castShadow = true;
-      cg.add(sideBeam);
-
-      const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, cd + 0.14), antiqueBronzeMat);
-      sideTrim.position.set(sx * (cw * 0.5 + 0.01), beamH * 0.5 + 0.02, 0);
-      cg.add(sideTrim);
+      const bargeTrim = new THREE.Mesh(new THREE.BoxGeometry(slopeSpanW + 0.2, 0.048, 0.055), antiqueBronzeMat);
+      bargeTrim.position.set(0, beamH * 0.5 + 0.025, sz * (roofLenZ * 0.5 + 0.01));
+      cg.add(bargeTrim);
     }
 
-    // Layer 2: Solid Standing-Seam Copper-Terracotta Upper Roof Sheathing + Raised Architectural Standing-Seam Ribs
-    // (Makes the roof look 100% architecturally finished from ground, mezzanine, AND aerial/drone orbit!)
-    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.06, 0.075, cd + 0.06), standingSeamRoofMat);
-    upperDeck.position.y = beamH * 0.5 + 0.04;
+    // Outer eave beam & bronze gutter lip
+    const outerEaveBeam = new THREE.Mesh(new THREE.BoxGeometry(beamT, beamH, roofLenZ + 0.06), darkNarraMat);
+    outerEaveBeam.position.set(-innerDir * (slopeSpanW * 0.5 - beamT * 0.5), 0, 0);
+    outerEaveBeam.castShadow = true;
+    cg.add(outerEaveBeam);
+
+    const outerEaveTrim = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.048, roofLenZ + 0.14), antiqueBronzeMat);
+    outerEaveTrim.position.set(-innerDir * (slopeSpanW * 0.5 + 0.01), beamH * 0.5 + 0.025, 0);
+    cg.add(outerEaveTrim);
+
+    // Layer 2: Continuous Watertight Standing-Seam Terracotta-Bronze Roof Deck (overlaps 0.14m at ridge!)
+    const deckW = slopeSpanW + 0.18;
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.085, roofLenZ + 0.12), standingSeamRoofMat);
+    upperDeck.position.set(innerDir * 0.05, beamH * 0.5 + 0.045, 0);
     upperDeck.castShadow = true;
     upperDeck.receiveShadow = true;
     cg.add(upperDeck);
 
-    // Crisp raised standing-seam copper ribs running across the roof pitch
-    const seamCount = 15;
-    const seamGeo = new THREE.BoxGeometry(cw + 0.04, 0.055, 0.045);
+    // Raised architectural standing-seam ribs spanning cleanly from outer eave all the way to the ridge
+    const seamCount = 17;
+    const seamGeo = new THREE.BoxGeometry(deckW - 0.04, 0.058, 0.048);
     for (let s = 0; s < seamCount; s++) {
-      const sz = -cd * 0.47 + (s / (seamCount - 1)) * (cd * 0.94);
+      const sz = -roofLenZ * 0.48 + (s / (seamCount - 1)) * (roofLenZ * 0.96);
       const rib = new THREE.Mesh(seamGeo, antiqueBronzeMat);
-      rib.position.set(0, beamH * 0.5 + 0.095, sz);
+      rib.position.set(innerDir * 0.04, beamH * 0.5 + 0.102, sz);
       cg.add(rib);
     }
 
-    // Layer 3: Warm Glowing Backlit Ceiling Backing Panel + Concealed Golden Cove Light Strips
-    const ceilingBounce = new THREE.Mesh(new THREE.BoxGeometry(cw - 0.24, 0.03, cd - 0.24), slatLouverMat);
-    ceilingBounce.position.y = beamH * 0.5 - 0.035;
+    // Layer 3: Continuous Glowing Warm Cream-Amber Backlit Coffered Ceiling Backing + Dual Cove Strips
+    const ceilingBounce = new THREE.Mesh(
+      new THREE.BoxGeometry(slopeSpanW + 0.08, 0.04, roofLenZ - 0.16),
+      slatCeilingBackMat
+    );
+    ceilingBounce.position.set(innerDir * 0.04, beamH * 0.5 - 0.04, 0);
     cg.add(ceilingBounce);
 
-    for (const sx of [-cw * 0.32, cw * 0.32]) {
-      const soffitGlow = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.03, cd - 0.5), sunCoveStripMat);
-      soffitGlow.position.set(sx, -0.02, 0);
+    for (const sx of [-slopeSpanW * 0.34, 0, slopeSpanW * 0.34]) {
+      const soffitGlow = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.032, roofLenZ - 0.44), sunCoveStripMat);
+      soffitGlow.position.set(sx, 0.015, 0);
       cg.add(soffitGlow);
     }
 
-    // Layer 4: Signature Warm Slatted Wood Underside Louver Beams (crisp warm golden rhythm seen in Option 4!)
-    const slatCount = 19;
-    const slatGeo = new THREE.BoxGeometry(cw - 0.28, 0.14, 0.12);
+    // Layer 4: Crisp Walnut Coffered Underside Rafter Slats + Longitudinal Purlins (Zero interior gaps!)
+    const slatCount = 21;
+    const slatGeo = new THREE.BoxGeometry(slopeSpanW - 0.18, 0.135, 0.105);
     for (let i = 0; i < slatCount; i++) {
-      const sz = -cd * 0.46 + (i / (slatCount - 1)) * (cd * 0.92);
+      const sz = -roofLenZ * 0.46 + (i / (slatCount - 1)) * (roofLenZ * 0.92);
       const slat = new THREE.Mesh(slatGeo, slatLouverMat);
-      slat.position.set(0, -0.04, sz);
+      slat.position.set(0, -0.045, sz);
       slat.castShadow = true;
       cg.add(slat);
     }
 
-    // Longitudinal central warm-timber purlin tying all underside louvers together
-    const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, cd - 0.3), darkNarraMat);
-    purlin.position.set(0, -0.01, 0);
-    cg.add(purlin);
+    for (const px of [-slopeSpanW * 0.24, slopeSpanW * 0.18]) {
+      const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, roofLenZ - 0.24), darkNarraMat);
+      purlin.position.set(px, -0.02, 0);
+      cg.add(purlin);
+    }
 
     roofGroup.add(cg);
   };
-  buildWingCanopy(-1);
-  buildWingCanopy(1);
+  buildFullRoofHalf(-1);
+  buildFullRoofHalf(1);
 
-  // 5C. Rear North-Bridge Architectural Pergola Tie-Lattice (z in [-6.45, -2.65], completes the U-roof from 360°!)
-  const rearPergola = new THREE.Group();
-  const pergolaY = mez.canopyInnerY - 0.06; // 6.20m
-  const pergolaW = 9.48; // Spans seamlessly from West inner fascia (-4.74) to East inner fascia (+4.74)
-  for (const rz of [-6.32, -2.75]) {
-    const pHeader = new THREE.Mesh(new THREE.BoxGeometry(pergolaW, 0.22, 0.2), darkNarraMat);
-    pHeader.position.set(0, pergolaY, rz);
-    pHeader.castShadow = true;
-    rearPergola.add(pHeader);
+  // Watertight Central Ridge Beam & Sculpted Antique-Bronze Standing-Seam Ridge Cap (seals x = 0 cleanly!)
+  const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, roofLenZ + 0.16), darkNarraMat);
+  ridgeBeam.position.set(0, roofRidgeY + 0.04, roofCenterZ);
+  ridgeBeam.castShadow = true;
+  roofGroup.add(ridgeBeam);
+
+  const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, roofLenZ + 0.22), antiqueBronzeMat);
+  ridgeCap.position.set(0, roofRidgeY + 0.22, roofCenterZ);
+  roofGroup.add(ridgeCap);
+
+  // 5C. Exposed Cathedral Walnut King-Post Trusses & Closed North/South Gable Tympanums (ZERO GABLE GAPS!)
+  const buildGableTympanum = (gz: number, isFront: boolean) => {
+    const gg = new THREE.Group();
+    const baseY = 6.02;
+    const halfBaseW = (roofRidgeY - baseY) / roofSlope; // 6.37m -> meets sloped soffit cleanly!
+
+    const triShape = new THREE.Shape();
+    triShape.moveTo(-halfBaseW, baseY);
+    triShape.lineTo(halfBaseW, baseY);
+    triShape.lineTo(0, roofRidgeY + 0.04);
+    triShape.closePath();
+
+    // Solid gable backing wall so no sky or void ever leaks through either end of the pitched roof
+    const gableBack = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(triShape, { depth: 0.14, bevelEnabled: false }),
+      isFront ? slatCeilingBackMat : exteriorStuccoMat
+    );
+    gableBack.position.set(0, 0, gz - 0.07);
+    gableBack.castShadow = true;
+    gableBack.receiveShadow = true;
+    gg.add(gableBack);
+
+    // Horizontal bottom walnut tie-beam framing the gable base
+    const tieBeam = new THREE.Mesh(new THREE.BoxGeometry(halfBaseW * 2 + 0.14, 0.18, 0.22), darkNarraMat);
+    tieBeam.position.set(0, baseY, gz);
+    tieBeam.castShadow = true;
+    gg.add(tieBeam);
+
+    // Decorative vertical walnut gable battens across the tympanum face
+    const faceOff = isFront ? 0.085 : -0.085;
+    for (let k = -5; k <= 5; k++) {
+      const bx = k * 1.02;
+      const topY = roofYAt(bx) - 0.04;
+      const bH = topY - baseY;
+      if (bH < 0.15) continue;
+      const batten = new THREE.Mesh(new THREE.BoxGeometry(0.085, bH, 0.055), darkNarraMat);
+      batten.position.set(bx, baseY + bH * 0.5, gz + faceOff);
+      gg.add(batten);
+    }
+
+    // Rear North gable gets a warm glowing semicircular Capiz fanlight overlooking Sunrise Hub!
+    if (!isFront) {
+      const fanGlow = new THREE.Mesh(new THREE.CircleGeometry(0.95, 20, 0, Math.PI), capizWindowMat);
+      fanGlow.position.set(0, baseY + 0.12, gz - 0.095);
+      fanGlow.rotation.y = Math.PI;
+      gg.add(fanGlow);
+      const fanRim = new THREE.Mesh(new THREE.TorusGeometry(0.97, 0.055, 7, 22, Math.PI), darkNarraMat);
+      fanRim.position.set(0, baseY + 0.12, gz - 0.095);
+      fanRim.rotation.y = Math.PI;
+      gg.add(fanRim);
+    }
+
+    roofGroup.add(gg);
+  };
+
+  buildGableTympanum(roofMinZ + 0.16, false); // Closed North rear gable (facing Sunrise Hub)
+  buildGableTympanum(roofMaxZ - 0.16, true); // Closed South front gable (behind Sunrise Crest)
+
+  // 3 Grand Exposed Walnut Cathedral King-Post Trusses spanning across the interior dining hall
+  for (const tz of [-2.75, 1.85, 6.42]) {
+    const trussY = 6.08;
+    const spanW = 10.95; // Spans cleanly between inner mezzanine columns (-5.42 .. +5.42)
+    const tie = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.18, 0.18), darkNarraMat);
+    tie.position.set(0, trussY, tz);
+    tie.castShadow = true;
+    roofGroup.add(tie);
+
+    const kingH = roofRidgeY - trussY - 0.08;
+    const kingPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, kingH, 0.16), darkNarraMat);
+    kingPost.position.set(0, trussY + kingH * 0.5, tz);
+    roofGroup.add(kingPost);
+
+    // Diagonal queen struts fanning upward from truss center to sloped rafters
+    for (const sx of [-1, 1]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.35, 0.11), warmTimberMat);
+      strut.position.set(sx * 1.45, trussY + 0.56, tz);
+      strut.rotation.z = sx * 1.12;
+      roofDetail.add(strut);
+    }
   }
-  const pergolaRafterCount = 11;
-  const rafterGeo = new THREE.BoxGeometry(0.11, 0.13, 3.82);
-  for (let i = 0; i < pergolaRafterCount; i++) {
-    const rx = -4.2 + (i / (pergolaRafterCount - 1)) * 8.4;
-    const rafter = new THREE.Mesh(rafterGeo, warmTimberMat);
-    rafter.position.set(rx, pergolaY + 0.07, -4.535);
-    rafter.castShadow = true;
-    rearPergola.add(rafter);
-  }
-  // Subtle copper-accented center ridge cap over the Sunset Bar
-  const barShadeCap = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.045, 1.55), standingSeamRoofMat);
-  barShadeCap.position.set(0, pergolaY + 0.15, -5.65);
-  rearPergola.add(barShadeCap);
-  roofGroup.add(rearPergola);
 
-  // 5D. FRONT-CENTER STRUCTURAL HEADER TRUSS & THE ICONIC 11-BLADE SCULPTED
-  //     COPPER-TERRACOTTA SUNBURST FAN CROWN (Spanning directly between both wing canopy fronts!)
-  const crestZ = mez.crestZ; // +5.95m (unites both front wing canopy inner eaves!)
-  const crestY = mez.canopyInnerY - 0.14; // 6.12m
+  // 5D. HERO FOCAL POINT: 3D ARCHED WARM-WOOD 11-BLADE SUNRISE CREST CANOPY
+  //     + LAYERED GLOWING GOLDEN RISING HALF-SUN MEDALLION (Crowning the South Front Gable!)
+  const crestHubZ = roofMaxZ + 0.06; // +7.02m — cleanly mounted on front gable fascia so petals arch forward!
+  const crestHubY = 6.24; // Seated proudly at the focal center of the front gable
 
-  // Bold Dark-Narra & Antique-Bronze Front Cross-Header Truss bridging West & East Wing Canopies cleanly
-  const frontBridgeLower = new THREE.Mesh(new THREE.BoxGeometry(9.65, 0.22, 0.22), darkNarraMat);
-  frontBridgeLower.position.set(0, crestY - 0.08, crestZ);
-  frontBridgeLower.castShadow = true;
-  roofGroup.add(frontBridgeLower);
+  // Parametric 3D Sculpted Curved Warm-Wood Paddle Petal Builder:
+  // Builds a solid beveled 3D wood airfoil petal that fans radially along +Y while arching gracefully
+  // forward (+Z) over the courtyard approach like a sculpted laminated-timber sunburst canopy!
+  const buildCurvedSunburstPetalGeo = (): THREE.BufferGeometry => {
+    const rStart = 0.82;
+    const rEnd = 4.92;
+    const lenSegs = 18;
+    const ringPts = 8; // Closed beveled elliptical/paddle cross-section
 
-  const frontBridgeBronze = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.06, 0.26), antiqueBronzeMat);
-  frontBridgeBronze.position.set(0, crestY + 0.04, crestZ);
-  roofGroup.add(frontBridgeBronze);
+    const secX: number[] = [];
+    const secZ: number[] = [];
+    for (let j = 0; j <= ringPts; j++) {
+      const a = (j / ringPts) * Math.PI * 2;
+      secX.push(Math.cos(a));
+      const sz = Math.sin(a);
+      secZ.push(Math.sign(sz) * Math.pow(Math.abs(sz), 0.78));
+    }
 
-  // Decorative diagonal corner knee braces tying the front truss cleanly into the front inner canopy columns
-  for (const sx of [-1, 1]) {
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.05, 0.14), darkNarraMat);
-    brace.position.set(sx * 4.72, crestY - 0.42, crestZ + 0.22);
-    brace.rotation.z = sx * 0.68;
-    roofGroup.add(brace);
-  }
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    const evalPetalCenter = (t: number): { y: number; z: number; halfW: number; halfT: number } => {
+      const y = THREE.MathUtils.lerp(rStart, rEnd, t);
+      // Graceful forward cantilevered arch sweeping ~1.52m forward over the front plaza!
+      const z = 0.4 * t + 1.12 * t * t;
+      // Sculpted paddle silhouette: sleek 0.11m root -> 0.47m broad blade -> smooth semicircular rounded tip
+      let halfW: number;
+      if (t <= 0.76) {
+        const u = t / 0.76;
+        halfW = 0.105 + 0.365 * Math.pow(u, 0.88);
+      } else {
+        const uTip = (t - 0.76) / 0.24;
+        halfW = 0.47 * Math.sqrt(Math.max(0.0004, 1 - uTip * uTip));
+      }
+      const halfT = THREE.MathUtils.lerp(0.115, 0.042, Math.pow(t, 1.35));
+      return { y, z, halfW, halfT };
+    };
+
+    for (let i = 0; i <= lenSegs; i++) {
+      const t = i / lenSegs;
+      const cur = evalPetalCenter(t);
+      const tNext = Math.min(1, t + 0.01);
+      const tPrev = Math.max(0, t - 0.01);
+      const pNext = evalPetalCenter(tNext);
+      const pPrev = evalPetalCenter(tPrev);
+      const dy = pNext.y - pPrev.y;
+      const dz = pNext.z - pPrev.z;
+      const invL = 1 / Math.hypot(dy, dz);
+      const ny = -dz * invL;
+      const nz = dy * invL;
+
+      for (let j = 0; j <= ringPts; j++) {
+        const px = secX[j] * cur.halfW;
+        const offN = secZ[j] * cur.halfT;
+        const py = cur.y + ny * offN;
+        const pz = cur.z + nz * offN;
+        positions.push(px, py, pz);
+        uvs.push(j / ringPts, t * 2.2);
+      }
+    }
+
+    const stride = ringPts + 1;
+    for (let i = 0; i < lenSegs; i++) {
+      for (let j = 0; j < ringPts; j++) {
+        const a = i * stride + j;
+        const b = (i + 1) * stride + j;
+        const c = (i + 1) * stride + (j + 1);
+        const d = i * stride + (j + 1);
+        indices.push(a, b, d);
+        indices.push(b, c, d);
+      }
+    }
+
+    // Cap the root end (t = 0) cleanly where it seats into the golden half-sun hub
+    const rootCenterIdx = positions.length / 3;
+    const rootCenter = evalPetalCenter(0);
+    positions.push(0, rootCenter.y, rootCenter.z);
+    uvs.push(0.5, 0);
+    for (let j = 0; j < ringPts; j++) {
+      indices.push(rootCenterIdx, j, j + 1);
+    }
+
+    // Cap the rounded outer tip cleanly
+    const tipCenterIdx = positions.length / 3;
+    const tipCenter = evalPetalCenter(1);
+    positions.push(0, tipCenter.y, tipCenter.z);
+    uvs.push(0.5, 2.2);
+    const tipRingStart = lenSegs * stride;
+    for (let j = 0; j < ringPts; j++) {
+      indices.push(tipCenterIdx, tipRingStart + j + 1, tipRingStart + j);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  // Matching curved underside structural walnut spine rib & twin glowing amber cove strips
+  const buildPetalUndersideCurve = (xOff: number, zBias: number): THREE.CatmullRomCurve3 => {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = 0.04 + (i / 10) * 0.86;
+      const y = THREE.MathUtils.lerp(0.82, 4.92, t);
+      const z = 0.4 * t + 1.12 * t * t;
+      const halfT = THREE.MathUtils.lerp(0.115, 0.042, Math.pow(t, 1.35));
+      pts.push(new THREE.Vector3(xOff, y, z + halfT + zBias));
+    }
+    return new THREE.CatmullRomCurve3(pts);
+  };
+
+  const curvedPetalGeo = buildCurvedSunburstPetalGeo();
+  const spineRibGeo = new THREE.TubeGeometry(buildPetalUndersideCurve(0, 0.025), 16, 0.048, 6, false);
+  const coveLeftGeo = new THREE.TubeGeometry(buildPetalUndersideCurve(-0.085, 0.012), 14, 0.022, 5, false);
+  const coveRightGeo = new THREE.TubeGeometry(buildPetalUndersideCurve(0.085, 0.012), 14, 0.022, 5, false);
 
   const sunburst = new THREE.Group();
-  sunburst.position.set(0, crestY + 0.02, crestZ);
+  sunburst.position.set(0, crestHubY, crestHubZ);
 
-  // Glowing Hammered-Brass Rising Half-Sun Core Hub (nestled proudly at center junction!)
+  // Layered Glowing Golden Rising Half-Sun Core Medallion (clean focal hub matching Option 4!)
   const halfSunShape = new THREE.Shape();
-  halfSunShape.absarc(0, 0, 1.02, 0, Math.PI, false);
+  halfSunShape.absarc(0, 0, 0.9, 0, Math.PI, false);
   halfSunShape.closePath();
   const halfSunGeo = new THREE.ExtrudeGeometry(halfSunShape, {
-    depth: 0.34,
+    depth: 0.3,
     bevelEnabled: true,
     bevelThickness: 0.045,
     bevelSize: 0.04,
     bevelSegments: 2,
-    curveSegments: 24,
+    curveSegments: 28,
   });
-  halfSunGeo.translate(0, 0, -0.17);
+  halfSunGeo.translate(0, 0, -0.15);
   const halfSunMesh = new THREE.Mesh(halfSunGeo, brassSunHubMat);
   halfSunMesh.castShadow = true;
   sunburst.add(halfSunMesh);
 
-  // Dark antique-bronze decorative stepped halo arc framing the glowing half-sun hub
-  const hubArc = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.075, 8, 28, Math.PI), antiqueBronzeMat);
-  sunburst.add(hubArc);
-  const hubInnerArc = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.032, 6, 20, Math.PI), darkNarraMat);
-  hubInnerArc.position.z = 0.19;
-  sunburst.add(hubInnerArc);
+  // Warm glowing inner sun-disc face & concentric antique-bronze / dark-walnut halo arcs
+  const innerSunFace = new THREE.Mesh(new THREE.CircleGeometry(0.66, 24, 0, Math.PI), sunCoveStripMat);
+  innerSunFace.position.z = 0.2;
+  sunburst.add(innerSunFace);
 
-  // Sculpted Deep 3D Copper-Terracotta Sunburst Petal Blade Shape (sweeping wide wing-to-wing!)
-  const petalShape = new THREE.Shape();
-  petalShape.moveTo(-0.2, 1.0);
-  petalShape.bezierCurveTo(-0.38, 2.28, -0.66, 3.82, -0.49, 4.55);
-  petalShape.quadraticCurveTo(0, 5.05, 0.49, 4.55);
-  petalShape.bezierCurveTo(0.66, 3.82, 0.38, 2.28, 0.2, 1.0);
-  petalShape.closePath();
+  const hubOuterArc = new THREE.Mesh(new THREE.TorusGeometry(0.97, 0.068, 8, 28, Math.PI), darkNarraMat);
+  sunburst.add(hubOuterArc);
+  const hubGoldArc = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.036, 7, 24, Math.PI), antiqueBronzeMat);
+  hubGoldArc.position.z = 0.18;
+  sunburst.add(hubGoldArc);
 
-  const petalGeo = new THREE.ExtrudeGeometry(petalShape, {
-    depth: 0.26,
-    bevelEnabled: true,
-    bevelThickness: 0.045,
-    bevelSize: 0.035,
-    bevelSegments: 2,
-    curveSegments: 16,
-  });
-  petalGeo.translate(0, 0, -0.13);
+  // Clean horizontal antique-bronze horizon bar closing the flat bottom of the rising half-sun medallion
+  const sunHorizonBar = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.11, 0.34), darkNarraMat);
+  sunHorizonBar.position.set(0, -0.02, 0);
+  sunburst.add(sunHorizonBar);
+  const sunHorizonGold = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.045, 0.37), antiqueBronzeMat);
+  sunHorizonGold.position.set(0, 0.02, 0);
+  sunburst.add(sunHorizonGold);
 
+  // 11 Sculpted 3D Arched Warm-Wood Radiating Canopy Petals (sweeping wing-to-wing from -82° to +82°!)
   const bladeCount = 11;
-  const maxFanAngle = THREE.MathUtils.degToRad(82); // Sweeps wing-to-wing from -82° to +82°!
+  const maxFanAngle = THREE.MathUtils.degToRad(82);
   for (let i = 0; i < bladeCount; i++) {
     const u = i / (bladeCount - 1);
     const angle = THREE.MathUtils.lerp(-maxFanAngle, maxFanAngle, u);
-    const centerFactor = 1 - Math.abs(u - 0.5) * 0.18; // Graceful tall sovereign center crown blades!
+    const centerFactor = 1 - Math.abs(u - 0.5) * 0.12; // Slightly taller sovereign crown blades at top-center!
 
     const bladeGrp = new THREE.Group();
     bladeGrp.rotation.z = -angle;
-    // Proud architectural forward pitch (10°) so approaching park guests admire the glowing underside ribs!
-    bladeGrp.rotation.x = 0.18;
-    bladeGrp.scale.set(0.94 + centerFactor * 0.1, centerFactor * 1.06, 1);
+    bladeGrp.scale.set(0.95 + centerFactor * 0.07, centerFactor * 1.02, 1.0);
 
-    const bladeMesh = new THREE.Mesh(petalGeo, sunburstPetalMat);
+    const bladeMesh = new THREE.Mesh(curvedPetalGeo, sunburstPetalMat);
     bladeMesh.castShadow = true;
     bladeMesh.receiveShadow = true;
     bladeGrp.add(bladeMesh);
 
-    // Sculpted dark-Narra structural central spine rib on both front & rear faces
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.11, 3.68, 0.36), darkNarraMat);
-    spine.position.set(0, 2.84, 0);
-    bladeGrp.add(spine);
+    // Sculpted curved dark-walnut underside structural spine rib
+    const spineMesh = new THREE.Mesh(spineRibGeo, darkNarraMat);
+    bladeGrp.add(spineMesh);
 
-    // Antique-bronze fluted accent cap strip along the spine crest
-    const bronzeRib = new THREE.Mesh(new THREE.BoxGeometry(0.055, 3.55, 0.39), antiqueBronzeMat);
-    bronzeRib.position.set(0, 2.82, 0);
-    bladeGrp.add(bronzeRib);
-
-    // Concealed warm golden LED cove light strips glowing down both underside ribs (front & back!)
-    for (const sx of [-0.1, 0.1]) {
-      const coveFront = new THREE.Mesh(new THREE.BoxGeometry(0.036, 3.35, 0.045), sunCoveStripMat);
-      coveFront.position.set(sx, 2.75, 0.165);
-      bladeGrp.add(coveFront);
-      const coveBack = new THREE.Mesh(new THREE.BoxGeometry(0.032, 3.15, 0.04), sunCoveStripMat);
-      coveBack.position.set(sx, 2.75, -0.165);
-      bladeGrp.add(coveBack);
-    }
+    // Twin warm recessed golden-amber LED cove strips glowing cleanly along the curved petal underside
+    const coveL = new THREE.Mesh(coveLeftGeo, sunCoveStripMat);
+    const coveR = new THREE.Mesh(coveRightGeo, sunCoveStripMat);
+    bladeGrp.add(coveL, coveR);
 
     sunburst.add(bladeGrp);
-  }
-
-  // Twin rear angled steel-and-timber tie-back struts bracing the sunburst crest back to the wing canopy inner headers
-  for (const sx of [-1, 1]) {
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 3.4, 7), darkNarraMat);
-    strut.position.set(sx * 3.15, 1.15, -1.25);
-    strut.rotation.x = 0.72;
-    strut.rotation.z = sx * 0.44;
-    roofDetail.add(strut);
   }
 
   roofGroup.add(sunburst);
@@ -1958,16 +2440,16 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   //    & OVERHEAD MEZZANINE FESTOON EDISON STRING LIGHTS (Zero messy poles!)
   // -------------------------------------------------------------------------
   const buntingRuns: [THREE.Vector3, THREE.Vector3, number, number][] = [
-    // Iconic Option 4 Front Fiesta Swag spanning West Eave -> Front Sunburst Hub -> East Eave!
-    [new THREE.Vector3(-7.65, 5.62, 6.62), new THREE.Vector3(-4.85, 6.06, 6.45), 0.18, 12],
-    [new THREE.Vector3(-4.85, 6.06, 6.45), new THREE.Vector3(0, 5.95, 5.95), 0.28, 18],
-    [new THREE.Vector3(0, 5.95, 5.95), new THREE.Vector3(4.85, 6.06, 6.45), 0.28, 18],
-    [new THREE.Vector3(4.85, 6.06, 6.45), new THREE.Vector3(7.65, 5.62, 6.62), 0.18, 12],
-    // Inner West & East canopy eaves overlooking the lengthened dining courtyard
-    [new THREE.Vector3(-4.95, 6.02, -2.65), new THREE.Vector3(-4.95, 6.02, 6.45), 0.3, 26],
-    [new THREE.Vector3(4.95, 6.02, -2.65), new THREE.Vector3(4.95, 6.02, 6.45), 0.3, 26],
-    // Rear North pergola swag framing the Sunset Bar
-    [new THREE.Vector3(-4.95, 6.02, -2.72), new THREE.Vector3(4.95, 6.02, -2.72), 0.26, 22],
+    // Iconic Option 4 Front Fiesta Swag spanning West Eave -> Under Golden Half-Sun Hub -> East Eave!
+    [new THREE.Vector3(-7.75, 5.58, 6.88), new THREE.Vector3(-4.82, 6.08, 6.88), 0.18, 12],
+    [new THREE.Vector3(-4.82, 6.08, 6.88), new THREE.Vector3(0, 6.02, 6.96), 0.28, 18],
+    [new THREE.Vector3(0, 6.02, 6.96), new THREE.Vector3(4.82, 6.08, 6.88), 0.28, 18],
+    [new THREE.Vector3(4.82, 6.08, 6.88), new THREE.Vector3(7.75, 5.58, 6.88), 0.18, 12],
+    // Inner West & East interior balcony swags overlooking the dining courtyard
+    [new THREE.Vector3(-5.15, 5.95, -2.65), new THREE.Vector3(-5.15, 5.95, 6.45), 0.3, 26],
+    [new THREE.Vector3(5.15, 5.95, -2.65), new THREE.Vector3(5.15, 5.95, 6.45), 0.3, 26],
+    // Rear North interior truss swag framing the Sunset Bar
+    [new THREE.Vector3(-5.15, 5.95, -2.75), new THREE.Vector3(5.15, 5.95, -2.75), 0.26, 22],
     // Festive colorful fiesta bunting draped across the Ground-Level Central Rear Portal (Option 4!)
     [new THREE.Vector3(-2.18, 2.74, -2.72), new THREE.Vector3(2.18, 2.74, -2.72), 0.24, 14],
     [new THREE.Vector3(-2.18, 2.74, -6.22), new THREE.Vector3(2.18, 2.74, -6.22), 0.24, 14],
@@ -2431,7 +2913,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   // 10. Balanced Warm Fiesta Sunset PointLights (Auto-Pooled) & Mood Hooks
   // -------------------------------------------------------------------------
   const sunburstWarmLight = new THREE.PointLight(0xffb84d, 15.0, 22, 1.15);
-  sunburstWarmLight.position.set(0, 6.45, mez.crestZ + 0.65);
+  sunburstWarmLight.position.set(0, 6.85, 7.65);
   root.add(sunburstWarmLight);
 
   const portalWarmLight = new THREE.PointLight(0xffc978, 12.5, 18, 1.2);
@@ -2448,8 +2930,11 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
 
   const setMood = (mood: LightingMood) => {
     if (mood === 'golden') {
-      brassSunHubMat.emissiveIntensity = 0.65;
-      sunCoveStripMat.emissiveIntensity = 0.9;
+      brassSunHubMat.emissiveIntensity = 0.72;
+      sunCoveStripMat.emissiveIntensity = 0.96;
+      slatCeilingBackMat.emissiveIntensity = 0.42;
+      capizWindowMat.emissiveIntensity = 0.56;
+      exteriorStuccoMat.emissiveIntensity = 0.05;
       warmTileInteriorMat.emissiveIntensity = 0.2;
       stallInteriorCeilingMat.emissiveIntensity = 0.45;
       lampGlassMat.emissiveIntensity = 0.95;
@@ -2460,8 +2945,11 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       portalWarmLight.intensity = 8.0;
       courtWarmLight.intensity = 9.5;
     } else if (mood === 'starlight') {
-      brassSunHubMat.emissiveIntensity = 1.38;
-      sunCoveStripMat.emissiveIntensity = 1.85;
+      brassSunHubMat.emissiveIntensity = 1.44;
+      sunCoveStripMat.emissiveIntensity = 1.9;
+      slatCeilingBackMat.emissiveIntensity = 0.84;
+      capizWindowMat.emissiveIntensity = 1.32;
+      exteriorStuccoMat.emissiveIntensity = 0.14;
       warmTileInteriorMat.emissiveIntensity = 0.46;
       stallInteriorCeilingMat.emissiveIntensity = 0.95;
       lampGlassMat.emissiveIntensity = 2.05;
@@ -2472,8 +2960,11 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       portalWarmLight.intensity = 16.5;
       courtWarmLight.intensity = 19.5;
     } else {
-      brassSunHubMat.emissiveIntensity = 1.05;
-      sunCoveStripMat.emissiveIntensity = 1.45;
+      brassSunHubMat.emissiveIntensity = 1.12;
+      sunCoveStripMat.emissiveIntensity = 1.48;
+      slatCeilingBackMat.emissiveIntensity = 0.62;
+      capizWindowMat.emissiveIntensity = 0.92;
+      exteriorStuccoMat.emissiveIntensity = 0.1;
       warmTileInteriorMat.emissiveIntensity = 0.34;
       stallInteriorCeilingMat.emissiveIntensity = 0.72;
       lampGlassMat.emissiveIntensity = 1.65;
