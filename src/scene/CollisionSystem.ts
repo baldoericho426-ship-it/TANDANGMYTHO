@@ -6,6 +6,7 @@ import {
   SUNRISE_HUB_SPEC,
 } from './SunriseHubBuilder';
 import { FEAST_HALL_SPEC } from './FeastHallBuilder';
+import { SARIMANOK_MASCOT_SPEC } from './SarimanokMascotBuilder';
 
 export interface BoxCollider {
   minX: number;
@@ -354,6 +355,27 @@ export class ParkCollisionWorld {
     for (let i = 0; i < stools.length; i++) {
       this.addCylinder(stools[i].x, stools[i].z, 0.34, 0, 1.45, true);
     }
+
+    // 2B. Official Park Mascot ("Sari" the Little Sarimanok) & adjacent welcome plaque post
+    this.addCylinder(
+      SARIMANOK_MASCOT_SPEC.x,
+      SARIMANOK_MASCOT_SPEC.z,
+      SARIMANOK_MASCOT_SPEC.collisionRadius,
+      0,
+      2.15,
+      true
+    );
+    const cosMascot = Math.cos(SARIMANOK_MASCOT_SPEC.baseYaw);
+    const sinMascot = Math.sin(SARIMANOK_MASCOT_SPEC.baseYaw);
+    const mascotSignX =
+      SARIMANOK_MASCOT_SPEC.x +
+      SARIMANOK_MASCOT_SPEC.signOffsetX * cosMascot +
+      SARIMANOK_MASCOT_SPEC.signOffsetZ * sinMascot;
+    const mascotSignZ =
+      SARIMANOK_MASCOT_SPEC.z -
+      SARIMANOK_MASCOT_SPEC.signOffsetX * sinMascot +
+      SARIMANOK_MASCOT_SPEC.signOffsetZ * cosMascot;
+    this.addCylinder(mascotSignX, mascotSignZ, SARIMANOK_MASCOT_SPEC.signCollisionRadius, 0, 1.78, true);
 
     // 3. Sunrise Hub Pavilion (0, 0, -24) — Walkable Open-Air Filipino Heritage Neoclassical Rotunda
     //    12 solid peristyle columns + 8 non-entrance carved balustrades + 2 South stair cheek curbs,

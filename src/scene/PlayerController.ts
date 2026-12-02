@@ -60,7 +60,7 @@ export interface NearbyInteractable {
   id: string;
   label: string;
   actionLabel: string;
-  kind: 'ride' | 'ticket' | 'feast';
+  kind: 'ride' | 'ticket' | 'feast' | 'mascot';
   rideId?: RideId;
   x: number;
   z: number;
@@ -312,6 +312,7 @@ export function headingToCompass(yaw: number): { label: string; deg: number } {
 
 const INTERACT_POINTS: Omit<NearbyInteractable, 'distance'>[] = [
   { id: 'takilya', label: 'Takilya Ticket Booth', actionLabel: 'Open Ticket Counter', kind: 'ticket', x: 0, z: 54.5 },
+  { id: 'sari', label: 'Sari · Little Sarimanok', actionLabel: 'Say Hi to Sari!', kind: 'mascot', x: 3.9, z: 10.3 },
   { id: 'feast', label: 'Dap-ay Feast Hall', actionLabel: 'View Fiesta Menu', kind: 'feast', x: 0, z: 1.8 },
   { id: 'carousel', label: 'Karwahe ng Kambal na Tandang', actionLabel: 'Ride Carousel POV', kind: 'ride', rideId: 'carousel', x: 26, z: 16.5 },
   { id: 'bakunawa', label: 'Tilaok Laban sa Bakunawa', actionLabel: 'Board Coaster POV', kind: 'ride', rideId: 'bakunawa', x: -24, z: 2.5 },

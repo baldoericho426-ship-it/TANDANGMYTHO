@@ -265,7 +265,7 @@ export const FACILITIES: FacilityData[] = [
     viewTgt: [0, 5.5, 44],
     purpose:
       'Hango mismo sa Welcome Arch ng San Pedro na may kambal na tandang; pangunahing tarangkahan kasunod ng Takilya ticket plaza.',
-    en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and a radiant sunburst.',
+    en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and illuminated golden keys.',
   },
   {
     id: 'klinika',
@@ -300,6 +300,23 @@ export const FACILITIES: FacilityData[] = [
     purpose:
       'Dalawang-palapag na "Sunrise Crest" festival market na may 11-blade copper-terracotta sunburst crown, makukulay na fiesta banderitas, 6 nagliliwanag na palengke stalls na may nagtitinda, at bukas na U-shaped mezzanine viewing deck na may Sunset Bar.',
     en: 'Two-tier "Sunrise Crest" festival market centered in the plaza, crowned by a front-center 11-blade copper-terracotta sunburst fan, slatted-wood and standing-seam copper wing canopies, fiesta banderitas, 6 open-front palengke stalls, and a walkable U-shaped viewing mezzanine.',
+  },
+  {
+    id: 'sari',
+    req: 'Official Park Mascot',
+    name: 'Sari · Little Sarimanok',
+    short: 'Meet Sari!',
+    loc: 'Central Sunrise Plaza (SE Meet & Greet)',
+    color: '#20D3C2',
+    sx: 326,
+    sy: 326,
+    world: [3.9, 1.35, 10.3],
+    pin: [3.9, 3.05, 10.3],
+    viewPos: [1.6, 2.15, 15.2],
+    viewTgt: [3.9, 1.25, 10.3],
+    purpose:
+      'Opisyal na batang Sarimanok mascot ng Tandang Mythos na nakasuot ng habing Maranao scarf at gintong susi ng San Pedro — handang kumaway at makipag-picture sa mga bisita!',
+    en: 'Official young Sarimanok mascot of Tandang Mythos wearing a woven Maranao okir scarf and miniature Golden Key of San Pedro — click or walk up and press E to say hi!',
   },
   {
     id: 'agimat',
@@ -472,7 +489,7 @@ export const TOUR_STOPS: TourStop[] = [
     pos: [7.5, 10.5, 58.5],
     tgt: [0, 5.5, 44],
     tl: 'Hango sa Welcome Arch ng San Pedro—binabantayan ng Kambal na Tandang at Gintong Susi patungo sa kaharian ng mga alamat.',
-    en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and an 8-pointed sunburst.',
+    en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and illuminated golden keys.',
   },
   {
     short: 'Plaza',

@@ -998,6 +998,70 @@ export class ParkAmbientAudio {
   }
 
   /**
+   * Plays a cheerful, playful young Sarimanok bird chirp + golden sparkle arpeggio
+   * whenever the guest greets Sari the park mascot.
+   */
+  public playMascotChirp() {
+    if (this.disposed) return;
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+    }
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+
+    const now = this.ctx.currentTime + 0.015;
+    const dest = this.masterGain || this.ctx.destination;
+
+    // Two playful ascending melodic bird-chirp glides ("chirp-chirp!")
+    const chirps = [
+      { delay: 0.0, f0: 980, f1: 1580, dur: 0.13 },
+      { delay: 0.15, f0: 1180, f1: 1960, dur: 0.16 },
+    ];
+    for (const ch of chirps) {
+      const t0 = now + ch.delay;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(ch.f0, t0);
+      osc.frequency.exponentialRampToValueAtTime(ch.f1, t0 + ch.dur * 0.72);
+      osc.frequency.exponentialRampToValueAtTime(ch.f1 * 0.92, t0 + ch.dur);
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(0.11, t0 + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + ch.dur + 0.04);
+
+      osc.connect(env);
+      env.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + ch.dur + 0.05);
+    }
+
+    // Soft bright golden chime sparkle on top
+    const sparkle = [1318.5, 1567.98, 2093.0];
+    sparkle.forEach((freq, i) => {
+      if (!this.ctx) return;
+      const t0 = now + 0.24 + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(0.065, t0 + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+      osc.connect(env);
+      env.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    });
+  }
+
+  /**
    * Subtle pitch-varied cobblestone footstep tap for Player Walk Mode.
    */
   public playFootstep(sprinting = false) {

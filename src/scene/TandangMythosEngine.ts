@@ -102,6 +102,11 @@ import {
   type FeastHallHandle,
 } from './FeastHallBuilder';
 import {
+  buildSarimanokMascot,
+  resetSarimanokMascotCaches,
+  type SarimanokMascotRuntime,
+} from './SarimanokMascotBuilder';
+import {
   buildSuburbanHorizon,
   computeUrbanTerrainFactor,
   isUrbanFootprintClear,
@@ -131,6 +136,7 @@ export interface EngineCallbacks {
   onNearestChange: (nodeId: string) => void;
   onPinClick: (node: MapNode) => void;
   onTicketBoothClick?: () => void;
+  onMascotClick?: () => void;
   onPlayerHud?: (hud: PlayerHudSnapshot) => void;
   onPlayerInteract?: (target: NearbyInteractable) => void;
 }
@@ -268,9 +274,9 @@ export class TandangMythosEngine {
     lastVis: boolean;
   }[] = [];
   private eyes: THREE.Mesh[] = [];
-  private sunburst: THREE.Group | null = null;
   private sunriseHub: SunriseHubHandle | null = null;
   private feastHall: FeastHallHandle | null = null;
+  private mascot: SarimanokMascotRuntime | null = null;
   private sunriseSolarRing: THREE.Group | null = null;
   private spokes: [number, number, number, number, number][] = [];
   private capizShellMesh: THREE.InstancedMesh | null = null;
@@ -1574,35 +1580,6 @@ export class TandangMythosEngine {
       arch.add(botBar);
     }
 
-    // Radiant 8-pointed golden-orange sunburst emblem in arch opening
-    const sb = new THREE.Group();
-    sb.position.set(0, 5.45, 0);
-    const co = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.9, 0.9, 0.3, 14),
-      new THREE.MeshStandardMaterial({
-        color: 0xff4f12,
-        emissive: 0xff3e08,
-        emissiveIntensity: 1.9,
-      })
-    );
-    co.rotation.x = Math.PI / 2;
-    sb.add(co);
-    const ryM = new THREE.MeshStandardMaterial({
-      color: 0xffd275,
-      emissive: 0xff931a,
-      emissiveIntensity: 2.0,
-    });
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.32, 4), ryM);
-      ray.position.set(Math.cos(a) * 1.25, Math.sin(a) * 1.25, 0);
-      ray.rotation.z = a - Math.PI / 2;
-      sb.add(ray);
-    }
-    this.glow(sb, 0, 0, 0.25, 5.8, this.gFire);
-    arch.add(sb);
-    this.sunburst = sb;
-
     const al = new THREE.PointLight(0xffc25c, 18.0, 32, 0.55);
     al.position.set(0, 7.2, 2.8);
     arch.add(al);
@@ -1662,6 +1639,13 @@ export class TandangMythosEngine {
       goldMat: gdM,
       maxAniso: this.renderer.capabilities.getMaxAnisotropy(),
     });
+
+    // 2C. Official Park Mascot ("Sari" the Cute Young Sarimanok — SE Central Sunrise Plaza Meet & Greet)
+    this.mascot = buildSarimanokMascot({
+      maxAniso: this.maxAniso,
+      glowGoldMat: this.gGold,
+    });
+    this.scene.add(this.mascot.group);
 
     // 3. Sunrise Hub Pavilion — Clean, Walkable Open-Air Filipino Heritage Neoclassical Rotunda
     //    (Inlaid compass floor, 12 fluted entasis columns, recessed uplighting, coffered Narra ceiling,
@@ -5055,8 +5039,8 @@ export class TandangMythosEngine {
     this.diwata.list.forEach((it) => markDynamicSubtree(it.m));
     this.diwataRuntime?.markDynamic();
     markDynamicSubtree(this.carousel.tt);
-    markDynamicSubtree(this.sunburst);
     markDynamicSubtree(this.sunriseSolarRing);
+    markDynamicSubtree(this.mascot?.group);
     this.eyes.forEach((e) => markDynamicSubtree(e));
     this.mist.forEach((m) => markDynamicSubtree(m.m));
     this.sprays.forEach((s) => markDynamicSubtree(s.sp));
@@ -5186,20 +5170,32 @@ export class TandangMythosEngine {
     this._mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
     this._mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-    if (!this.ticketBooth || this.mode === 'pov' || this.guideOpen || !this.camera) return;
+    if ((!this.ticketBooth && !this.mascot) || this.mode === 'pov' || this.guideOpen || !this.camera) return;
     const now = performance.now();
     if (now - this.lastHoverCheck < 55) return;
     this.lastHoverCheck = now;
 
     this.pointerNdc.set(this._mouse.x, this._mouse.y);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.ticketBooth.clickTargets, false);
-    if (hits.length > 0) {
-      const idx = (hits[0].object.userData.kioskIndex as 0 | 1 | undefined) ?? 0;
-      this.ticketBooth.setHovered(idx);
+    const ticketHits = this.ticketBooth
+      ? this.raycaster.intersectObjects(this.ticketBooth.clickTargets, false)
+      : [];
+    const mascotHits = this.mascot
+      ? this.raycaster.intersectObjects(this.mascot.clickTargets, false)
+      : [];
+
+    if (ticketHits.length > 0) {
+      const idx = (ticketHits[0].object.userData.kioskIndex as 0 | 1 | undefined) ?? 0;
+      this.ticketBooth?.setHovered(idx);
+      this.mascot?.setHovered(false);
+      this.dom.viewport.style.cursor = 'pointer';
+    } else if (mascotHits.length > 0) {
+      this.ticketBooth?.setHovered(-1);
+      this.mascot?.setHovered(true);
       this.dom.viewport.style.cursor = 'pointer';
     } else {
-      this.ticketBooth.setHovered(-1);
+      this.ticketBooth?.setHovered(-1);
+      this.mascot?.setHovered(false);
       this.dom.viewport.style.cursor = '';
     }
   }
@@ -5210,7 +5206,7 @@ export class TandangMythosEngine {
   }
 
   private handlePointerUp(e: PointerEvent) {
-    if (!this.ticketBooth || this.mode === 'pov' || this.guideOpen || !this.camera) return;
+    if ((!this.ticketBooth && !this.mascot) || this.mode === 'pov' || this.guideOpen || !this.camera) return;
     const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (moved > 6) return;
 
@@ -5220,9 +5216,19 @@ export class TandangMythosEngine {
       -((e.clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.ticketBooth.clickTargets, false);
-    if (hits.length > 0) {
-      this.cb.onTicketBoothClick?.();
+    if (this.ticketBooth) {
+      const hits = this.raycaster.intersectObjects(this.ticketBooth.clickTargets, false);
+      if (hits.length > 0) {
+        this.cb.onTicketBoothClick?.();
+        return;
+      }
+    }
+    if (this.mascot) {
+      const mHits = this.raycaster.intersectObjects(this.mascot.clickTargets, false);
+      if (mHits.length > 0) {
+        this.triggerMascotGreet();
+        this.cb.onMascotClick?.();
+      }
     }
   }
 
@@ -5403,6 +5409,7 @@ export class TandangMythosEngine {
     }
     this.infill?.setEco(eco);
     this.ticketBooth?.setEco(eco);
+    this.mascot?.setEco(eco);
     this.diwataRuntime?.setEco(eco);
     this.fauna?.setEco(eco);
     this.ridePassengers?.setEcoMode(eco);
@@ -5560,6 +5567,7 @@ export class TandangMythosEngine {
     this.cinematicLighting.setMood(mood);
     this.sunriseHub?.setMood(mood);
     this.feastHall?.setMood(mood);
+    this.mascot?.setMood(mood);
     if (!this.skyEnvCache[mood]) {
       try {
         this.skyEnvCache[mood] = createSkyPmremEnvironment(this.renderer, mood);
@@ -5610,6 +5618,12 @@ export class TandangMythosEngine {
       tgt: new THREE.Vector3(...tgt),
       t: 0,
     };
+  }
+
+  public triggerMascotGreet() {
+    if (!this.initComplete) return;
+    this.mascot?.triggerGreet();
+    this.ambientAudio.playMascotChirp();
   }
 
   /**
@@ -5723,7 +5737,6 @@ export class TandangMythosEngine {
 
     for (const u of this.uTimes) u.value = t;
     this.windWeather.update(t, dt, this.scene, this.duskKey, true);
-    if (this.sunburst) this.sunburst.rotation.z = Math.sin(t * 0.72) * 0.09;
     if (this.sunriseSolarRing) this.sunriseSolarRing.rotation.z = t * 0.18;
 
     const ep = 2.65 + Math.sin(t * 3.4) * 0.95;
@@ -5889,6 +5902,19 @@ export class TandangMythosEngine {
       this.ticketBooth?.update(t, ambientDt);
       this.suburbanHorizon?.update(t, ambientDt, this.eco);
       this.gatesParking?.update(t, ambientDt, this.eco);
+    }
+
+    // Lively per-frame animation & friendly look-at tracking for Sari the young Sarimanok mascot
+    if (this.mascot) {
+      let focus: THREE.Vector3 | null = null;
+      if (this.mode === 'walk' && this.player?.isActive()) {
+        this.player.getPosition(this._v0);
+        this._v0.y += 1.52;
+        focus = this._v0;
+      } else if (this.camera) {
+        focus = this.camera.position;
+      }
+      this.mascot.update(t, dt, focus);
     }
 
     // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments & Solid-Body Separation
@@ -6120,6 +6146,7 @@ export class TandangMythosEngine {
     resetHumanBuilderCaches();
     resetSunriseHubCaches();
     resetFeastHallCaches();
+    resetSarimanokMascotCaches();
 
     if (this.renderer) {
       if (this.onContextLostBound) {

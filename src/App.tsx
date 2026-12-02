@@ -185,6 +185,9 @@ export default function App() {
       setLoreCard(nodeToLoreCard(node));
       setLoreExpanded(true);
       engineRef.current?.flyToNode(node);
+      if (node.id === 'sari') {
+        engineRef.current?.triggerMascotGreet();
+      }
     },
     [closeAllOverlays]
   );
@@ -234,6 +237,15 @@ export default function App() {
       } else if (target.kind === 'feast') {
         closeAllOverlays();
         setFeastOpen(true);
+      } else if (target.kind === 'mascot') {
+        engineRef.current?.triggerMascotGreet();
+        const sariNode = ALL_NODES.find((n) => n.id === 'sari');
+        if (sariNode) {
+          setSelectedMapId(sariNode.id);
+          setFocusedNodeId(sariNode.id);
+          setLoreCard(nodeToLoreCard(sariNode));
+          setLoreExpanded(true);
+        }
       }
     },
     [closeAllOverlays, handleEnterPov]
@@ -650,6 +662,9 @@ export default function App() {
               setLoreCard(nodeToLoreCard(node));
               setLoreExpanded(true);
               engineRef.current?.flyToNode(node);
+              if (node.id === 'sari') {
+                engineRef.current?.triggerMascotGreet();
+              }
             },
             onTicketBoothClick: () => {
               setGuideOpen(false);
@@ -657,6 +672,15 @@ export default function App() {
               setControlsOpen(false);
               setSearchOpen(false);
               setTicketOpen(true);
+            },
+            onMascotClick: () => {
+              const sariNode = ALL_NODES.find((n) => n.id === 'sari');
+              if (sariNode) {
+                setSelectedMapId(sariNode.id);
+                setFocusedNodeId(sariNode.id);
+                setLoreCard(nodeToLoreCard(sariNode));
+                setLoreExpanded(true);
+              }
             },
             onPlayerHud: (hud) => {
               setPlayerHud(hud);
