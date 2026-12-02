@@ -86,9 +86,21 @@ import {
   resetTreeTextureCaches,
 } from './RealisticTreeBuilder';
 import { resetHumanBuilderCaches } from './RealisticHumanBuilder';
-import { ParkCollisionWorld } from './CollisionSystem';
+import { DAP_AY_TABLES, ParkCollisionWorld } from './CollisionSystem';
 import { RidePhysicsSystem } from './RidePhysicsSystem';
 import { buildTicketBoothPlaza, TicketBoothRuntime } from './TicketBoothBuilder';
+import {
+  buildSunriseHubPavilion,
+  resetSunriseHubCaches,
+  sampleSunriseHubWalkY,
+  type SunriseHubHandle,
+} from './SunriseHubBuilder';
+import {
+  buildFeastHallAndFoodCourt,
+  resetFeastHallCaches,
+  sampleFeastHallWalkY,
+  type FeastHallHandle,
+} from './FeastHallBuilder';
 import {
   buildSuburbanHorizon,
   computeUrbanTerrainFactor,
@@ -257,6 +269,8 @@ export class TandangMythosEngine {
   }[] = [];
   private eyes: THREE.Mesh[] = [];
   private sunburst: THREE.Group | null = null;
+  private sunriseHub: SunriseHubHandle | null = null;
+  private feastHall: FeastHallHandle | null = null;
   private sunriseSolarRing: THREE.Group | null = null;
   private spokes: [number, number, number, number, number][] = [];
   private capizShellMesh: THREE.InstancedMesh | null = null;
@@ -451,7 +465,7 @@ export class TandangMythosEngine {
       this.player = new PlayerWalkController(
         this.scene,
         this.renderer.domElement,
-        (x, z) => this.groundY(x, z),
+        (x, z, currentY) => this.walkGroundY(x, z, currentY),
         this.collisionWorld,
         {
           onHudUpdate: (hud) => this.cb.onPlayerHud?.(hud),
@@ -723,6 +737,11 @@ export class TandangMythosEngine {
           }
         : null;
     return computeTerrainHeight(x, z, urbanFactor, diwataSample);
+  }
+
+  private walkGroundY(x: number, z: number, currentY = 0): number {
+    const base = this.groundY(x, z);
+    return sampleFeastHallWalkY(x, z, sampleSunriseHubWalkY(x, z, base), currentY);
   }
 
   private buildEnvironment() {
@@ -1621,513 +1640,20 @@ export class TandangMythosEngine {
     // TicketBoothBuilder already marks only its animated cashiers, turnstile rotors, lamps & hitbox dynamic
     this.scene.add(this.ticketBooth.group);
 
-    // 2. Dap-ay Feast Hall (Center Hub — Bahay-na-Bato Grand Pavilion) + Umbrella Dining Tables
-    const hall = new THREE.Group();
-    hall.position.set(0, 0, -2);
-
-    // Stone zaguan foundation plinth & compact 2-step front entrance threshold (clears guest waypoints at local z=3.9)
-    const hallPlinth = new THREE.Mesh(new THREE.BoxGeometry(14.3, 0.56, 7.1), plinthM);
-    hallPlinth.position.y = 0.28;
-    hallPlinth.receiveShadow = true;
-    hall.add(hallPlinth);
-    const step1 = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.18, 0.52), plinthM);
-    step1.position.set(0, 0.09, 3.46);
-    hall.add(step1);
-    const step2 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.34, 0.28), stM);
-    step2.position.set(0, 0.17, 3.34);
-    hall.add(step2);
-
-    const hb = new THREE.Mesh(new THREE.BoxGeometry(13.6, 3.8, 6.4), wlM);
-    hb.position.y = 2.15;
-    hb.castShadow = true;
-    hall.add(hb);
-
-    // Waist belt-course molding, upper eaves frieze & gold trim wrapping all 4 walls
-    const hallBelt = new THREE.Mesh(new THREE.BoxGeometry(13.88, 0.16, 6.68), timberM);
-    hallBelt.position.y = 1.12;
-    hall.add(hallBelt);
-    const hallFrieze = new THREE.Mesh(new THREE.BoxGeometry(13.94, 0.24, 6.74), timberM);
-    hallFrieze.position.y = 3.96;
-    hall.add(hallFrieze);
-    const hallGoldBand = new THREE.Mesh(new THREE.BoxGeometry(14.04, 0.08, 6.84), gdM);
-    hallGoldBand.position.y = 4.12;
-    hall.add(hallGoldBand);
-
-    // Corner & bay-divider dark-timber pilasters
-    for (const px of [-6.74, -3.86, -1.28, 1.28, 3.86, 6.74]) {
-      for (const sz of [-3.18, 3.18]) {
-        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.86, 0.22), timberM);
-        pil.position.set(px, 2.15, sz);
-        hall.add(pil);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.3), gdM);
-        cap.position.set(px, 3.88, sz);
-        hall.add(cap);
-      }
-    }
-    for (const sx of [-6.76, 6.76]) {
-      const sidePil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.86, 0.24), timberM);
-      sidePil.position.set(sx, 2.15, 0);
-      hall.add(sidePil);
-    }
-
-    // Front & rear central portals + backlit Capiz mullion windows with persiana shutters
-    for (const sz of [1, -1]) {
-      const faceZ = sz * 3.21;
-      const faceRy = sz > 0 ? 0 : Math.PI;
-      // Central grand doorway portal
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.88, 2.42), capizWinMat);
-      door.position.set(0, 1.62, faceZ + sz * 0.02);
-      door.rotation.y = faceRy;
-      hall.add(door);
-      for (const dx of [-1.02, 1.02]) {
-        const dj = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.55, 0.18), timberM);
-        dj.position.set(dx, 1.66, faceZ + sz * 0.04);
-        hall.add(dj);
-      }
-      const dHeader = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.22, 0.24), timberM);
-      dHeader.position.set(0, 2.94, faceZ + sz * 0.06);
-      hall.add(dHeader);
-      const dGold = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.09, 0.28), gdM);
-      dGold.position.set(0, 3.08, faceZ + sz * 0.07);
-      hall.add(dGold);
-
-      // Flanking warm brass wall sconces beside central entrance
-      addWallSconce(hall, -1.32, 2.48, faceZ, faceRy);
-      addWallSconce(hall, 1.32, 2.48, faceZ, faceRy);
-
-      // 4 Bay Capiz windows with shutters
-      for (const i of [-2, -1, 1, 2]) {
-        addFramedCapizWindow(hall, i * 2.55, 2.15, faceZ, 1.32, 1.65, faceRy, true);
-      }
-    }
-    // Side wall Capiz windows on East & West facades
-    for (const sx of [-1, 1]) {
-      for (const bz of [-1.52, 1.52]) {
-        addFramedCapizWindow(hall, sx * 6.81, 2.15, bz, 1.42, 1.62, sx > 0 ? Math.PI / 2 : -Math.PI / 2, true);
-      }
-    }
-
-    // Classic Filipino Bahay-na-Bato Straight Four-Slope Hip Roof (Level, Square & Flat-Eaved)
-    // Generates 4 crisp flat planar terracotta roof slopes with zero corner lift and distortion-free horizontal tile UVs
-    const buildStraightHipRoof = (
-      baseHx: number,
-      baseHz: number,
-      topHx: number,
-      topHz: number,
-      height: number,
-      rings = 4,
-      uSegs = 6
-    ): THREE.BufferGeometry => {
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-
-      const sideRuns = [baseHz - topHz, baseHx - topHx, baseHz - topHz, baseHx - topHx];
-      const tileW = 3.2;
-      const tileH = 2.1;
-      let vertOffset = 0;
-
-      for (let side = 0; side < 4; side++) {
-        const slopeLen = Math.hypot(Math.max(0.01, sideRuns[side]), height);
-        for (let r = 0; r <= rings; r++) {
-          const s = r / rings;
-          const hx = THREE.MathUtils.lerp(baseHx, topHx, s);
-          const hz = THREE.MathUtils.lerp(baseHz, topHz, s);
-          const y = height * s;
-          const halfSpan = side === 0 || side === 2 ? hx : hz;
-
-          for (let c = 0; c <= uSegs; c++) {
-            const u = (c / uSegs) * 2 - 1; // [-1, 1]
-            let px = 0;
-            let pz = 0;
-            if (side === 0) {
-              px = u * hx;
-              pz = hz;
-            } else if (side === 1) {
-              px = hx;
-              pz = -u * hz;
-            } else if (side === 2) {
-              px = -u * hx;
-              pz = -hz;
-            } else {
-              px = -hx;
-              pz = u * hz;
-            }
-            positions.push(px, y, pz);
-            // World-proportional UVs keep horizontal clay tile courses straight across the trapezoid
-            uvs.push((u * halfSpan) / tileW + 0.5, (s * slopeLen) / tileH);
-          }
-        }
-
-        const stride = uSegs + 1;
-        for (let r = 0; r < rings; r++) {
-          for (let c = 0; c < uSegs; c++) {
-            const i00 = vertOffset + r * stride + c;
-            const i10 = i00 + 1;
-            const i01 = i00 + stride;
-            const i11 = i01 + 1;
-            indices.push(i00, i10, i11, i00, i11, i01);
-          }
-        }
-        vertOffset += (rings + 1) * stride;
-      }
-
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      return geo;
-    };
-
-    // Level flat wood soffit, crisp horizontal dark-timber fascia, gold drip molding & straight diagonal hip-ridge caps
-    const addStraightHipRoofTrim = (
-      parent: THREE.Group,
-      baseHx: number,
-      baseHz: number,
-      topHx: number,
-      topHz: number,
-      height: number,
-      fasciaH: number,
-      hipSize: number
-    ) => {
-      // 1. Flat level warm-wood underside soffit ceiling (clean & solid when viewed from beneath in Walk Mode)
-      const soffit = new THREE.Mesh(
-        new THREE.BoxGeometry(baseHx * 2 - 0.08, 0.08, baseHz * 2 - 0.08),
-        wdM
-      );
-      soffit.position.y = -0.02;
-      parent.add(soffit);
-
-      // 2. Crisp horizontal perimeter dark-timber fascia boards + antique-gold eaves drip trim (level at every corner)
-      const trimThick = 0.14;
-      const goldH = Math.max(0.05, fasciaH * 0.34);
-      for (const sz of [-1, 1]) {
-        const fasciaFB = new THREE.Mesh(
-          new THREE.BoxGeometry(baseHx * 2 + trimThick, fasciaH, trimThick),
-          timberM
-        );
-        fasciaFB.position.set(0, -fasciaH * 0.35, sz * baseHz);
-        parent.add(fasciaFB);
-
-        const goldFB = new THREE.Mesh(
-          new THREE.BoxGeometry(baseHx * 2 + trimThick + 0.06, goldH, trimThick + 0.05),
-          gdM
-        );
-        goldFB.position.set(0, 0.04, sz * baseHz);
-        parent.add(goldFB);
-      }
-      for (const sx of [-1, 1]) {
-        const fasciaLR = new THREE.Mesh(
-          new THREE.BoxGeometry(trimThick, fasciaH, baseHz * 2 + trimThick),
-          timberM
-        );
-        fasciaLR.position.set(sx * baseHx, -fasciaH * 0.35, 0);
-        parent.add(fasciaLR);
-
-        const goldLR = new THREE.Mesh(
-          new THREE.BoxGeometry(trimThick + 0.05, goldH, baseHz * 2 + trimThick + 0.06),
-          gdM
-        );
-        goldLR.position.set(sx * baseHx, 0.04, 0);
-        parent.add(goldLR);
-      }
-
-      // 3. Four straight diagonal antique-gold hip-ridge cap beams (no upward curve, no corner spires)
-      const p0 = new THREE.Vector3();
-      const p1 = new THREE.Vector3();
-      const mid = new THREE.Vector3();
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          p0.set(sx * baseHx, 0.04, sz * baseHz);
-          p1.set(sx * topHx, height + 0.04, sz * topHz);
-          const len = p0.distanceTo(p1);
-          mid.addVectors(p0, p1).multiplyScalar(0.5);
-
-          const hipCap = new THREE.Mesh(new THREE.BoxGeometry(hipSize, hipSize * 0.85, len + 0.06), gdM);
-          hipCap.position.copy(mid);
-          hipCap.lookAt(p1);
-          parent.add(hipCap);
-        }
-      }
-    };
-
-    // Flush dark-timber frieze collar & exposed wooden eaves brackets supporting the level soffit cleanly
-    const hallRoofCollar = new THREE.Mesh(new THREE.BoxGeometry(13.56, 0.24, 6.36), timberM);
-    hallRoofCollar.position.y = 4.2;
-    hall.add(hallRoofCollar);
-    addEavesBrackets(hall, 13.6, 6.4, 3.88, 7, 3);
-
-    // Squared, Level Bahay-na-Bato Main Hip Roof Assembly (Zero Tilt, Zero Twist, Zero Lifted Corners)
-    const roofGroup = new THREE.Group();
-    roofGroup.position.set(0, 4.3, 0);
-    roofGroup.rotation.set(0, 0, 0);
-
-    const mainBaseHx = 8.45;
-    const mainBaseHz = 4.95;
-    const mainTopHx = 2.45;
-    const mainTopHz = 1.2;
-    const mainRoofH = 2.85;
-
-    const mainRoofMesh = new THREE.Mesh(
-      buildStraightHipRoof(mainBaseHx, mainBaseHz, mainTopHx, mainTopHz, mainRoofH, 4, 6),
-      rfM
-    );
-    mainRoofMesh.castShadow = true;
-    mainRoofMesh.receiveShadow = true;
-    roofGroup.add(mainRoofMesh);
-
-    addStraightHipRoofTrim(
-      roofGroup,
-      mainBaseHx,
-      mainBaseHz,
-      mainTopHx,
-      mainTopHz,
-      mainRoofH,
-      0.22,
-      0.16
-    );
-
-    // Elevated Bahay-na-Bato Ventilated Capiz Clerestory Cupola seated level and square on top of the main hip roof
-    const cupola = new THREE.Group();
-    cupola.position.set(0, mainRoofH - 0.02, 0);
-
-    // Flared gold & maroon saddle base seals seamlessly against the upper roof ridge opening
-    const cupCollar = new THREE.Mesh(
-      new THREE.BoxGeometry(mainTopHx * 2.06, 0.2, mainTopHz * 2.1),
-      gdM
-    );
-    cupCollar.position.y = 0.06;
-    cupola.add(cupCollar);
-
-    const hallCupPlinth = new THREE.Mesh(
-      new THREE.BoxGeometry(mainTopHx * 1.92, 0.16, mainTopHz * 1.94),
-      marM
-    );
-    hallCupPlinth.position.y = 0.22;
-    cupola.add(hallCupPlinth);
-
-    const cupW = mainTopHx * 1.78;
-    const cupD = mainTopHz * 1.74;
-    const cupH = 1.04;
-    for (const cx of [-cupW * 0.48, 0, cupW * 0.48]) {
-      for (const cz of [-cupD * 0.48, cupD * 0.48]) {
-        const cPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, cupH, 0.16), timberM);
-        cPost.position.set(cx, 0.3 + cupH * 0.5, cz);
-        cupola.add(cPost);
-        const cCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.22), gdM);
-        cCap.position.set(cx, 0.3 + cupH, cz);
-        cupola.add(cCap);
-      }
-    }
-    // Glowing backlit Capiz clerestory panes on all 4 cupola faces
-    for (const sz of [-1, 1]) {
-      const cWin = new THREE.Mesh(new THREE.PlaneGeometry(cupW * 0.9, cupH * 0.78), capizWinMat);
-      cWin.position.set(0, 0.3 + cupH * 0.5, sz * (cupD * 0.49));
-      if (sz < 0) cWin.rotation.y = Math.PI;
-      cupola.add(cWin);
-    }
-    for (const sx of [-1, 1]) {
-      const cSide = new THREE.Mesh(new THREE.PlaneGeometry(cupD * 0.86, cupH * 0.78), capizWinMat);
-      cSide.position.set(sx * (cupW * 0.49), 0.3 + cupH * 0.5, 0);
-      cSide.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
-      cupola.add(cSide);
-    }
-
-    // Upper cupola gilded cornice & matching straight flat-eave terracotta hip roof
-    const cupRim = new THREE.Mesh(new THREE.BoxGeometry(cupW + 0.42, 0.14, cupD + 0.42), gdM);
-    cupRim.position.y = 0.3 + cupH + 0.06;
-    cupola.add(cupRim);
-
-    const cupRoofGroup = new THREE.Group();
-    cupRoofGroup.position.y = 0.3 + cupH + 0.14;
-    const cupBaseHx = cupW * 0.65;
-    const cupBaseHz = cupD * 0.76;
-    const cupTopHx = 0.62;
-    const cupTopHz = 0.06;
-    const cupRoofH = 1.18;
-
-    const cupRoofMesh = new THREE.Mesh(
-      buildStraightHipRoof(cupBaseHx, cupBaseHz, cupTopHx, cupTopHz, cupRoofH, 3, 4),
-      rfM
-    );
-    cupRoofMesh.castShadow = true;
-    cupRoofGroup.add(cupRoofMesh);
-
-    addStraightHipRoofTrim(
-      cupRoofGroup,
-      cupBaseHx,
-      cupBaseHz,
-      cupTopHx,
-      cupTopHz,
-      cupRoofH,
-      0.14,
-      0.1
-    );
-
-    // Clean straight horizontal Filipino heritage ridge cap & central brass finial crowning the cupola
-    const cupCrest = new THREE.Mesh(new THREE.BoxGeometry(cupTopHx * 2 + 0.16, 0.14, 0.2), gdM);
-    cupCrest.position.y = cupRoofH + 0.04;
-    cupRoofGroup.add(cupCrest);
-    addRoofFinial(cupRoofGroup, 0, cupRoofH + 0.12, 0, 0.78);
-
-    cupola.add(cupRoofGroup);
-    roofGroup.add(cupola);
-
-    // Warm hanging eaves pendant lanterns suspended at a uniform level height from the flat wooden soffit
-    const roofDetail = new THREE.Group();
-    const lanternZ = mainBaseHz - 0.65;
-    const soffitY = -0.05;
-    for (const sz of [-1, 1]) {
-      for (const lx of [-6.4, -2.8, 2.8, 6.4]) {
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 5), gdM);
-        rod.position.set(lx, soffitY - 0.21, sz * lanternZ);
-        roofDetail.add(rod);
-        const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 6), timberM);
-        lCap.position.set(lx, soffitY - 0.43, sz * lanternZ);
-        roofDetail.add(lCap);
-        const lOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), obM);
-        lOrb.position.set(lx, soffitY - 0.59, sz * lanternZ);
-        roofDetail.add(lOrb);
-      }
-    }
-    this.addDetail(roofGroup, roofDetail);
-    hall.add(roofGroup);
-
-    // Front plinth heritage balustrade rails, illuminated pier urns & calado fretwork (Eco LOD)
-    const hallDetail = new THREE.Group();
-    // Front plinth heritage balustrade rails & 4 illuminated stone corner/entrance pier urns (clears guest waypoints at z=3.9)
-    for (const side of [-1, 1]) {
-      const railLen = 4.95;
-      const railX = side * 4.35;
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(railLen, 0.1, 0.16), timberM);
-      topRail.position.set(railX, 1.04, 3.44);
-      hallDetail.add(topRail);
-      const railGold = new THREE.Mesh(new THREE.BoxGeometry(railLen, 0.05, 0.18), gdM);
-      railGold.position.set(railX, 1.11, 3.44);
-      hallDetail.add(railGold);
-      for (let bi = 0; bi < 8; bi++) {
-        const bx = side * THREE.MathUtils.lerp(2.15, 6.55, bi / 7);
-        const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.48, 6), gdM);
-        bal.position.set(bx, 0.78, 3.44);
-        hallDetail.add(bal);
-      }
-      for (const px of [1.78, 6.92]) {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.42), stM);
-        pier.position.set(side * px, 0.88, 3.44);
-        hallDetail.add(pier);
-        const pierCap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.5), gdM);
-        pierCap.position.set(side * px, 1.24, 3.44);
-        hallDetail.add(pierCap);
-        const urnGlow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), obM);
-        urnGlow.position.set(side * px, 1.44, 3.44);
-        hallDetail.add(urnGlow);
-      }
-    }
-    for (let fi = -5; fi <= 5; fi++) {
-      for (const sz of [-1, 1]) {
-        const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), gdM);
-        dia.scale.set(1.1, 0.85, 0.45);
-        dia.position.set(fi * 1.18, 3.84, sz * 3.32);
-        hallDetail.add(dia);
-      }
-    }
-    this.addDetail(hall, hallDetail);
-
-    // Ornate Illuminated Heritage Marquee Sign tucked cleanly beneath the overhanging tilted eaves
-    const dpFrame = new THREE.Mesh(new THREE.BoxGeometry(5.54, 0.98, 0.16), gdM);
-    dpFrame.position.set(0, 3.66, 3.38);
-    hall.add(dpFrame);
-    const dpBack = new THREE.Mesh(new THREE.BoxGeometry(5.38, 0.88, 0.18), timberM);
-    dpBack.position.set(0, 3.66, 3.4);
-    hall.add(dpBack);
-    const dpT = this.tex.sign('DAP-AY FEAST HALL');
-    const dpS = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.16, 0.78),
-      new THREE.MeshStandardMaterial({
-        map: dpT,
-        emissiveMap: dpT,
-        emissive: 0xffdf8c,
-        emissiveIntensity: 0.82,
-      })
-    );
-    dpS.position.set(0, 3.66, 3.5);
-    hall.add(dpS);
-    this.glow(hall, 0, 2.8, 4.2, 8.6);
-
-    const hl = new THREE.PointLight(0xffb347, 17.5, 28, 0.55);
-    hl.position.set(0, 3.8, 5.6);
-    hall.add(hl);
-    this.scene.add(hall);
-
-    const tbls: [number, number][] = [
-      [-6.5, 4.0],
-      [-3.2, 4.3],
-      [3.2, 4.3],
-      [6.5, 4.0],
-      [-7.2, 7.2],
-      [-3.8, 7.6],
-      [3.8, 7.6],
-      [7.2, 7.2],
-      [-4.5, 10.2],
-      [0, 10.5],
-      [4.5, 10.2],
-    ];
-    const canI = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(1.48, 0.56, 8),
-      new THREE.MeshStandardMaterial({ color: 0x1b4332, roughness: 0.72 }),
-      tbls.length
-    );
-    const polI = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.06, 0.08, 2.35, 6),
-      gdM,
-      tbls.length
-    );
-    const topI = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.84, 0.84, 0.1, 8),
-      wdM,
-      tbls.length
-    );
-    const finI = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.11, 6, 6),
-      gdM,
-      tbls.length
-    );
-    const lampRingI = new THREE.InstancedMesh(
-      new THREE.TorusGeometry(0.32, 0.04, 5, 10),
-      obM,
-      tbls.length
-    );
-    tbls.forEach(([x, z], i) => {
-      this._d.rotation.set(0, 0, 0);
-      this._d.scale.set(1, 1, 1);
-      this._d.position.set(x, 2.52, z);
-      this._d.updateMatrix();
-      canI.setMatrixAt(i, this._d.matrix);
-      this._d.position.set(x, 1.32, z);
-      this._d.updateMatrix();
-      polI.setMatrixAt(i, this._d.matrix);
-      this._d.position.set(x, 0.9, z);
-      this._d.updateMatrix();
-      topI.setMatrixAt(i, this._d.matrix);
-      this._d.position.set(x, 2.86, z);
-      this._d.updateMatrix();
-      finI.setMatrixAt(i, this._d.matrix);
-      this._d.rotation.set(Math.PI / 2, 0, 0);
-      this._d.position.set(x, 2.24, z);
-      this._d.updateMatrix();
-      lampRingI.setMatrixAt(i, this._d.matrix);
+    // 2. Dap-ay Feast Hall (Authentic 2-Story Bahay-na-Bato Dining Hall + Walkable Shaded Veranda
+    //    + 11 Crafted Teak Tables, Vented Canvas Umbrellas & Overhead Bistro String Lights)
+    this.feastHall = buildFeastHallAndFoodCourt({
+      tables: DAP_AY_TABLES,
+      maxAniso: this.maxAniso,
+      addDetail: (parent, obj) => this.addDetail(parent, obj),
+      registerBumpMat: (mat, scale) => this.regBump(mat, scale),
     });
-    [canI, polI, topI, finI, lampRingI].forEach((m) => {
-      m.instanceMatrix.needsUpdate = true;
-      m.computeBoundingSphere();
-      this.scene.add(m);
-    });
+    this.scene.add(this.feastHall.group);
 
-    // 2B. Sculpted Filipino Feast Spreads (West & East Veranda Stalls + 11 Courtyard Tables + Steam & Embers)
+    // 2B. Sculpted Filipino Feast Spreads (Integrated Veranda Artisan Stalls + 11 Courtyard Tables + Steam & Embers)
     this.feastHallFood = buildFeastHallFood({
       scene: this.scene,
-      tables: tbls,
+      tables: DAP_AY_TABLES,
       collisionWorld: this.collisionWorld,
       addGlow: (p, x, y, z, s, m, o) => this.glow(p, x, y, z, s, m, o),
       gFire: this.gFire,
@@ -2137,428 +1663,22 @@ export class TandangMythosEngine {
       maxAniso: this.renderer.capabilities.getMaxAnisotropy(),
     });
 
-    // 3. Sunrise Hub Pavilion (Grand 360° Filipino Heritage Solar Rotunda Pavilion behind Feast Hall)
-    const sh = new THREE.Group();
-    sh.position.set(0, 0, -24);
-    const sRy = new THREE.MeshStandardMaterial({
-      color: 0xfff3c4,
-      emissive: 0xffc440,
-      emissiveIntensity: 1.55,
-      metalness: 0.35,
-      roughness: 0.24,
+    // 3. Sunrise Hub Pavilion — Clean, Walkable Open-Air Filipino Heritage Neoclassical Rotunda
+    //    (Inlaid compass floor, 12 fluted entasis columns, recessed uplighting, coffered Narra ceiling,
+    //     capiz chandelier, standing-seam classical dome & sculpted bronze-gold 9-ray cupola sun crest)
+    this.sunriseHub = buildSunriseHubPavilion({
+      maxAniso: this.maxAniso,
+      stuccoTex,
+      stuccoBump,
+      capizWinMat,
+      glowGoldMat: this.gGold,
+      addDetail: (parent, obj) => this.addDetail(parent, obj),
+      addOptionalGlow: (parent, x, y, z, scale, mat, optional) =>
+        this.glow(parent, x, y, z, scale, mat, optional),
+      registerBumpMat: (mat, scale) => this.regBump(mat, scale),
     });
-    const domeMarM = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: stuccoTex,
-        bumpMap: stuccoBump,
-        color: 0x6f1628,
-        roughness: 0.48,
-        metalness: 0.18,
-      }),
-      0.04
-    );
-
-    // 3A. Full 360° Multi-Tiered Stone Podium, Gold Step Nosings & Ceremonial Front Staircase
-    const sPod1 = new THREE.Mesh(new THREE.CylinderGeometry(6.72, 7.04, 0.36, 32), plinthM);
-    sPod1.position.y = 0.18;
-    sPod1.receiveShadow = true;
-    sh.add(sPod1);
-    const sPodRing1 = new THREE.Mesh(new THREE.CylinderGeometry(6.75, 6.8, 0.08, 32), gdM);
-    sPodRing1.position.y = 0.38;
-    sh.add(sPodRing1);
-
-    const sPod2 = new THREE.Mesh(new THREE.CylinderGeometry(6.32, 6.46, 0.32, 32), stM);
-    sPod2.position.y = 0.54;
-    sPod2.receiveShadow = true;
-    sh.add(sPod2);
-    const sPodRing2 = new THREE.Mesh(new THREE.CylinderGeometry(6.36, 6.4, 0.07, 32), gdM);
-    sPodRing2.position.y = 0.71;
-    sh.add(sPodRing2);
-
-    // 3-Step Ceremonial Front Approach Staircase (stays <= local z=6.52, clear of North Spoke walker turn-around at 6.6)
-    for (let st = 0; st < 3; st++) {
-      const sw = 4.4 - st * 0.28;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.22, 0.36), st === 0 ? plinthM : stM);
-      step.position.set(0, 0.11 + st * 0.21, 6.32 - st * 0.26);
-      step.receiveShadow = true;
-      sh.add(step);
-    }
-    for (const sx of [-2.26, 2.26]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.86, 0.96), plinthM);
-      cheek.position.set(sx, 0.43, 6.08);
-      sh.add(cheek);
-      const cheekCap = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 1.04), gdM);
-      cheekCap.position.set(sx, 0.88, 6.08);
-      sh.add(cheekCap);
-      const bolOrb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), obM);
-      bolOrb.position.set(sx, 1.12, 6.26);
-      sh.add(bolOrb);
-      this.glow(sh, sx, 1.12, 6.26, 2.4, this.gGold, true);
-    }
-
-    // 3B. Vertical Inner Sanctuary Rotunda Drum (zero-clipping flush cylindrical gallery walls)
-    const innerDrum = new THREE.Mesh(new THREE.CylinderGeometry(4.65, 4.65, 3.86, 28), wlM);
-    innerDrum.position.y = 2.62;
-    innerDrum.castShadow = true;
-    innerDrum.receiveShadow = true;
-    sh.add(innerDrum);
-
-    const drumDado = new THREE.Mesh(new THREE.CylinderGeometry(4.74, 4.78, 0.74, 28), timberM);
-    drumDado.position.y = 1.06;
-    sh.add(drumDado);
-    const drumBelt = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.1, 28), gdM);
-    drumBelt.position.y = 1.46;
-    sh.add(drumBelt);
-    const drumFrieze = new THREE.Mesh(new THREE.CylinderGeometry(4.76, 4.74, 0.56, 28), marM);
-    drumFrieze.position.y = 4.24;
-    sh.add(drumFrieze);
-    const drumCrown = new THREE.Mesh(new THREE.CylinderGeometry(4.88, 4.84, 0.14, 28), gdM);
-    drumCrown.position.y = 4.54;
-    sh.add(drumCrown);
-
-    // 6 Tall Arched Backlit Capiz Ventanilla Windows mounted flush around the vertical Inner Sanctuary Drum
-    const alcoveAngles = [-2.22, -1.42, -0.68, 0.68, 1.42, 2.22];
-    for (const ang of alcoveAngles) {
-      const ar = 4.68;
-      const alc = new THREE.Group();
-      alc.position.set(Math.sin(ang) * ar, 2.66, Math.cos(ang) * ar);
-      alc.rotation.y = ang;
-
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.88), capizWinMat);
-      pane.position.z = 0.03;
-      alc.add(pane);
-      const archPane = new THREE.Mesh(new THREE.CircleGeometry(0.59, 14, 0, Math.PI), capizWinMat);
-      archPane.position.set(0, 0.94, 0.03);
-      alc.add(archPane);
-
-      for (const sx of [-0.64, 0.64]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.94, 0.15), timberM);
-        jamb.position.set(sx, 0, 0.05);
-        alc.add(jamb);
-      }
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.14, 0.22), timberM);
-      sill.position.set(0, -0.98, 0.08);
-      alc.add(sill);
-      const archCrown = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.075, 6, 16, Math.PI), gdM);
-      archCrown.position.set(0, 0.94, 0.06);
-      alc.add(archCrown);
-      const keySt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.18), stM);
-      keySt.position.set(0, 1.56, 0.08);
-      alc.add(keySt);
-      sh.add(alc);
-    }
-
-    // 3C. 12-Column Open Peristyle Colonnade, Radial Ceiling Rafters & Curved Balustrade
-    const colCount = 12;
-    for (let i = 0; i < colCount; i++) {
-      const ang = (i / colCount) * Math.PI * 2;
-      // Leave front entrance bay open at angle 0 for the grand portico archway
-      if (i === 0) continue;
-      const rad = 5.88;
-      const cx = Math.sin(ang) * rad;
-      const cz = Math.cos(ang) * rad;
-
-      const cBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.28, 10), plinthM);
-      cBase.position.set(cx, 0.84, cz);
-      sh.add(cBase);
-      const cShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.25, 3.24, 10), stM);
-      cShaft.position.set(cx, 2.58, cz);
-      cShaft.castShadow = true;
-      sh.add(cShaft);
-      const cBand = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 10), gdM);
-      cBand.position.set(cx, 2.48, cz);
-      sh.add(cBand);
-      const cCap = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.24, 0.24, 10), gdM);
-      cCap.position.set(cx, 4.28, cz);
-      sh.add(cCap);
-
-      // Radial carved timber beam linking outer column capital inward to sanctuary drum
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 1.38), timberM);
-      beam.position.set(Math.sin(ang) * 5.26, 4.38, Math.cos(ang) * 5.26);
-      beam.rotation.y = ang;
-      sh.add(beam);
-    }
-
-    // Peristyle upper entablature ring supporting the circular sweeping eaves roof
-    const periEntab = new THREE.Mesh(new THREE.CylinderGeometry(6.08, 6.02, 0.34, 32), marM);
-    periEntab.position.y = 4.56;
-    sh.add(periEntab);
-    const periGold = new THREE.Mesh(new THREE.CylinderGeometry(6.16, 6.16, 0.1, 32), gdM);
-    periGold.position.y = 4.4;
-    sh.add(periGold);
-
-    // 3D. Grand Projecting Front Ceremonial Portico & Deep-Set Arched Sunrise Sanctuary Portal
-    const portalZ = 4.72;
-    const sDoor = new THREE.Mesh(new THREE.PlaneGeometry(3.16, 2.0), capizWinMat);
-    sDoor.position.set(0, 1.68, portalZ);
-    sh.add(sDoor);
-    const sDoorArch = new THREE.Mesh(new THREE.CircleGeometry(1.58, 18, 0, Math.PI), wnM);
-    sDoorArch.position.set(0, 2.68, portalZ + 0.01);
-    sh.add(sDoorArch);
-    const sArchRing = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.14, 8, 22, Math.PI), gdM);
-    sArchRing.position.set(0, 2.68, portalZ + 0.05);
-    sh.add(sArchRing);
-    for (let fi = 1; fi <= 7; fi++) {
-      const fa = (fi / 8) * Math.PI;
-      const fSpk = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.54, 0.07), gdM);
-      fSpk.position.set(Math.cos(fa) * 0.77, 2.68 + Math.sin(fa) * 0.77, portalZ + 0.06);
-      fSpk.rotation.z = fa - Math.PI / 2;
-      sh.add(fSpk);
-    }
-    const sKeystone = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.28), stM);
-    sKeystone.position.set(0, 4.32, portalZ + 0.08);
-    sh.add(sKeystone);
-    for (const sx of [-1.72, 1.72]) {
-      const pJamb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 0.26), timberM);
-      pJamb.position.set(sx, 2.48, portalZ + 0.05);
-      sh.add(pJamb);
-      addWallSconce(sh, sx * 1.18, 2.55, portalZ + 0.16, sx > 0 ? 0.24 : -0.24);
-    }
-
-    // Twin Paired Grand Portico Columns & Illuminated "SUNRISE HUB PAVILION" Entablature
-    for (const sx of [-1, 1]) {
-      for (const [ox, oz] of [
-        [1.92, 5.74],
-        [2.44, 5.42],
-      ] as [number, number][]) {
-        const pCol = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 3.62, 10), stM);
-        pCol.position.set(sx * ox, 2.5, oz);
-        pCol.castShadow = true;
-        sh.add(pCol);
-        const pFoot = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.62), plinthM);
-        pFoot.position.set(sx * ox, 0.84, oz);
-        sh.add(pFoot);
-        const pCap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.62), gdM);
-        pCap.position.set(sx * ox, 4.36, oz);
-        sh.add(pCap);
-      }
-    }
-    const portBeam = new THREE.Mesh(new THREE.BoxGeometry(5.55, 0.9, 1.56), marM);
-    portBeam.position.set(0, 4.78, 5.4);
-    portBeam.castShadow = true;
-    sh.add(portBeam);
-    const portCornice = new THREE.Mesh(new THREE.BoxGeometry(5.86, 0.16, 1.78), gdM);
-    portCornice.position.set(0, 5.26, 5.44);
-    sh.add(portCornice);
-    const shSignTex = this.tex.sign('SUNRISE HUB PAVILION', '#450914', '#FFD275');
-    const shSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.6, 0.72),
-      new THREE.MeshStandardMaterial({
-        map: shSignTex,
-        emissiveMap: shSignTex,
-        emissive: 0xffe29e,
-        emissiveIntensity: 0.82,
-      })
-    );
-    shSign.position.set(0, 4.78, 6.2);
-    sh.add(shSign);
-    const portRoof = new THREE.Mesh(new THREE.ConeGeometry(3.85, 1.15, 4), rfM);
-    portRoof.rotation.y = Math.PI / 4;
-    portRoof.scale.set(1.16, 1, 0.56);
-    portRoof.position.set(0, 5.88, 5.38);
-    sh.add(portRoof);
-
-    // 3E. Sweeping Tiered Bahay-na-Bato Clay-Tile Roof, 360° Capiz Clerestory Gallery & Ribbed Rotunda Dome
-    const skirtRoof = new THREE.Mesh(new THREE.CylinderGeometry(4.42, 7.08, 1.66, 32), rfM);
-    skirtRoof.position.y = 5.44;
-    skirtRoof.castShadow = true;
-    sh.add(skirtRoof);
-    const eavesGold = new THREE.Mesh(new THREE.TorusGeometry(7.06, 0.11, 7, 36), gdM);
-    eavesGold.rotation.x = Math.PI / 2;
-    eavesGold.position.y = 4.62;
-    sh.add(eavesGold);
-
-    // Upper 360° Backlit Capiz Clerestory Gallery
-    const clereWin = new THREE.Mesh(new THREE.CylinderGeometry(4.28, 4.28, 1.18, 28), capizWinMat);
-    clereWin.position.y = 6.82;
-    sh.add(clereWin);
-    for (let mi = 0; mi < 16; mi++) {
-      const ma = (mi / 16) * Math.PI * 2;
-      const mull = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.24, 0.16), timberM);
-      mull.position.set(Math.sin(ma) * 4.32, 6.82, Math.cos(ma) * 4.32);
-      mull.rotation.y = ma;
-      sh.add(mull);
-    }
-    const clereCornice = new THREE.Mesh(new THREE.CylinderGeometry(4.56, 4.44, 0.28, 32), marM);
-    clereCornice.position.y = 7.52;
-    sh.add(clereCornice);
-    const clereGold = new THREE.Mesh(new THREE.TorusGeometry(4.58, 0.1, 7, 32), gdM);
-    clereGold.rotation.x = Math.PI / 2;
-    clereGold.position.y = 7.66;
-    sh.add(clereGold);
-
-    // Ribbed Royal-Maroon & Hammered-Gold Rotunda Cupola Dome + Crown Lantern Spire
-    const rotDome = new THREE.Mesh(
-      new THREE.SphereGeometry(4.3, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.45),
-      domeMarM
-    );
-    rotDome.scale.set(1, 0.54, 1);
-    rotDome.position.y = 7.56;
-    rotDome.castShadow = true;
-    sh.add(rotDome);
-
-    const cupolaLantern = new THREE.Group();
-    cupolaLantern.position.y = 9.75;
-    const cupPlinth = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 1.28, 0.28, 12), gdM);
-    cupolaLantern.add(cupPlinth);
-    const cupCore = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.74, 0.96, 12), obM);
-    cupCore.position.y = 0.62;
-    cupolaLantern.add(cupCore);
-    for (let li = 0; li < 6; li++) {
-      const la = (li / 6) * Math.PI * 2;
-      const lp = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.02, 6), gdM);
-      lp.position.set(Math.cos(la) * 0.9, 0.62, Math.sin(la) * 0.9);
-      cupolaLantern.add(lp);
-    }
-    const cupCap = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.95, 12), gdM);
-    cupCap.position.y = 1.56;
-    cupolaLantern.add(cupCap);
-    addRoofFinial(cupolaLantern, 0, 1.98, 0, 1.1);
-    sh.add(cupolaLantern);
-
-    // 3F. Eco-Scalable Micro-Details: Balustrade, Hanging Colonnade Lanterns, Eaves Valances & Dome Meridian Ribs
-    const sunDetail = new THREE.Group();
-    // Curved promenade balustrade spanning around all non-entrance bays
-    const balArc = new THREE.Mesh(
-      new THREE.TorusGeometry(5.88, 0.085, 6, 36, Math.PI * 1.72),
-      timberM
-    );
-    balArc.rotation.x = Math.PI / 2;
-    balArc.rotation.z = Math.PI * 0.64;
-    balArc.position.y = 1.48;
-    sunDetail.add(balArc);
-    for (let bi = 0; bi < 32; bi++) {
-      const ang = (bi / 32) * Math.PI * 2;
-      const norm = Math.atan2(Math.sin(ang), Math.cos(ang));
-      if (Math.abs(norm) < 0.44) continue;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.06, 0.74, 6), gdM);
-      post.position.set(Math.sin(ang) * 5.88, 1.08, Math.cos(ang) * 5.88);
-      sunDetail.add(post);
-    }
-    // Hanging warm Capiz colonnade pendant lanterns between columns
-    for (let i = 1; i < colCount - 1; i++) {
-      const ang = ((i + 0.5) / colCount) * Math.PI * 2;
-      const lx = Math.sin(ang) * 5.86;
-      const lz = Math.cos(ang) * 5.86;
-      const lRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.72, 5), gdM);
-      lRod.position.set(lx, 4.08, lz);
-      sunDetail.add(lRod);
-      const lHat = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 6), timberM);
-      lHat.position.set(lx, 3.74, lz);
-      sunDetail.add(lHat);
-      const lCore = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.34, 6), obM);
-      lCore.position.set(lx, 3.52, lz);
-      sunDetail.add(lCore);
-    }
-    // Exposed radial eaves rafters & gold valance pendants beneath lower circular tile roof
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
-      const raf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 1.2), timberM);
-      raf.position.set(Math.sin(a) * 6.48, 4.54, Math.cos(a) * 6.48);
-      raf.rotation.y = a;
-      sunDetail.add(raf);
-      const pend = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), gdM);
-      pend.position.set(Math.sin(a) * 7.06, 4.42, Math.cos(a) * 7.06);
-      sunDetail.add(pend);
-    }
-    // 12 Hammered-gold meridian dome ribs curving cleanly over the rotunda cupola
-    for (let ri = 0; ri < 6; ri++) {
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(4.34, 0.075, 5, 24, Math.PI), gdM);
-      rib.scale.set(1, 0.54, 1);
-      rib.position.y = 7.56;
-      rib.rotation.y = (ri / 6) * Math.PI;
-      sunDetail.add(rib);
-    }
-    this.addDetail(sh, sunDetail);
-
-    // 3G. Iconic Sculpted 9-Ray Golden Sunrise Monument (Architecturally Anchored above the Front Portico)
-    const sunPed = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.45, 1.15), marM);
-    sunPed.position.set(0, 6.26, 4.48);
-    sh.add(sunPed);
-    const sunPedTrim = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.16, 1.32), gdM);
-    sunPedTrim.position.set(0, 7.0, 4.48);
-    sh.add(sunPedTrim);
-
-    const solarMon = new THREE.Group();
-    solarMon.position.set(0, 8.48, 4.48);
-
-    const sBackDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.48, 2.48, 0.36, 24), marM);
-    sBackDisc.rotation.x = Math.PI / 2;
-    solarMon.add(sBackDisc);
-
-    const sCoreDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.08, 2.08, 0.44, 24), sRy);
-    sCoreDisc.rotation.x = Math.PI / 2;
-    sCoreDisc.position.z = 0.04;
-    solarMon.add(sCoreDisc);
-
-    const sMedallionRing = new THREE.Mesh(new THREE.TorusGeometry(2.44, 0.15, 8, 28), gdM);
-    sMedallionRing.position.z = 0.2;
-    solarMon.add(sMedallionRing);
-    const sInnerRing = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.09, 8, 24), gdM);
-    sInnerRing.position.z = 0.24;
-    solarMon.add(sInnerRing);
-
-    // Gently rotating inner golden filigree sunburst medallion
-    const innerSun = new THREE.Group();
-    innerSun.position.z = 0.26;
-    const sunBoss = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 8), gdM);
-    sunBoss.scale.set(1, 1, 0.45);
-    innerSun.add(sunBoss);
-    for (let si = 0; si < 12; si++) {
-      const sa = (si / 12) * Math.PI * 2;
-      const fRay = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.05, 4), gdM);
-      fRay.position.set(Math.cos(sa) * 0.92, Math.sin(sa) * 0.92, 0);
-      fRay.rotation.z = sa - Math.PI / 2;
-      innerSun.add(fRay);
-    }
-    solarMon.add(innerSun);
-    this.sunriseSolarRing = innerSun;
-
-    // 16 Hammered-gold diamond studs around solar bezel (Eco LOD)
-    const solarStuds = new THREE.Group();
-    for (let si = 0; si < 16; si++) {
-      const sa = (si / 16) * Math.PI * 2;
-      const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), gdM);
-      stud.position.set(Math.cos(sa) * 1.98, Math.sin(sa) * 1.98, 0.28);
-      solarStuds.add(stud);
-    }
-    this.addDetail(solarMon, solarStuds);
-
-    // 9 Sculpted Faceted Golden Sun-Rays with raised gold spine ridges + secondary filigree needles
-    for (let i = 0; i < 9; i++) {
-      const a = THREE.MathUtils.lerp(-Math.PI * 0.43, Math.PI * 0.43, i / 8);
-      const maj = i % 2 === 0;
-      const len = maj ? 5.2 : 3.75;
-      const rayGrp = new THREE.Group();
-      rayGrp.position.set(Math.sin(a) * (2.32 + len * 0.44), Math.cos(a) * (2.32 + len * 0.44), 0.04);
-      rayGrp.rotation.z = -a;
-
-      const rMesh = new THREE.Mesh(new THREE.ConeGeometry(maj ? 0.56 : 0.4, len, 4), sRy);
-      rMesh.scale.set(1, 1, 0.42);
-      rayGrp.add(rMesh);
-
-      const spine = new THREE.Mesh(new THREE.ConeGeometry(maj ? 0.2 : 0.14, len * 0.82, 4), gdM);
-      spine.position.set(0, -len * 0.06, 0.16);
-      spine.scale.set(1, 1, 0.5);
-      rayGrp.add(spine);
-      solarMon.add(rayGrp);
-
-      if (i < 8) {
-        const na = a + (Math.PI * 0.86) / 16;
-        const needle = new THREE.Mesh(new THREE.ConeGeometry(0.11, 2.35, 4), gdM);
-        needle.position.set(Math.sin(na) * 3.35, Math.cos(na) * 3.35, 0.06);
-        needle.rotation.z = -na;
-        this.addDetail(solarMon, needle);
-      }
-    }
-    sh.add(solarMon);
-
-    this.glow(sh, 0, 8.8, 5.05, 15.5);
-    this.glow(sh, 0, 10.4, 0, 6.4, this.gGold, true);
-    const sl = new THREE.PointLight(0xffc452, 22.0, 38, 0.55);
-    sl.position.set(0, 6.8, 6.2);
-    sh.add(sl);
-    this.scene.add(sh);
+    this.sunriseSolarRing = this.sunriseHub.sunriseSolarRing;
+    this.scene.add(this.sunriseHub.group);
 
     // 4. Tindahan ng Agimat, Klinika ng Babaylan, 3 Restrooms & South Exit Gate (Bahay-na-Bato Pavilions)
     const mkShop = (
@@ -6270,6 +5390,8 @@ export class TandangMythosEngine {
     this.optGlows.forEach((s) => {
       s.visible = !eco && this.glowsVisible;
     });
+    this.sunriseHub?.setGlowsVisible(this.glowsVisible, eco);
+    this.feastHall?.setGlowsVisible(this.glowsVisible, eco);
     this.bumpMats.forEach((b) => {
       b.mat.bumpScale = eco ? b.base * 0.2 : isUltra ? b.base * 1.12 : b.base;
     });
@@ -6378,6 +5500,8 @@ export class TandangMythosEngine {
     this.optGlows.forEach((s) => {
       s.visible = visible && !this.eco;
     });
+    this.sunriseHub?.setGlowsVisible(visible, this.eco);
+    this.feastHall?.setGlowsVisible(visible, this.eco);
   }
 
   public setCameraFov(fov: number) {
@@ -6434,6 +5558,8 @@ export class TandangMythosEngine {
       return;
     }
     this.cinematicLighting.setMood(mood);
+    this.sunriseHub?.setMood(mood);
+    this.feastHall?.setMood(mood);
     if (!this.skyEnvCache[mood]) {
       try {
         this.skyEnvCache[mood] = createSkyPmremEnvironment(this.renderer, mood);
@@ -6992,6 +6118,8 @@ export class TandangMythosEngine {
     resetTreeTextureCaches();
     resetManokSculptorCaches();
     resetHumanBuilderCaches();
+    resetSunriseHubCaches();
+    resetFeastHallCaches();
 
     if (this.renderer) {
       if (this.onContextLostBound) {

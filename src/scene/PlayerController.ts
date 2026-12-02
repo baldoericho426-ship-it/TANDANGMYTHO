@@ -280,14 +280,16 @@ export function stepPlayerPhysics(
   return { jumped, landed, footstep, speed };
 }
 
-export function resolveParkZoneLabel(x: number, z: number): string {
+export function resolveParkZoneLabel(x: number, z: number, y = 0): string {
   if (z >= 77 && Math.abs(x) <= 13) return 'PARKWAY VEHICLE SECURITY GATE';
   if (z >= 55 && x < -12) return 'WEST PARKING LOT A';
   if (z >= 55 && x > 12) return 'EAST PARKING LOT B & BUS BAY';
   if (z >= 62.5 && z < 77 && Math.abs(x) <= 13) return 'MAIN SECURITY CHECKPOINT';
   if (z >= 47.5 && z < 62.5 && Math.abs(x) <= 14) return 'TAKILYA TICKET PLAZA';
   if (z >= 39 && z < 47.5 && Math.abs(x) <= 13) return 'WELCOME TO TANDANG MYTHOS ARCH';
-  if (Math.hypot(x, z) <= 13.5) return 'CENTRAL SUNRISE PLAZA · DAP-AY FEAST HALL';
+  if (Math.hypot(x, z) <= 13.5) {
+    return y >= 2.2 ? 'SUNRISE CREST · MEZZANINE SKY-DECK' : 'CENTRAL SUNRISE PLAZA · DAP-AY SUNRISE CREST';
+  }
   if (x < -18 && z > 25 && z < 45) return 'TINDAHAN NG AGIMAT & SOUTH EXIT';
   if (x > 18 && z > 25 && z < 45) return 'KLINIKA NG BABAYLAN & INFO HUB';
   if (x < -19 && z > 8 && z <= 25) return 'LAKESIDE BOARDWALK PIER';
@@ -310,7 +312,7 @@ export function headingToCompass(yaw: number): { label: string; deg: number } {
 
 const INTERACT_POINTS: Omit<NearbyInteractable, 'distance'>[] = [
   { id: 'takilya', label: 'Takilya Ticket Booth', actionLabel: 'Open Ticket Counter', kind: 'ticket', x: 0, z: 54.5 },
-  { id: 'feast', label: 'Dap-ay Feast Hall', actionLabel: 'View Fiesta Menu', kind: 'feast', x: 0, z: 2.2 },
+  { id: 'feast', label: 'Dap-ay Feast Hall', actionLabel: 'View Fiesta Menu', kind: 'feast', x: 0, z: 1.8 },
   { id: 'carousel', label: 'Karwahe ng Kambal na Tandang', actionLabel: 'Ride Carousel POV', kind: 'ride', rideId: 'carousel', x: 26, z: 16.5 },
   { id: 'bakunawa', label: 'Tilaok Laban sa Bakunawa', actionLabel: 'Board Coaster POV', kind: 'ride', rideId: 'bakunawa', x: -24, z: 2.5 },
   { id: 'sarimanok', label: 'Lipad ng Sarimanok', actionLabel: 'Board Glider POV', kind: 'ride', rideId: 'sarimanok', x: -18, z: -21 },
@@ -543,7 +545,7 @@ export interface PlayerControllerCallbacks {
 export class PlayerWalkController {
   private scene: THREE.Scene;
   private domElement: HTMLElement;
-  private groundY: (x: number, z: number) => number;
+  private groundY: (x: number, z: number, currentY?: number) => number;
   private collisionWorld: ParkCollisionWorld;
   private cb: PlayerControllerCallbacks;
 
@@ -583,7 +585,7 @@ export class PlayerWalkController {
   constructor(
     scene: THREE.Scene,
     domElement: HTMLElement,
-    groundY: (x: number, z: number) => number,
+    groundY: (x: number, z: number, currentY?: number) => number,
     collisionWorld: ParkCollisionWorld,
     cb: PlayerControllerCallbacks
   ) {
@@ -594,7 +596,7 @@ export class PlayerWalkController {
     this.cb = cb;
 
     this.state = createInitialPlayerState(0, 69.2, 0);
-    this.state.y = this.groundY(this.state.x, this.state.z);
+    this.state.y = this.groundY(this.state.x, this.state.z, 0);
 
     this.avatar = buildPlayerAvatar();
     this.scene.add(this.avatar.root);
@@ -668,9 +670,9 @@ export class PlayerWalkController {
     if (enabled) {
       if (spawnAt) {
         this.state = createInitialPlayerState(spawnAt.x, spawnAt.z, spawnAt.yaw ?? 0);
-        this.state.y = this.groundY(this.state.x, this.state.z);
+        this.state.y = this.groundY(this.state.x, this.state.z, 0);
       } else {
-        this.state.y = Math.max(this.state.y, this.groundY(this.state.x, this.state.z));
+        this.state.y = Math.max(this.state.y, this.groundY(this.state.x, this.state.z, this.state.y));
       }
       this.avatar.root.visible = this.cameraMode === 'third';
       this.avatar.root.position.set(this.state.x, this.state.y, this.state.z);
@@ -826,12 +828,12 @@ export class PlayerWalkController {
 
     posOut.set(
       pivotX - fwdX * dist,
-      Math.max(this.groundY(pivotX - fwdX * dist, pivotZ - fwdZ * dist) + 0.65, pivotY - fwdY * dist + 0.55),
+      Math.max(this.groundY(pivotX - fwdX * dist, pivotZ - fwdZ * dist, 0) + 0.65, pivotY - fwdY * dist + 0.55),
       pivotZ - fwdZ * dist
     );
 
     // Pull camera smoothly away from solid park walls/pillars
-    const camGround = this.groundY(posOut.x, posOut.z);
+    const camGround = this.groundY(posOut.x, posOut.z, 0);
     this.collisionWorld.resolveSphere3D(posOut, 0.55, false, camGround + 0.55);
 
     lookOut.set(pivotX + fwdX * 10, pivotY + fwdY * 10 + 0.1, pivotZ + fwdZ * 10);
@@ -840,7 +842,7 @@ export class PlayerWalkController {
   private pushHudSnapshot() {
     const compass = headingToCompass(this.state.yaw);
     this.cb.onHudUpdate({
-      zone: resolveParkZoneLabel(this.state.x, this.state.z),
+      zone: resolveParkZoneLabel(this.state.x, this.state.z, this.state.y),
       headingLabel: compass.label,
       headingDeg: compass.deg,
       stamina: Math.round(this.state.stamina),
@@ -878,7 +880,7 @@ export class PlayerWalkController {
     const preGaitDist = this.state.gaitDist;
     const preStepAccum = this.state.stepDistAccum;
 
-    const groundH = Math.max(0, this.groundY(this.state.x, this.state.z));
+    const groundH = Math.max(0, this.groundY(this.state.x, this.state.z, this.state.y));
     const events = stepPlayerPhysics(
       this.state,
       { forward, strafe, turnKey, sprint, jumpHeld, jumpJustPressed },
@@ -888,8 +890,8 @@ export class PlayerWalkController {
       this.speedMultiplier
     );
 
-    // Solid-body collision against buildings, benches, stools, tables, ticket booths, fountains & ride bases
-    const hitObstacle = this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS);
+    // Solid-body collision against buildings, benches, stools, tables, rooftop railings, ticket booths & ride bases
+    const hitObstacle = this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS, this.state.y);
 
     // Keep player out of deep lagoon water (walk safely up to shoreline/boardwalk)
     let hitLake = false;
@@ -933,7 +935,7 @@ export class PlayerWalkController {
     }
 
     // Re-evaluate ground after collision push
-    const postGround = Math.max(0, this.groundY(this.state.x, this.state.z));
+    const postGround = Math.max(0, this.groundY(this.state.x, this.state.z, this.state.y));
     if (this.state.y < postGround) {
       this.state.y = postGround;
       this.state.vy = 0;

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { DIWATA_CLIFF_COLLIDERS } from './DiwataRapidsBuilder';
+import {
+  getSunriseHubBalustradeSegments,
+  getSunriseHubColumnPositions,
+  SUNRISE_HUB_SPEC,
+} from './SunriseHubBuilder';
+import { FEAST_HALL_SPEC } from './FeastHallBuilder';
 
 export interface BoxCollider {
   minX: number;
@@ -63,19 +69,12 @@ export interface DiningStoolPos {
   tableZ: number;
 }
 
-/** Shared source of truth for the 11 Dap-ay Feast Hall Courtyard Tables. */
+/** Shared source of truth for the 4 Spaced Pole-Free Dap-ay Courtyard Tables centered cleanly inside the U-Shape Food Court. */
 export const DAP_AY_TABLES: [number, number][] = [
-  [-6.5, 4.0],
-  [-3.2, 4.3],
-  [3.2, 4.3],
-  [6.5, 4.0],
-  [-7.2, 7.2],
-  [-3.8, 7.6],
-  [3.8, 7.6],
-  [7.2, 7.2],
-  [-4.5, 10.2],
-  [0, 10.5],
-  [4.5, 10.2],
+  [-2.85, 0.25],
+  [2.85, 0.25],
+  [-2.85, 3.75],
+  [2.85, 3.75],
 ];
 
 /** Shared source of truth for the 8 Grounded Park Benches (exact mesh + collider sync). */
@@ -93,16 +92,17 @@ export const PARK_BENCHES: ParkBenchDef[] = [
   { x: -3.1, z: -17.4, yaw: Math.PI / 2, seats: 1 },
 ];
 
-/** Computes exact world positions for all 22 Dap-ay wooden dining stools (synced with meshes & diners). */
+/** Computes exact world positions for all 16 Dap-ay dining chairs (4 per table, synced 1:1 with meshes & eating diners). */
 export function getDapAyStools(): DiningStoolPos[] {
   const out: DiningStoolPos[] = [];
-  DAP_AY_TABLES.forEach(([tx, tz], tIdx) => {
-    const baseAngle = (tIdx * 1.17) % (Math.PI * 2);
-    for (let s = 0; s < 2; s++) {
-      const a = baseAngle + s * (Math.PI * 0.88 + (tIdx % 3) * 0.16);
+  DAP_AY_TABLES.forEach(([tx, tz]) => {
+    // Diagonal 45/135/225/315 placement keeps the wide central aisle & cross-corridors unobstructed
+    const baseAngle = Math.PI / 4;
+    for (let s = 0; s < 4; s++) {
+      const a = baseAngle + s * (Math.PI / 2);
       out.push({
-        x: tx + Math.cos(a) * 1.12,
-        z: tz + Math.sin(a) * 1.12,
+        x: tx + Math.cos(a) * 1.02,
+        z: tz + Math.sin(a) * 1.02,
         tableX: tx,
         tableZ: tz,
       });
@@ -232,20 +232,192 @@ export class ParkCollisionWorld {
     this.addCylinder(-2.5, 44.2, 0.56, 0, 1.35, true);
     this.addCylinder(2.5, 44.2, 0.56, 0, 1.35, true);
 
-    // 2. Dap-ay Feast Hall (Central Plaza, (0, 0, -2))
-    this.addBox(0, 3.8, -2.4, 10.4, 7.6, 6.6, true);
+    // 2. Dap-ay Feast Hall ("Sunrise Crest") — Two-Tier U-Shaped Open-Air Festival Market
+    //    Ground level (0..2.92m): 4 unified seam-free ground U-wing enclosures covering all 6 open-front
+    //    palengke stall bays + 2 NW/NE corner prep alcoves, leaving the 4.50m central fiesta portal
+    //    (x in [-2.25, +2.25]) and 10.56m courtyard wide open!
+    //    Mezzanine level (3.10..4.18m): height-aware U-shaped balcony railings, Sunset Bar, canopy posts & high-tops.
+    const groundWingBoxes: [number, number, number, number][] = [
+      [-7.45, -2.25, -6.32, -2.75], // NW corner pantry + Ihawan & Lechon bay
+      [2.25, 7.45, -6.32, -2.75], // NE corner pantry + Palayok & Halo-Halo bay
+      [-7.45, -5.28, -2.75, 6.52], // West wing: Sisig & Bulalo + Seafood Paluto bays
+      [5.28, 7.45, -2.75, 6.52], // East wing: Kwek-Kwek & Grill + Samalamig & Kakanin bays
+    ];
+    for (const [minX, maxX, minZ, maxZ] of groundWingBoxes) {
+      this.addBox(
+        (minX + maxX) * 0.5,
+        2.92 * 0.5,
+        (minZ + maxZ) * 0.5,
+        maxX - minX,
+        2.92,
+        maxZ - minZ,
+        true
+      );
+    }
 
-    // 11 Dap-ay Courtyard Dining Tables + 22 Wooden Dining Stools (solid to both walkers & player!)
+    // Camera-only 3D guards for the U-Mezzanine deck slab, twin wing canopies, rear pergola & front-center Sunburst Crown
+    const mez = FEAST_HALL_SPEC.mezzanine;
+    const st = FEAST_HALL_SPEC.rooftopStair;
+    this.addBox(0, mez.floorY - 0.14, (mez.outerMinZ + mez.innerMinZ) * 0.5, mez.outerMaxX - mez.outerMinX, 0.28, mez.innerMinZ - mez.outerMinZ, false);
+    this.addBox((mez.outerMinX + mez.innerMinX) * 0.5, mez.floorY - 0.14, (mez.innerMinZ + mez.outerMaxZ) * 0.5, mez.innerMinX - mez.outerMinX, 0.28, mez.outerMaxZ - mez.innerMinZ, false);
+    this.addBox((mez.innerMaxX + mez.outerMaxX) * 0.5, mez.floorY - 0.14, (mez.innerMinZ + mez.outerMaxZ) * 0.5, mez.outerMaxX - mez.innerMaxX, 0.28, mez.outerMaxZ - mez.innerMinZ, false);
+    this.addBox(-6.36, 6.02, 0.17, 3.5, 0.45, 13.6, false);
+    this.addBox(6.36, 6.02, 0.17, 3.5, 0.45, 13.6, false);
+    this.addBox(0, 6.2, -4.54, 9.5, 0.4, 3.85, false);
+    this.addBox(0, 8.4, mez.crestZ, 9.8, 4.6, 0.8, false);
+
+    // U-Shaped Mezzanine Safety Railings (minY = 3.10, maxY = 4.18 -> solid ONLY to mezzanine walkers!)
+    const railMinY = mez.floorY;
+    const railMaxY = mez.floorY + mez.railHeight + 0.06;
+    const railCy = (railMinY + railMaxY) * 0.5;
+    const railH = railMaxY - railMinY;
+    const rT = mez.railThickness;
+    const oMinX = mez.outerMinX + 0.07;
+    const oMaxX = mez.outerMaxX - 0.07;
+    const oMinZ = mez.outerMinZ + 0.07;
+    const oMaxZ = mez.outerMaxZ - 0.07;
+    const iMinX = mez.innerMinX + 0.07;
+    const iMaxX = mez.innerMaxX - 0.07;
+    const iMinZ = mez.innerMinZ - 0.07;
+
+    // Outer U-perimeter mezzanine safety rails (leaving mid-NW stair landing portal z in [-4.55, -3.10] wide open!)
+    this.addBox(0, railCy, oMinZ, oMaxX - oMinX + rT, railH, rT, true); // North outer rail
+    this.addBox(oMaxX, railCy, (oMinZ + oMaxZ) * 0.5, rT, railH, oMaxZ - oMinZ + rT, true); // East outer rail
+    this.addBox(oMinX, railCy, (oMinZ + mez.stairPortalMinZ) * 0.5, rT, railH, mez.stairPortalMinZ - oMinZ + rT, true); // West outer rail (north of stair portal)
+    this.addBox(oMinX, railCy, (mez.stairPortalMaxZ + oMaxZ) * 0.5, rT, railH, oMaxZ - mez.stairPortalMaxZ + rT, true); // West outer rail (south of stair portal)
+    this.addBox((oMinX + iMinX) * 0.5, railCy, oMaxZ, iMinX - oMinX + rT, railH, rT, true); // SW end-cap rail
+    this.addBox((iMaxX + oMaxX) * 0.5, railCy, oMaxZ, oMaxX - iMaxX + rT, railH, rT, true); // SE end-cap rail
+
+    // Inner U-shaped courtyard viewing balcony rails
+    this.addBox(iMinX, railCy, (iMinZ + oMaxZ) * 0.5, rT, railH, oMaxZ - iMinZ + rT, true); // West inner balcony rail
+    this.addBox(0, railCy, iMinZ, iMaxX - iMinX + rT, railH, rT, true); // North center balcony rail
+    this.addBox(iMaxX, railCy, (iMinZ + oMaxZ) * 0.5, rT, railH, oMaxZ - iMinZ + rT, true); // East inner balcony rail
+
+    // Upper Mezzanine Canopy Columns, Sunset Bar & 4 High-Top Bistro Tables (solid at mezzanine height!)
+    for (const [px, pz] of mez.canopyPosts) {
+      this.addCylinder(px, pz, mez.canopyPostRadius, mez.floorY, 6.2, true);
+    }
+    this.addBox(
+      mez.sunsetBar.cx,
+      mez.floorY + mez.sunsetBar.height * 0.5,
+      mez.sunsetBar.cz,
+      mez.sunsetBar.width + 0.16,
+      mez.sunsetBar.height + 0.1,
+      mez.sunsetBar.depth + 0.16,
+      true
+    );
+    for (const [hx, hz] of mez.highTopTables) {
+      this.addCylinder(hx, hz, mez.highTopRadius, mez.floorY, mez.floorY + mez.highTopHeight + 0.15, true);
+      this.addCylinder(hx, hz - 0.62, 0.22, mez.floorY, mez.floorY + 1.0, true);
+      this.addCylinder(hx, hz + 0.62, 0.22, mez.floorY, mez.floorY + 1.0, true);
+    }
+
+    // NW Exterior Timber-and-Stone Staircase Outer Cheek Wall & North Top-Landing Parapet (solid ground-to-rail!)
+    const stairWallH = st.topY + 1.1;
+    const stairWallW = st.minX - st.wallOuterX;
+    const stairWallCx = (st.wallOuterX + st.minX) * 0.5;
+    const stairWallLen = st.startZ - st.landingMinZ + 0.16;
+    this.addBox(
+      stairWallCx,
+      stairWallH * 0.5,
+      (st.landingMinZ - 0.08 + st.startZ + 0.08) * 0.5,
+      stairWallW,
+      stairWallH,
+      stairWallLen,
+      true
+    );
+    const northParapetW = st.maxX - st.wallOuterX + 0.08;
+    this.addBox(
+      (st.wallOuterX + st.maxX) * 0.5 + 0.04,
+      stairWallH * 0.5,
+      st.landingMinZ - 0.04,
+      northParapetW,
+      stairWallH,
+      0.16,
+      true
+    );
+
+    // 4 Classic Black Wrought-Iron Heritage Lamp Posts & 2 Front Tropical Palm Planters
+    for (const [lx, lz] of FEAST_HALL_SPEC.heritageLamps) {
+      this.addCylinder(lx, lz, FEAST_HALL_SPEC.lampPostRadius, 0, 3.7, true);
+    }
+    for (const [px, pz] of FEAST_HALL_SPEC.frontPalms) {
+      this.addCylinder(px, pz, FEAST_HALL_SPEC.palmPlanterRadius, 0, 4.2, true);
+    }
+
+    // 4 Pole-Free Dap-ay Courtyard Dining Tables + 16 Crafted Wooden Dining Chairs (solid to both walkers & player!)
     for (const [tx, tz] of DAP_AY_TABLES) {
-      this.addCylinder(tx, tz, 0.82, 0, 2.75, true);
+      this.addCylinder(tx, tz, FEAST_HALL_SPEC.tableRadius, 0, FEAST_HALL_SPEC.tableTopY + 0.08, true);
     }
     const stools = getDapAyStools();
     for (let i = 0; i < stools.length; i++) {
-      this.addCylinder(stools[i].x, stools[i].z, 0.36, 0, 1.45, true);
+      this.addCylinder(stools[i].x, stools[i].z, 0.34, 0, 1.45, true);
     }
 
-    // 3. Sunrise Hub Monumental Pavilion (0, 0, -24)
-    this.addCylinder(0, -24, 5.5, 0, 13.8, true);
+    // 3. Sunrise Hub Pavilion (0, 0, -24) — Walkable Open-Air Filipino Heritage Neoclassical Rotunda
+    //    12 solid peristyle columns + 8 non-entrance carved balustrades + 2 South stair cheek curbs,
+    //    leaving all 4 cardinal entrance portals (S/E/N/W) and the central inlaid compass floor wide open!
+    const shCols = getSunriseHubColumnPositions();
+    for (let i = 0; i < shCols.length; i++) {
+      this.addCylinder(
+        shCols[i].x,
+        shCols[i].z,
+        SUNRISE_HUB_SPEC.columnCollisionRadius,
+        0,
+        SUNRISE_HUB_SPEC.columnTopY + 0.15,
+        true
+      );
+    }
+    const shBals = getSunriseHubBalustradeSegments();
+    for (let i = 0; i < shBals.length; i++) {
+      const b = shBals[i];
+      this.addOrientedBox(
+        b.cx,
+        SUNRISE_HUB_SPEC.terraceY + b.height * 0.5,
+        b.cz,
+        b.width,
+        b.height,
+        b.depth,
+        b.yaw,
+        true
+      );
+    }
+    for (const side of [-1, 1]) {
+      this.addBox(
+        SUNRISE_HUB_SPEC.centerX + side * SUNRISE_HUB_SPEC.southCheekHalfSpanX,
+        0.3,
+        SUNRISE_HUB_SPEC.centerZ + SUNRISE_HUB_SPEC.southCheekLocalZ,
+        SUNRISE_HUB_SPEC.southCheekWidth,
+        0.6,
+        SUNRISE_HUB_SPEC.southCheekDepth,
+        true
+      );
+    }
+    // Overhead entablature, clerestory drum, classical dome & cupola crest (camera-only 3D guard)
+    this.addCylinder(
+      SUNRISE_HUB_SPEC.centerX,
+      SUNRISE_HUB_SPEC.centerZ,
+      5.52,
+      SUNRISE_HUB_SPEC.columnTopY,
+      6.25,
+      false
+    );
+    this.addCylinder(
+      SUNRISE_HUB_SPEC.centerX,
+      SUNRISE_HUB_SPEC.centerZ,
+      4.22,
+      6.25,
+      10.35,
+      false
+    );
+    this.addCylinder(
+      SUNRISE_HUB_SPEC.centerX,
+      SUNRISE_HUB_SPEC.centerZ,
+      1.42,
+      10.35,
+      SUNRISE_HUB_SPEC.apexY,
+      false
+    );
 
     // 4. Tindahan ng Agimat (Souvenir Shop, (-28, 0, 33)) & Klinika ng Babaylan (First Aid, (28, 0, 33))
     this.addBox(-28.4, 3.2, 33.0, 7.4, 6.4, 6.4, true);
@@ -498,11 +670,15 @@ export class ParkCollisionWorld {
    * Fast 2-pass horizontal (X, Z) solid-body projection for walking park guests,
    * the Walk Mode player, and ground wildlife so they never pass through solid
    * buildings, benches, dining tables, wooden stools, ticket booths, fences,
-   * vehicles, arch pillars, ride foundations, or the deep lake.
+   * vehicles, arch pillars, ride foundations, rooftop railings, or the deep lake.
+   * Height-aware via `agentY` so ground walkers clear overhead rooftop railings
+   * while rooftop walkers clear ground-floor stone wings underneath them!
    */
-  public resolveAgent2D(pos: { x: number; z: number }, radius: number): boolean {
+  public resolveAgent2D(pos: { x: number; z: number }, radius: number, agentY = 0): boolean {
     let hitAny = false;
     const rSq = radius * radius;
+    const minBodyY = agentY + 0.2;
+    const maxBodyY = agentY + 1.65;
 
     for (let pass = 0; pass < 3; pass++) {
       let hitPass = false;
@@ -511,7 +687,7 @@ export class ParkCollisionWorld {
       for (let i = 0; i < this.staticBoxes.length; i++) {
         const b = this.staticBoxes[i];
         if (!b.pedestrianSolid) continue;
-        if (b.minY > 1.6 || b.maxY < 0.2) continue;
+        if (b.minY > maxBodyY || b.maxY < minBodyY) continue;
 
         const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
         const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
@@ -521,9 +697,10 @@ export class ParkCollisionWorld {
         if (dSq < rSq) {
           hitPass = true;
           hitAny = true;
+          const skin = 1e-5;
           if (dSq > 1e-6) {
             const d = Math.sqrt(dSq);
-            const push = (radius - d) / d;
+            const push = (radius + skin - d) / d;
             pos.x += dx * push;
             pos.z += dz * push;
           } else {
@@ -532,10 +709,10 @@ export class ParkCollisionWorld {
             const penN = pos.z - b.minZ;
             const penF = b.maxZ - pos.z;
             const m = Math.min(penL, penR, penN, penF);
-            if (m === penL) pos.x = b.minX - radius;
-            else if (m === penR) pos.x = b.maxX + radius;
-            else if (m === penN) pos.z = b.minZ - radius;
-            else pos.z = b.maxZ + radius;
+            if (m === penL) pos.x = b.minX - radius - skin;
+            else if (m === penR) pos.x = b.maxX + radius + skin;
+            else if (m === penN) pos.z = b.minZ - radius - skin;
+            else pos.z = b.maxZ + radius + skin;
           }
         }
       }
@@ -544,7 +721,7 @@ export class ParkCollisionWorld {
       for (let i = 0; i < this.staticOrientedBoxes.length; i++) {
         const ob = this.staticOrientedBoxes[i];
         if (!ob.pedestrianSolid) continue;
-        if (ob.minY > 1.6 || ob.maxY < 0.2) continue;
+        if (ob.minY > maxBodyY || ob.maxY < minBodyY) continue;
 
         const rx = pos.x - ob.cx;
         const rz = pos.z - ob.cz;
@@ -564,18 +741,19 @@ export class ParkCollisionWorld {
           hitAny = true;
           let pushLx = 0;
           let pushLz = 0;
+          const skin = 1e-5;
           if (dSq > 1e-6) {
             const d = Math.sqrt(dSq);
-            const k = (radius - d) / d;
+            const k = (radius + skin - d) / d;
             pushLx = dlx * k;
             pushLz = dlz * k;
           } else {
             const penX = ob.halfW - Math.abs(lx);
             const penZ = ob.halfD - Math.abs(lz);
             if (penX <= penZ) {
-              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius);
+              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius + skin);
             } else {
-              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius);
+              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius + skin);
             }
           }
           pos.x += pushLx * ob.cosY + pushLz * ob.sinY;
@@ -587,7 +765,7 @@ export class ParkCollisionWorld {
       for (let i = 0; i < this.staticCylinders.length; i++) {
         const c = this.staticCylinders[i];
         if (!c.pedestrianSolid) continue;
-        if (c.minY > 1.6 || c.maxY < 0.2) continue;
+        if (c.minY > maxBodyY || c.maxY < minBodyY) continue;
         const dx = pos.x - c.x;
         const minD = c.radius + radius;
         if (dx > minD || dx < -minD) continue;
@@ -597,13 +775,14 @@ export class ParkCollisionWorld {
         if (dSq < minD * minD) {
           hitPass = true;
           hitAny = true;
+          const skin = 1e-5;
           const d = Math.sqrt(dSq);
           if (d > 1e-5) {
-            const push = (minD - d) / d;
+            const push = (minD + skin - d) / d;
             pos.x += dx * push;
             pos.z += dz * push;
           } else {
-            pos.x += minD;
+            pos.x += minD + skin;
           }
         }
       }

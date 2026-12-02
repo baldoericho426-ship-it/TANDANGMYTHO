@@ -6,6 +6,7 @@ import {
   PARK_BENCHES,
   ParkCollisionWorld,
 } from './CollisionSystem';
+import { FEAST_HALL_SPEC } from './FeastHallBuilder';
 import {
   dampValue,
   evaluateStaffDutyPulse,
@@ -387,28 +388,30 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: -20.4, z: 55.0, grantProp: 'agimatBag' },
     ],
   },
-  // 4: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down center aisle to West Courtyard
+  // 4: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down the wide central aisle & West flank corridor
   {
     initialProp: 'none',
     points: [
-      { x: -0.45, z: 3.4, grantProp: 'none' },
-      { x: 0.0, z: 1.9, action: 'order', faceX: 0, faceZ: -2, duration: 3.0, grantProp: 'tray' },
-      { x: -0.85, z: 3.8, grantProp: 'tray' },
-      { x: -0.85, z: 6.22, grantProp: 'tray' },
-      { x: -5.0, z: 6.22, action: 'deliver', faceX: -6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
-      { x: -0.85, z: 6.22, grantProp: 'none' },
+      { x: -0.75, z: 3.5, grantProp: 'none' },
+      { x: -0.85, z: 1.9, action: 'order', faceX: -4.55, faceZ: 2.08, duration: 3.0, grantProp: 'tray' },
+      { x: -0.85, z: 4.2, grantProp: 'tray' },
+      { x: -0.85, z: 6.65, grantProp: 'tray' },
+      { x: -5.35, z: 6.65, action: 'deliver', faceX: -7.5, faceZ: 6.5, duration: 2.5, grantProp: 'none' },
+      { x: -0.85, z: 6.65, grantProp: 'none' },
+      { x: -0.85, z: 4.2, grantProp: 'none' },
     ],
   },
-  // 5: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down center aisle to East Courtyard
+  // 5: Dap-ay Feast Hall Order -> Carry Food Tray cleanly down the wide central aisle & East flank corridor
   {
     initialProp: 'none',
     points: [
-      { x: 0.45, z: 3.4, grantProp: 'none' },
-      { x: 0.0, z: 1.9, action: 'order', faceX: 0, faceZ: -2, duration: 3.0, grantProp: 'tray' },
-      { x: 0.85, z: 3.8, grantProp: 'tray' },
-      { x: 0.85, z: 6.22, grantProp: 'tray' },
-      { x: 5.0, z: 6.22, action: 'deliver', faceX: 6.5, faceZ: 4.0, duration: 2.5, grantProp: 'none' },
-      { x: 0.85, z: 6.22, grantProp: 'none' },
+      { x: 0.75, z: 3.5, grantProp: 'none' },
+      { x: 0.85, z: 1.9, action: 'order', faceX: 4.55, faceZ: 2.08, duration: 3.0, grantProp: 'tray' },
+      { x: 0.85, z: 4.2, grantProp: 'tray' },
+      { x: 0.85, z: 6.65, grantProp: 'tray' },
+      { x: 5.35, z: 6.65, action: 'deliver', faceX: 7.5, faceZ: 6.5, duration: 2.5, grantProp: 'none' },
+      { x: 0.85, z: 6.65, grantProp: 'none' },
+      { x: 0.85, z: 4.2, grantProp: 'none' },
     ],
   },
   // 6: Klinika ng Babaylan & Info Hub Inquiry Loop (clear of wayfinding totem & benches)
@@ -641,8 +644,8 @@ export class ParkCrowdSystem {
   private routineCount = 26;
   private queuerCount = 30;
   private benchCount = 14;
-  private dinerCount = 22;
-  private totalCount = 140;
+  private dinerCount = getDapAyStools().length;
+  private totalCount = 134;
   private eco = false;
 
   // Queue advance clocks
@@ -676,6 +679,7 @@ export class ParkCrowdSystem {
   private phoneMesh!: THREE.InstancedMesh;
   private trayMesh!: THREE.InstancedMesh;
   private ticketPropMesh!: THREE.InstancedMesh;
+  private dinerUtensilMesh!: THREE.InstancedMesh;
 
   // Pooled Sprites (Camera Flashes) & 1-draw-call GPU Lantern Halo Batch
   private flashSprites: THREE.Sprite[] = [];
@@ -797,15 +801,13 @@ export class ParkCrowdSystem {
     };
 
     // Stanchion corridors for the 4 Ride Queues (leading straight into each boarding arch)
+    // Dap-ay Feast Hall central portal stays completely open with zero velvet ropes!
     RIDE_QUEUES.forEach((q) => {
       if (q.id === 'ticketWest' || q.id === 'ticketEast') return;
       const head = q.slots[0];
       const tail = q.slots[q.slots.length - 1];
       addCorridor(tail[0], tail[1], head[0], head[1], 0.72, q.slots.length >= 6 ? 4 : 3);
     });
-
-    // Dap-ay Feast Hall Ordering Lane stanchions
-    addCorridor(0, 3.6, 0, 1.7, 0.88, 2);
 
     const postBaseGeo = new THREE.CylinderGeometry(0.042, 0.14, 0.88, 7);
     postBaseGeo.translate(0, 0.44, 0);
@@ -853,29 +855,87 @@ export class ParkCrowdSystem {
   }
 
   private buildDiningProps() {
-    // Wooden stools around the 11 Dap-ay Feast Hall tables (exact positions shared with CollisionSystem)
-    const stoolWood = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.78 });
-    const stoolCoords = getDapAyStools();
+    // Crafted 4-leg turned teak dining chairs with slatted backrests around all 4 spaced Dap-ay tables
+    // (16 chairs total — 4 per table, grounded on the 0.025m flagstone patio, seat top y=0.45m world,
+    //  matched 1:1 to 0.76m dining tables, grounded eating diners & CollisionSystem)
+    const seatWood = new THREE.MeshStandardMaterial({ color: 0x6c4024, roughness: 0.64 });
+    const frameWood = new THREE.MeshStandardMaterial({ color: 0x3b2114, roughness: 0.72 });
+    const chairCoords = getDapAyStools();
+    const padY = FEAST_HALL_SPEC.courtyardPad.floorY; // 0.025m
 
-    const stools = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.19, 0.22, 0.42, 7),
-      stoolWood,
-      stoolCoords.length
-    );
+    // Contoured wooden dining chair seat (local top at y = 0.425m -> world y = 0.450m)
+    const seatGeo = new THREE.BoxGeometry(0.42, 0.04, 0.4);
+    seatGeo.translate(0, 0.405, 0);
+
+    // 4 tapered legs + stretchers + tall slatted wooden backrest positioned cleanly behind the seated diner (-Z)
+    const frameParts: THREE.BufferGeometry[] = [];
+    for (const [lx, lz] of [
+      [-0.17, 0.16],
+      [0.17, 0.16],
+    ]) {
+      const frontLeg = new THREE.CylinderGeometry(0.02, 0.016, 0.405, 6);
+      frontLeg.translate(lx, 0.2025, lz);
+      frameParts.push(frontLeg);
+    }
+    // Continuous rear leg + upright backrest stiles rising to local y = 0.885m (world y = 0.91m)
+    for (const sx of [-0.17, 0.17]) {
+      const backLeg = new THREE.CylinderGeometry(0.021, 0.017, 0.405, 6);
+      backLeg.translate(sx, 0.2025, -0.17);
+      frameParts.push(backLeg);
+
+      const stile = new THREE.BoxGeometry(0.036, 0.48, 0.036);
+      stile.rotateX(-0.08);
+      stile.translate(sx, 0.645, -0.2);
+      frameParts.push(stile);
+    }
+    // Curved/angled top crest rail & mid lumbar backrest slat (clear behind seated torso!)
+    const topRail = new THREE.BoxGeometry(0.4, 0.072, 0.032);
+    topRail.rotateX(-0.08);
+    topRail.translate(0, 0.85, -0.215);
+    frameParts.push(topRail);
+
+    const midSlat = new THREE.BoxGeometry(0.36, 0.052, 0.026);
+    midSlat.rotateX(-0.08);
+    midSlat.translate(0, 0.66, -0.2);
+    frameParts.push(midSlat);
+
+    // Side & front lower stretcher bars for sturdy café silhouette
+    for (const sx of [-0.17, 0.17]) {
+      const sideBar = new THREE.BoxGeometry(0.024, 0.024, 0.33);
+      sideBar.translate(sx, 0.14, 0);
+      frameParts.push(sideBar);
+    }
+    const frontBar = new THREE.BoxGeometry(0.34, 0.024, 0.024);
+    frontBar.translate(0, 0.14, 0.16);
+    frameParts.push(frontBar);
+
+    const frameGeo = mergeGeometries(frameParts, false) || frameParts[0];
+    frameParts.forEach((g) => g.dispose());
+
+    const seatI = new THREE.InstancedMesh(seatGeo, seatWood, chairCoords.length);
+    seatI.castShadow = true;
+    seatI.receiveShadow = true;
+    const frameI = new THREE.InstancedMesh(frameGeo, frameWood, chairCoords.length);
+    frameI.castShadow = true;
 
     const dummy = new THREE.Object3D();
-    for (let idx = 0; idx < stoolCoords.length; idx++) {
-      const sc = stoolCoords[idx];
-      dummy.position.set(sc.x, 0.28, sc.z);
-      dummy.rotation.set(0, 0, 0);
+    for (let idx = 0; idx < chairCoords.length; idx++) {
+      const sc = chairCoords[idx];
+      // Orient every chair facing inward toward its table center (+Z forward, backrest at -Z)
+      const faceYaw = Math.atan2(sc.tableX - sc.x, sc.tableZ - sc.z);
+      dummy.position.set(sc.x, padY, sc.z);
+      dummy.rotation.set(0, faceYaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      stools.setMatrixAt(idx, dummy.matrix);
+      seatI.setMatrixAt(idx, dummy.matrix);
+      frameI.setMatrixAt(idx, dummy.matrix);
     }
 
-    stools.instanceMatrix.needsUpdate = true;
-    stools.computeBoundingSphere();
-    this.group.add(stools);
+    seatI.instanceMatrix.needsUpdate = true;
+    seatI.computeBoundingSphere();
+    frameI.instanceMatrix.needsUpdate = true;
+    frameI.computeBoundingSphere();
+    this.group.add(seatI, frameI);
   }
 
   private buildCrowdMeshes(
@@ -1002,6 +1062,22 @@ export class ParkCrowdSystem {
     });
     this.ticketPropMesh = new THREE.InstancedMesh(ticketPropGeo, ticketPropMat, N);
 
+    // Crafted metallic spoon prop held in seated diners' right hand while eating
+    const spoonHandle = new THREE.BoxGeometry(0.016, 0.01, 0.16);
+    spoonHandle.translate(0, 0, 0.06);
+    const spoonBowl = new THREE.SphereGeometry(0.024, 6, 5);
+    spoonBowl.scale(0.85, 0.35, 1.35);
+    spoonBowl.translate(0, 0.004, 0.145);
+    const utensilGeo = mergeGeometries([spoonHandle, spoonBowl], false) || spoonHandle;
+    spoonHandle.dispose();
+    spoonBowl.dispose();
+    const utensilMat = new THREE.MeshStandardMaterial({
+      color: 0xdcdcdc,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    this.dinerUtensilMesh = new THREE.InstancedMesh(utensilGeo, utensilMat, N);
+
     [
       this.torsoMesh,
       this.headMesh,
@@ -1024,6 +1100,7 @@ export class ParkCrowdSystem {
       this.phoneMesh,
       this.trayMesh,
       this.ticketPropMesh,
+      this.dinerUtensilMesh,
     ].forEach((m) => {
       m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1240,7 +1317,7 @@ export class ParkCrowdSystem {
       }
     });
 
-    // 5. Dap-ay Feast Hall Seated Diners (22 guests synced 1:1 with getDapAyStools())
+    // 5. Dap-ay Feast Hall Seated Diners (16 adult/teen guests synced 1:1 with getDapAyStools())
     const stoolCoords = getDapAyStools();
     for (let i = 0; i < stoolCoords.length; i++) {
       const sc = stoolCoords[i];
@@ -1255,6 +1332,7 @@ export class ParkCrowdSystem {
         seatZ: sc.z,
         seatYaw,
         yaw: seatYaw,
+        scale: 0.96 + (i % 4) * 0.02,
         hasBackpack: false,
         prop: 'none',
       });
@@ -1854,24 +1932,28 @@ export class ParkCrowdSystem {
       let targetSeatLegR = 0;
 
       if (g.role === 'diner') {
-        const eatWindow = evaluateStaffDutyPulse(t, g.phase * 1.3, 7.6, 0.48);
-        const biteMotion = Math.sin(t * 2.4 + g.phase);
-        const sip = Math.max(0, Math.sin(t * 1.65 + g.phase * 1.7)) * eatWindow;
+        // Expressive natural dining cycle: scoop from plate -> lift bite to mouth -> chew & chat with tablemates
+        const eatWindow = evaluateStaffDutyPulse(t, g.phase * 1.3, 6.4, 0.62);
+        const scoopPhase = (Math.sin(t * 2.1 + g.phase * 1.5) + 1) * 0.5; // 0 = plate, 1 = mouth
+        const liftToMouth = Math.pow(scoopPhase, 1.35) * eatWindow;
+        const chewNod = Math.sin(t * 5.2 + g.phase) * 0.035 * (1 - liftToMouth) * eatWindow;
 
-        targetRightArmX = -0.58 - eatWindow * (0.24 + sip * 0.44);
-        targetRightArmZ = -0.14 + biteMotion * 0.06 * eatWindow;
-        targetLeftArmX = -0.52 - (1 - eatWindow) * 0.08 + Math.sin(t * 1.3 + g.phase) * 0.07;
-        targetLeftArmZ = 0.16;
+        // Right arm hovers cleanly above the 0.76m tabletop & dinner plate (-1.34) and lifts spoon smoothly to mouth (-1.88)
+        targetRightArmX = -1.34 - liftToMouth * 0.54;
+        targetRightArmZ = -0.08 + liftToMouth * 0.2;
+        // Left arm rests naturally above the tabletop rim while chatting (zero tabletop clipping!)
+        targetLeftArmX = -1.3 - (1 - eatWindow) * 0.08 + Math.sin(t * 1.5 + g.phase) * 0.045;
+        targetLeftArmZ = 0.14;
 
-        targetTorsoPitch = 0.06 + eatWindow * 0.045 + breath * 0.012;
-        targetTorsoYaw = Math.sin(t * 0.55 + g.phase) * 0.08;
+        targetTorsoPitch = 0.075 + eatWindow * 0.035 - liftToMouth * 0.025 + breath * 0.01;
+        targetTorsoYaw = (1 - eatWindow) * Math.sin(t * 0.65 + g.phase) * 0.16 + eatWindow * Math.sin(t * 0.45 + g.phase) * 0.05;
         targetTorsoRoll = sway * 0.02;
 
-        targetHeadYaw = Math.sin(t * 0.7 + g.phase) * 0.24;
-        targetHeadPitch = sip > 0.52 ? -0.08 : 0.1 + eatWindow * 0.06 + Math.sin(t * 1.5 + g.phase) * 0.04;
+        targetHeadYaw = (1 - eatWindow) * Math.sin(t * 0.85 + g.phase) * 0.34 + eatWindow * Math.sin(t * 0.5 + g.phase) * 0.1;
+        targetHeadPitch = 0.14 * (1 - liftToMouth) + 0.03 * liftToMouth + chewNod;
 
-        targetSeatLegL = Math.sin(t * 0.65 + g.phase) * 0.06;
-        targetSeatLegR = Math.cos(t * 0.55 + g.phase) * 0.06;
+        targetSeatLegL = Math.sin(t * 0.65 + g.phase) * 0.05;
+        targetSeatLegR = Math.cos(t * 0.55 + g.phase) * 0.05;
       } else if (g.role === 'bench') {
         const chatWindow = evaluateStaffDutyPulse(t, g.phase * 1.7, 9.2, 0.36);
         targetTorsoPitch = -0.065 + breath * 0.015;
@@ -2102,7 +2184,8 @@ export class ParkCrowdSystem {
       g.headYaw = dampValue(g.headYaw, targetHeadYaw, 7.5, poseDt);
 
       // Compute Root Transform & Grounded Contact Shadow
-      const groundOffset = 0.12;
+      // Seated courtyard diners rest directly on the 0.025m flagstone patio (zero floating!)
+      const groundOffset = g.role === 'diner' ? FEAST_HALL_SPEC.courtyardPad.floorY : 0.12;
       this._euler.set(0, g.yaw, 0, 'YXZ');
       this._quat.setFromEuler(this._euler);
       this._scale.setScalar(g.scale);
@@ -2117,8 +2200,8 @@ export class ParkCrowdSystem {
         this.shadowMesh.setMatrixAt(i, this._zeroM);
       }
 
-      // Authentic sculpted human proportions (leg sole at -0.82 -> hipY = 0.82, torso 0.56, head +0.715)
-      const hipY = isSeated ? 0.47 : 0.82;
+      // Authentic sculpted human proportions (diner hips sit flush on 0.45m wooden chair seat, shoes on flagstone)
+      const hipY = g.role === 'diner' ? 0.435 : isSeated ? 0.47 : 0.82;
       const shoulderLocalY = 0.465;
       const headLocalY = 0.715;
 
@@ -2131,12 +2214,13 @@ export class ParkCrowdSystem {
       if (isSeated) {
         this.leftLegMesh.setMatrixAt(i, this._zeroM);
         this.rightLegMesh.setMatrixAt(i, this._zeroM);
+        const seatedLegY = g.role === 'diner' ? hipY + 0.005 : hipY + 0.02;
 
-        this.composeLocal(0.098, hipY + 0.02, 0.04, g.curSeatLegL, 0.07, 0, 1.0, 1.0, 1.0);
+        this.composeLocal(0.098, seatedLegY, 0.04, g.curSeatLegL, 0.07, 0, 1.0, 1.0, 1.0);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.seatedLeftLegMesh.setMatrixAt(i, this._partM);
 
-        this.composeLocal(-0.098, hipY + 0.02, 0.04, g.curSeatLegR, -0.07, 0, 1.0, 1.0, 1.0);
+        this.composeLocal(-0.098, seatedLegY, 0.04, g.curSeatLegR, -0.07, 0, 1.0, 1.0, 1.0);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.seatedRightLegMesh.setMatrixAt(i, this._partM);
       } else {
@@ -2243,6 +2327,14 @@ export class ParkCrowdSystem {
         this.ticketPropMesh.setMatrixAt(i, this._zeroM);
       }
 
+      if (g.role === 'diner') {
+        this.composeLocal(0.02, -0.52, 0.08, 0.45, -0.35, 0, 1, 1, 1);
+        this._handM.multiplyMatrices(this._partM, this._localM);
+        this.dinerUtensilMesh.setMatrixAt(i, this._handM);
+      } else {
+        this.dinerUtensilMesh.setMatrixAt(i, this._zeroM);
+      }
+
       if (g.showPhone) {
         this.composeLocal(0, shoulderLocalY + 0.08, 0.38, -0.12, 0, 0, 1, 1, 1);
         this._handM.multiplyMatrices(this._torsoM, this._localM);
@@ -2325,6 +2417,7 @@ export class ParkCrowdSystem {
     this.phoneMesh.instanceMatrix.needsUpdate = true;
     this.trayMesh.instanceMatrix.needsUpdate = true;
     this.ticketPropMesh.instanceMatrix.needsUpdate = true;
+    this.dinerUtensilMesh.instanceMatrix.needsUpdate = true;
     if (this.lanternGlowBatch && !this.eco && this.crowdVisible) {
       this.lanternGlowBatch.commit();
     }
@@ -2403,6 +2496,7 @@ export class ParkCrowdSystem {
     this.phoneMesh.setMatrixAt(i, this._zeroM);
     this.trayMesh.setMatrixAt(i, this._zeroM);
     this.ticketPropMesh.setMatrixAt(i, this._zeroM);
+    this.dinerUtensilMesh.setMatrixAt(i, this._zeroM);
   }
 
   private composeLocal(

@@ -316,14 +316,14 @@ export class CinematicLightingController {
       // Welcome to Tandang Mythos Arch — subtle golden halo wash flanking the sunburst
       { pos: [-5.1, 0.4, 44.0], rot: [0.06, 0, -0.14], scale: [3.2, 14.5, 3.2], color: 0xffd275 },
       { pos: [5.1, 0.4, 44.0], rot: [0.06, 0, 0.14], scale: [3.2, 14.5, 3.2], color: 0xffd275 },
-      // Sunrise Hub Pavilion — theatrical golden skyward solar crown shafts
-      { pos: [0, 8.8, -24.0], rot: [0, 0, 0], scale: [7.4, 24.0, 7.4], color: 0xffe18c },
-      { pos: [-4.2, 1.0, -20.5], rot: [-0.14, 0, -0.18], scale: [3.0, 16.0, 3.0], color: 0xffc668 },
-      { pos: [4.2, 1.0, -20.5], rot: [-0.14, 0, 0.18], scale: [3.0, 16.0, 3.0], color: 0xffc668 },
+      // Sunrise Hub Pavilion — soft skyward cupola crest aura & delicate flanking colonnade uplights
+      { pos: [0, 11.4, -24.0], rot: [0, 0, 0], scale: [4.8, 19.5, 4.8], color: 0xffe18c },
+      { pos: [-3.4, 0.8, -19.5], rot: [-0.08, 0, -0.1], scale: [1.9, 9.5, 1.9], color: 0xffcf78 },
+      { pos: [3.4, 0.8, -19.5], rot: [-0.08, 0, 0.1], scale: [1.9, 9.5, 1.9], color: 0xffcf78 },
       // Tore ng Gintong Susi — soaring golden key sky-beacon
       { pos: [19.8, 36.0, -25.2], rot: [0, 0, 0], scale: [5.4, 22.0, 5.4], color: 0xffe494 },
-      // Dap-ay Feast Hall — warm cupola fiesta glow
-      { pos: [0, 7.8, -2.0], rot: [0, 0, 0], scale: [5.6, 13.0, 5.6], color: 0xffbe64 },
+      // Dap-ay Feast Hall — soft warm claraboya cupola fiesta glow
+      { pos: [0, 8.2, -2.5], rot: [0, 0, 0], scale: [4.4, 11.5, 4.4], color: 0xffc670 },
       // Bakunawa Coaster — crimson-amber volcanic rim shaft
       { pos: [-34.0, 4.0, -20.0], rot: [0.08, 0, 0.12], scale: [6.8, 19.0, 6.8], color: 0xff6e38 },
       // Agos ng Diwata — cool bioluminescent lagoon mist shaft

@@ -6,7 +6,7 @@ export type FeastCategoryId =
   | 'boodle'
   | 'merienda';
 
-export type FeastViewpointId = 'west_stall' | 'east_stall' | 'courtyard';
+export type FeastViewpointId = 'west_stall' | 'east_stall' | 'courtyard' | 'rooftop';
 
 export interface FeastViewpoint {
   id: FeastViewpointId;
@@ -40,24 +40,31 @@ export const FEAST_CATEGORIES: { id: FeastCategoryId; label: string }[] = [
 export const FEAST_VIEWPOINTS: Record<FeastViewpointId, FeastViewpoint> = {
   west_stall: {
     id: 'west_stall',
-    label: 'Inspect Lechon & Grill',
-    subtitle: 'West Veranda Ihawan Stall',
-    pos: [-4.6, 3.1, 6.2],
-    tgt: [-4.45, 1.35, 2.08],
+    label: 'Inspect Lechon & Grill Bay',
+    subtitle: 'NW Saffron Marquee · Ihawan & Lechon Kitchen',
+    pos: [-3.4, 2.55, 1.35],
+    tgt: [-3.7, 1.45, -3.15],
   },
   east_stall: {
     id: 'east_stall',
-    label: 'Inspect Buffet & Halo-Halo',
-    subtitle: 'East Veranda Palayok & Merienda Counter',
-    pos: [4.6, 3.1, 6.2],
-    tgt: [4.45, 1.35, 2.08],
+    label: 'Inspect Palayok & Halo-Halo Bay',
+    subtitle: 'NE Cream-Gold Marquee · Palayok & Merienda Kitchen',
+    pos: [3.4, 2.55, 1.35],
+    tgt: [3.7, 1.45, -3.15],
   },
   courtyard: {
     id: 'courtyard',
-    label: 'View Courtyard Tables',
-    subtitle: '11 Umbrella-Shaded Fiesta Tables',
-    pos: [-8.2, 4.4, 11.4],
-    tgt: [-1.8, 1.05, 6.0],
+    label: 'Sunrise Crest Fiesta Market',
+    subtitle: 'Copper-Terracotta Sunburst, 6 Palengke Stalls & Centered Courtyard',
+    pos: [0.0, 4.9, 16.5],
+    tgt: [0.0, 3.6, 0.5],
+  },
+  rooftop: {
+    id: 'rooftop',
+    label: 'Explore Sunrise Crest Mezzanine',
+    subtitle: 'U-Shaped Viewing Deck, Sunset Bar, Copper Crest & Stairs',
+    pos: [-9.8, 7.8, 9.6],
+    tgt: [0.0, 4.8, 0.8],
   },
 };
 
@@ -137,7 +144,7 @@ export const FEAST_MENU_ITEMS: FeastMenuItem[] = [
   {
     id: 'kamayan-boodle',
     category: 'boodle',
-    station: 'Courtyard Umbrella Tables',
+    station: 'Open Courtyard Tables',
     nameTL: 'Dap-ay Kamayan Boodle Fight',
     nameEN: 'Grand Banana-Leaf Feast Spread',
     description:
