@@ -1671,7 +1671,7 @@ export class TandangMythosEngine {
       maxAniso: this.renderer.capabilities.getMaxAnisotropy(),
     });
 
-    // 2C. Official Park Mascot ("Sari" the Cute Young Sarimanok — SE Central Sunrise Plaza Meet & Greet)
+    // 2C. Official Park Mascot ("Sari" the Cute Young Sarimanok — Welcome Arch Court NE Meet & Greet)
     this.mascot = buildSarimanokMascot({
       maxAniso: this.maxAniso,
       glowGoldMat: this.gGold,

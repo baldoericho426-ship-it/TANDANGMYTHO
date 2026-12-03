@@ -4,20 +4,21 @@ import type { LightingMood } from '../utils/uiState';
 
 /**
  * Shared world placement & spec for "Sari", the cute young Sarimanok official park mascot.
- * Positioned in the sunlit SE foreground of Central Sunrise Plaza (between Welcome Arch approach
- * and Dap-ay Feast Hall) — cleanly clear of the central red carpet, Feast Hall lamps, and the
- * outer plaza crowd stroller ring.
+ * Positioned in the sunlit NE quadrant of the Tarangkahan ng San Pedro Welcome Arch Court —
+ * warmly greeting guests right as they step through the main entrance arch, completely clear
+ * of Dap-ay Feast Hall, the central processional carpet, and all street lamps & arch pillars.
  */
 export const SARIMANOK_MASCOT_SPEC = {
   id: 'sari',
   name: 'Sari · Little Sarimanok Mascot',
-  x: 3.9,
-  z: 10.3,
-  baseYaw: -0.44, // Faces South-Southwest toward guests arriving from Tarangkahan ng San Pedro
+  x: 5.9,
+  y: 0.124, // Flush on top of the Entrance Arch Court cobblestone surface (top = 0.124m)
+  z: 39.6,
+  baseYaw: -1.16, // Faces West-Southwest toward guests stepping through Tarangkahan ng San Pedro
   medallionRadius: 1.05,
   collisionRadius: 0.62,
-  signOffsetX: 1.38,
-  signOffsetZ: -0.25,
+  signOffsetX: 1.42,
+  signOffsetZ: -0.22,
   signCollisionRadius: 0.24,
 } as const;
 
@@ -816,7 +817,7 @@ export function buildSarimanokMascot(opts: {
 
   const root = new THREE.Group();
   root.name = 'SarimanokMascot_Sari';
-  root.position.set(SARIMANOK_MASCOT_SPEC.x, 0, SARIMANOK_MASCOT_SPEC.z);
+  root.position.set(SARIMANOK_MASCOT_SPEC.x, SARIMANOK_MASCOT_SPEC.y, SARIMANOK_MASCOT_SPEC.z);
   root.rotation.y = SARIMANOK_MASCOT_SPEC.baseYaw;
 
   // -------------------------------------------------------------------------
@@ -1697,7 +1698,9 @@ export function buildSarimanokMascot(opts: {
     notifySelfiePose: (guestX: number, guestZ: number, flashFired: boolean) => {
       selfieActiveTimer = 0.35;
       // Aim Sari's gaze right into the guest's outstretched selfie smartphone lens in front of them!
-      _selfieCamPos.set(guestX - 0.34, 1.56, guestZ + 0.72);
+      const fwdX = Math.sin(SARIMANOK_MASCOT_SPEC.baseYaw);
+      const fwdZ = Math.cos(SARIMANOK_MASCOT_SPEC.baseYaw);
+      _selfieCamPos.set(guestX + fwdX * 0.82, 1.56, guestZ + fwdZ * 0.82);
       // Determine whether the guest is posing on Sari's left or right side in Sari's local space
       _localFocus.set(guestX, 1.0, guestZ);
       root.worldToLocal(_localFocus);

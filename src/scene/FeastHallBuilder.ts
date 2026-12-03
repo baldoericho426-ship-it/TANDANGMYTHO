@@ -1359,180 +1359,335 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   const stuccoH = groundH - plinthH;
   const bayDetailGroup = new THREE.Group();
 
-  // Reusable Bahay-na-Bato mullioned Capiz-shell glowing exterior window builder (local +Z faces outward)
-  const buildCapizFacadeWindow = (winW: number, winH: number): THREE.Group => {
+  // Reusable Bahay-na-Bato mullioned Capiz-shell glowing exterior window + terracotta-bronze brow hood
+  // (local +Z faces outward — repeats the Sunrise Crest roof's standing-seam terracotta & bronze language!)
+  const buildCapizFacadeWindow = (winW: number, winH: number, withBrowHood = true): THREE.Group => {
     const wg = new THREE.Group();
-    // Recessed warm walnut casing frame
     const frameD = 0.08;
     const fThick = 0.065;
+    // Recessed dark-Narra casing frame
     const topF = new THREE.Mesh(new THREE.BoxGeometry(winW + fThick * 2, fThick, frameD), darkNarraMat);
-    topF.position.set(0, winH * 0.5 + fThick * 0.5, 0.02);
+    topF.position.set(0, winH * 0.5 + fThick * 0.5, 0.025);
     wg.add(topF);
     const botSill = new THREE.Mesh(
-      new THREE.BoxGeometry(winW + fThick * 2 + 0.08, 0.075, frameD + 0.06),
+      new THREE.BoxGeometry(winW + fThick * 2 + 0.1, 0.075, frameD + 0.08),
       limestoneTrimMat
     );
-    botSill.position.set(0, -winH * 0.5 - 0.038, 0.035);
+    botSill.position.set(0, -winH * 0.5 - 0.038, 0.045);
     wg.add(botSill);
     for (const sx of [-1, 1]) {
       const sideF = new THREE.Mesh(new THREE.BoxGeometry(fThick, winH, frameD), darkNarraMat);
-      sideF.position.set(sx * (winW * 0.5 + fThick * 0.5), 0, 0.02);
+      sideF.position.set(sx * (winW * 0.5 + fThick * 0.5), 0, 0.025);
       wg.add(sideF);
     }
     // Glowing mother-of-pearl Capiz-shell pane
     const pane = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), capizWindowMat);
-    pane.position.set(0, 0, 0.025);
+    pane.position.set(0, 0, 0.032);
     wg.add(pane);
     // Traditional criss-cross Capiz wooden lattice muntins (3 columns x 2 rows)
-    for (const mx of [-winW * 0.22, winW * 0.22]) {
-      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.028, winH, 0.025), warmTimberMat);
-      vBar.position.set(mx, 0, 0.04);
+    const muntinXs = winW >= 1.1 ? [-winW * 0.22, winW * 0.22] : [0];
+    for (const mx of muntinXs) {
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.028, winH, 0.026), warmTimberMat);
+      vBar.position.set(mx, 0, 0.048);
       wg.add(vBar);
     }
-    const hBar = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.03, 0.025), warmTimberMat);
-    hBar.position.set(0, 0, 0.04);
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.03, 0.026), warmTimberMat);
+    hBar.position.set(0, 0, 0.048);
     wg.add(hBar);
+
+    // Projecting standing-seam terracotta-bronze brow hood echoing the main Sunrise Crest pavilion roof
+    if (withBrowHood) {
+      const hoodW = winW + fThick * 2 + 0.24;
+      const hoodD = 0.34;
+      const hoodY = winH * 0.5 + fThick + 0.07;
+
+      const hoodPivot = new THREE.Group();
+      hoodPivot.position.set(0, hoodY, 0.02);
+
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(hoodW, 0.042, hoodD),
+        standingSeamRoofMat
+      );
+      deck.position.set(0, 0.02, hoodD * 0.5);
+      deck.rotation.x = 0.34;
+      deck.castShadow = true;
+      hoodPivot.add(deck);
+
+      // Raised antique-bronze standing-seam ribs & front drip flashing
+      const ribCount = Math.max(3, Math.round(hoodW / 0.36));
+      for (let r = 0; r < ribCount; r++) {
+        const rx = THREE.MathUtils.lerp(-hoodW * 0.44, hoodW * 0.44, r / (ribCount - 1));
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.032, hoodD - 0.02), antiqueBronzeMat);
+        rib.position.set(rx, 0.045, hoodD * 0.5);
+        rib.rotation.x = 0.34;
+        hoodPivot.add(rib);
+      }
+      const frontLip = new THREE.Mesh(new THREE.BoxGeometry(hoodW + 0.03, 0.052, 0.036), darkNarraMat);
+      frontLip.position.set(0, -0.045, hoodD * 0.96);
+      hoodPivot.add(frontLip);
+      const frontBronze = new THREE.Mesh(new THREE.BoxGeometry(hoodW + 0.05, 0.018, 0.02), antiqueBronzeMat);
+      frontBronze.position.set(0, -0.068, hoodD * 0.99);
+      hoodPivot.add(frontBronze);
+
+      // Twin sculpted dark-Narra diagonal corbel brackets under the brow hood
+      for (const sx of [-1, 1]) {
+        const bx = sx * (hoodW * 0.42);
+        const corbel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.26, 0.055), darkNarraMat);
+        corbel.position.set(bx, -0.14, 0.14);
+        corbel.rotation.x = 0.72;
+        hoodPivot.add(corbel);
+      }
+      wg.add(hoodPivot);
+    }
+
     return wg;
   };
 
-  // Helper to dress any flat exterior wall face (local +Z faces outward) with adobe plinth,
-  // honed-limestone water-table ledge, cream stucco plaster, walnut pilasters, and optional Capiz window
-  const buildHeritageExteriorSkin = (
-    spanW: number,
-    includeCapizWindow: boolean,
-    pilasterCols = 2
-  ): THREE.Group => {
+  // Matching miniature wrought-iron & amber glass exterior wall sconce (echoes courtyard heritage lamps!)
+  const buildHeritageWallSconce = (): THREE.Group => {
+    const sg = new THREE.Group();
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.03), wroughtIronMat);
+    plate.position.set(0, 0, 0.015);
+    sg.add(plate);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.17), wroughtIronMat);
+    arm.position.set(0, 0.07, 0.095);
+    sg.add(arm);
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.046, 0.18, 6), lampGlassMat);
+    glass.position.set(0, -0.02, 0.165);
+    sg.add(glass);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.092, 0.075, 6), wroughtIronMat);
+    cap.position.set(0, 0.1, 0.165);
+    sg.add(cap);
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), antiqueBronzeMat);
+    finial.position.set(0, 0.15, 0.165);
+    sg.add(finial);
+    return sg;
+  };
+
+  interface ExteriorWindowSpec {
+    localX: number;
+    width: number;
+    height?: number;
+  }
+
+  /**
+   * Builds ONE continuous, seamless, zero-gap first-floor Sunrise Crest Bahay-na-Bato exterior wall
+   * (local +Z faces outward) with:
+   * - Unbroken Manila adobe stone plinth + honed-limestone water-table + antique-bronze accent bead
+   * - Seamless warm cream stucco curtain wall (zero bay cracks or stepped offsets!)
+   * - Continuous upper backlit slatted-walnut transom vent band echoing the Sunrise Crest roof ceiling
+   * - Full-height dark-Narra structural pilasters aligned 1:1 beneath the upper mezzanine columns
+   * - Harmonized mullioned Capiz windows with terracotta-bronze standing-seam brow hoods & wall sconces
+   */
+  const buildUnifiedExteriorWall = (opts: {
+    totalW: number;
+    pilasterXs: number[];
+    windows: ExteriorWindowSpec[];
+    sconceXs: number[];
+  }): THREE.Group => {
+    const { totalW, pilasterXs, windows, sconceXs } = opts;
     const fg = new THREE.Group();
-    // 1. Manila adobe stone wainscoting base (y = 0 .. 0.58m)
+
+    const transomBotY = 2.4;
+    const transomTopY = groundH - 0.05; // 2.81m -> marries seamlessly into dark-Narra mezzanine fascia!
+    const transomH = transomTopY - transomBotY;
+
+    // 1. Continuous Grounded Manila Adobe Stone Plinth (y = 0 .. 0.58m)
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(spanW + 0.04, plinthH, 0.07),
+      new THREE.BoxGeometry(totalW + 0.08, plinthH, 0.11),
       adobePlinthMat
     );
-    plinth.position.set(0, plinthH * 0.5, 0.015);
+    plinth.position.set(0, plinthH * 0.5, 0.0);
+    plinth.castShadow = true;
     plinth.receiveShadow = true;
     fg.add(plinth);
 
-    // 2. Projecting honed-limestone water-table sill molding at y = 0.58m
+    // 2. Continuous Honed-Limestone Water-Table Ledge + Crisp Antique-Bronze Drip Bead
     const ledge = new THREE.Mesh(
-      new THREE.BoxGeometry(spanW + 0.08, 0.065, 0.11),
+      new THREE.BoxGeometry(totalW + 0.14, 0.072, 0.15),
       limestoneTrimMat
     );
-    ledge.position.set(0, plinthH + 0.02, 0.03);
+    ledge.position.set(0, plinthH + 0.024, 0.015);
     ledge.receiveShadow = true;
     fg.add(ledge);
 
-    // 3. Warm cream Bahay-na-Bato stucco plaster upper panel (y = 0.58 .. groundH)
+    const waterBronze = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW + 0.15, 0.02, 0.025),
+      antiqueBronzeMat
+    );
+    waterBronze.position.set(0, plinthH + 0.068, 0.078);
+    fg.add(waterBronze);
+
+    // 3. Unbroken Warm Bahay-na-Bato Cream Stucco Curtain Wall (y = 0.58 .. groundH)
     const stucco = new THREE.Mesh(
-      new THREE.BoxGeometry(spanW + 0.02, stuccoH, 0.045),
+      new THREE.BoxGeometry(totalW + 0.02, stuccoH, 0.1),
       exteriorStuccoMat
     );
-    stucco.position.set(0, plinthH + stuccoH * 0.5, 0.005);
+    stucco.position.set(0, plinthH + stuccoH * 0.5, -0.025);
     stucco.castShadow = true;
     stucco.receiveShadow = true;
     fg.add(stucco);
 
-    // 4. Crisp walnut timber top frieze rail & horizontal timber cornice molding beneath mezzanine fascia
-    const frieze = new THREE.Mesh(
-      new THREE.BoxGeometry(spanW + 0.06, 0.14, 0.08),
-      warmTimberMat
+    // 4. Continuous Upper Slatted Walnut Transom Vent Band (unifies 1st floor with Sunrise Crest roof!)
+    const transomBotRail = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW + 0.08, 0.068, 0.082),
+      darkNarraMat
     );
-    frieze.position.set(0, groundH - 0.07, 0.025);
-    fg.add(frieze);
+    transomBotRail.position.set(0, transomBotY, 0.042);
+    fg.add(transomBotRail);
 
-    // 5. Rhythmic vertical warm-walnut pilasters articulating the facade
-    const pCount = Math.max(2, pilasterCols);
-    for (let i = 0; i < pCount; i++) {
-      const u = i / (pCount - 1);
-      const px = THREE.MathUtils.lerp(-spanW * 0.48, spanW * 0.48, u);
-      const pilaster = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, stuccoH + 0.02, 0.095),
-        darkNarraMat
-      );
-      pilaster.position.set(px, plinthH + stuccoH * 0.5, 0.03);
-      pilaster.castShadow = true;
-      fg.add(pilaster);
+    const transomTopRail = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW + 0.1, 0.095, 0.088),
+      darkNarraMat
+    );
+    transomTopRail.position.set(0, groundH - 0.035, 0.045);
+    fg.add(transomTopRail);
+
+    const transomBronze = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW + 0.12, 0.022, 0.024),
+      antiqueBronzeMat
+    );
+    transomBronze.position.set(0, transomBotY - 0.044, 0.076);
+    fg.add(transomBronze);
+
+    const transomBack = new THREE.Mesh(
+      new THREE.BoxGeometry(totalW - 0.08, transomH - 0.05, 0.022),
+      slatCeilingBackMat
+    );
+    transomBack.position.set(0, (transomBotY + transomTopY) * 0.5, 0.024);
+    fg.add(transomBack);
+
+    const slatCount = Math.max(8, Math.floor((totalW - 0.3) / 0.24));
+    const slatGeo = new THREE.BoxGeometry(0.044, transomH - 0.06, 0.042);
+    for (let i = 0; i <= slatCount; i++) {
+      const sx = THREE.MathUtils.lerp(-totalW * 0.48, totalW * 0.48, i / slatCount);
+      // Skip slats directly buried inside structural pilasters
+      if (pilasterXs.some((px) => Math.abs(sx - px) < 0.13)) continue;
+      const slat = new THREE.Mesh(slatGeo, slatLouverMat);
+      slat.position.set(sx, (transomBotY + transomTopY) * 0.5, 0.046);
+      fg.add(slat);
     }
 
-    // 6. Optional glowing mullioned Capiz-shell accent window centered on clear facade spans
-    if (includeCapizWindow && spanW >= 1.65) {
-      const winW = Math.min(1.32, spanW * 0.48);
-      const winH = 0.96;
-      const win = buildCapizFacadeWindow(winW, winH);
-      win.position.set(0, plinthH + stuccoH * 0.52, 0.02);
+    // 5. Full-Height Structural Dark-Narra Pilasters (aligned 1:1 beneath upper mezzanine columns!)
+    for (const px of pilasterXs) {
+      const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.27, plinthH + 0.02, 0.14), adobePlinthMat);
+      pBase.position.set(px, (plinthH + 0.02) * 0.5, 0.032);
+      pBase.receiveShadow = true;
+      fg.add(pBase);
+
+      const pCollar = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.072, 0.175), limestoneTrimMat);
+      pCollar.position.set(px, plinthH + 0.028, 0.044);
+      fg.add(pCollar);
+
+      const pShaft = new THREE.Mesh(new THREE.BoxGeometry(0.21, stuccoH + 0.02, 0.115), darkNarraMat);
+      pShaft.position.set(px, plinthH + stuccoH * 0.5, 0.044);
+      pShaft.castShadow = true;
+      fg.add(pShaft);
+
+      const pCap = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.095, 0.145), antiqueBronzeMat);
+      pCap.position.set(px, groundH - 0.048, 0.052);
+      fg.add(pCap);
+    }
+
+    // 6. Harmonized Mullioned Capiz Windows with Terracotta-Bronze Standing-Seam Brow Hoods
+    for (const wSpec of windows) {
+      const winH = wSpec.height ?? 1.04;
+      const win = buildCapizFacadeWindow(wSpec.width, winH, true);
+      win.position.set(wSpec.localX, 1.48, 0.025);
       fg.add(win);
+    }
+
+    // 7. Heritage Wrought-Iron Wall Sconces mounted cleanly on structural pilasters
+    for (const sx of sconceXs) {
+      const sconce = buildHeritageWallSconce();
+      sconce.position.set(sx, 2.02, 0.1);
+      fg.add(sconce);
     }
 
     return fg;
   };
 
-  // 3A. NW & NE Corner Prep/Pantry Enclosures (solid grounding at the U-turns, warm cream stucco + adobe plinth)
+  // 3A. NW & NE Corner Prep/Pantry Interior Structural Cores (recessed 0.05m inside the unified exterior skin!)
   for (const pantry of FEAST_HALL_SPEC.cornerPantries) {
-    const pw = pantry.maxX - pantry.minX;
-    const pd = pantry.maxZ - pantry.minZ;
-    const pcx = (pantry.minX + pantry.maxX) * 0.5;
-    const pcz = (pantry.minZ + pantry.maxZ) * 0.5;
     const isWest = pantry.id === 'nw_pantry';
+    const minX = isWest ? pantry.minX + 0.05 : pantry.minX;
+    const maxX = isWest ? pantry.maxX : pantry.maxX - 0.05;
+    const minZ = pantry.minZ + 0.05;
+    const maxZ = pantry.maxZ;
+    const pw = maxX - minX;
+    const pd = maxZ - minZ;
+    const pcx = (minX + maxX) * 0.5;
+    const pcz = (minZ + maxZ) * 0.5;
 
-    // Grounded Manila adobe stone base + limestone water-table cap
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(pw + 0.08, plinthH, pd + 0.08),
-      adobePlinthMat
-    );
-    plinth.position.set(pcx, plinthH * 0.5, pcz);
-    plinth.receiveShadow = true;
-    root.add(plinth);
+    const corePlinth = new THREE.Mesh(new THREE.BoxGeometry(pw, plinthH, pd), adobePlinthMat);
+    corePlinth.position.set(pcx, plinthH * 0.5, pcz);
+    corePlinth.receiveShadow = true;
+    root.add(corePlinth);
 
-    const waterTable = new THREE.Mesh(
-      new THREE.BoxGeometry(pw + 0.14, 0.065, pd + 0.14),
-      limestoneTrimMat
-    );
-    waterTable.position.set(pcx, plinthH + 0.02, pcz);
-    root.add(waterTable);
-
-    // Warm Bahay-na-Bato cream stucco enclosure replacing the old dark box!
-    const upperBox = new THREE.Mesh(
-      new THREE.BoxGeometry(pw, stuccoH, pd),
-      exteriorStuccoMat
-    );
-    upperBox.position.set(pcx, plinthH + stuccoH * 0.5, pcz);
-    upperBox.castShadow = true;
-    upperBox.receiveShadow = true;
-    root.add(upperBox);
-
-    // Warm walnut corner pilasters & top timber frieze band framing the corner mass
-    const friezeBox = new THREE.Mesh(
-      new THREE.BoxGeometry(pw + 0.08, 0.14, pd + 0.08),
-      warmTimberMat
-    );
-    friezeBox.position.set(pcx, groundH - 0.07, pcz);
-    root.add(friezeBox);
-
-    for (const cx of [pantry.minX, pantry.maxX]) {
-      for (const cz of [pantry.minZ, pantry.maxZ]) {
-        const cornerPil = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, groundH, 0.18),
-          darkNarraMat
-        );
-        cornerPil.position.set(cx, groundH * 0.5, cz);
-        cornerPil.castShadow = true;
-        root.add(cornerPil);
-      }
-    }
-
-    // Glowing mullioned Capiz-shell window on the North face overlooking Sunrise Hub
-    const northWin = buildCapizFacadeWindow(pw * 0.56, 1.02);
-    northWin.position.set(pcx, plinthH + stuccoH * 0.52, pantry.minZ - 0.01);
-    northWin.rotation.y = Math.PI;
-    bayDetailGroup.add(northWin);
-
-    // Glowing Capiz-shell window on the East flank of NE pantry (NW flank hosts the exterior staircase landing!)
-    if (!isWest) {
-      const eastWin = buildCapizFacadeWindow(pd * 0.44, 1.02);
-      eastWin.position.set(pantry.maxX + 0.01, plinthH + stuccoH * 0.52, pcz);
-      eastWin.rotation.y = Math.PI / 2;
-      bayDetailGroup.add(eastWin);
-    }
+    const coreUpper = new THREE.Mesh(new THREE.BoxGeometry(pw, stuccoH, pd), exteriorStuccoMat);
+    coreUpper.position.set(pcx, plinthH + stuccoH * 0.5, pcz);
+    coreUpper.castShadow = true;
+    coreUpper.receiveShadow = true;
+    root.add(coreUpper);
   }
+
+  // 3A-2. Continuous Seamless Unified Exterior Facades (East, West & North Wings — ZERO Gaps!)
+  // East Outer Wall (x = +7.45, z in [-6.34 .. +6.54], local +X points world -Z)
+  const eastWall = buildUnifiedExteriorWall({
+    totalW: 12.88,
+    pilasterXs: [6.4, 2.85, -1.75, -6.32], // Aligned 1:1 with mezzanine columns z = -6.30, -2.75, +1.85, +6.42
+    windows: [
+      { localX: 4.625, width: 1.38 }, // North bay (z = -4.525)
+      { localX: 0.55, width: 1.62 }, // Mid bay (z = -0.45)
+      { localX: -4.035, width: 1.62 }, // South bay (z = +4.135)
+    ],
+    sconceXs: [2.85, -1.75],
+  });
+  eastWall.position.set(7.45, 0, 0.1);
+  eastWall.rotation.y = Math.PI / 2;
+  root.add(eastWall);
+
+  // West Outer Wall (x = -7.45, z in [-6.34 .. +6.54], local +X points world +Z)
+  // Leaves z in [-4.55 .. +0.35] window-free behind the NW Exterior Staircase while preserving continuous stucco, plinth & slatted transom!
+  const westWall = buildUnifiedExteriorWall({
+    totalW: 12.88,
+    pilasterXs: [-6.4, -2.85, 1.75, 6.32], // Aligned 1:1 with mezzanine columns z = -6.30, -2.75, +1.85, +6.42
+    windows: [
+      { localX: 4.035, width: 1.62 }, // South bay (z = +4.135, completely clear of NW stairs!)
+    ],
+    sconceXs: [1.75],
+  });
+  westWall.position.set(-7.45, 0, 0.1);
+  westWall.rotation.y = -Math.PI / 2;
+  root.add(westWall);
+
+  // North Outer Wall — West Wing (z = -6.32, x in [-7.45 .. -2.23], local +X points world -X)
+  const northWestWall = buildUnifiedExteriorWall({
+    totalW: 5.22,
+    pilasterXs: [2.54, 0.58, -2.59], // Aligned 1:1 with North mezzanine columns x = -7.38, -5.42, -2.25
+    windows: [
+      { localX: 1.56, width: 0.84 }, // Corner bay (x = -6.40)
+      { localX: -1.005, width: 1.44 }, // Main stall back bay (x = -3.835)
+    ],
+    sconceXs: [-2.59],
+  });
+  northWestWall.position.set(-4.84, 0, -6.32);
+  northWestWall.rotation.y = Math.PI;
+  root.add(northWestWall);
+
+  // North Outer Wall — East Wing (z = -6.32, x in [+2.23 .. +7.45], local +X points world -X)
+  const northEastWall = buildUnifiedExteriorWall({
+    totalW: 5.22,
+    pilasterXs: [2.59, -0.58, -2.54], // Aligned 1:1 with North mezzanine columns x = +2.25, +5.42, +7.38
+    windows: [
+      { localX: 1.005, width: 1.44 }, // Main stall back bay (x = +3.835)
+      { localX: -1.56, width: 0.84 }, // Corner bay (x = +6.40)
+    ],
+    sconceXs: [2.59],
+  });
+  northEastWall.position.set(4.84, 0, -6.32);
+  northEastWall.rotation.y = Math.PI;
+  root.add(northEastWall);
 
   // 3B. Six Illuminated Open-Front Ground-Level Palengke Stalls
   const buildStripedAwning = (
@@ -1581,20 +1736,12 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     if (stall.frontSignFace === '+Z') {
       const isSouthEndCap = stall.id === 'seafood_paluto' || stall.id === 'merienda_drinks';
 
-      // Rear North wall (solid tiled interior back + Bahay-na-Bato exterior stucco/adobe facade on North stalls)
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(bw, wallH, 0.14), warmTileInteriorMat);
-      backWall.position.set(0, wallY, -bd * 0.5 + 0.07);
+      // Rear North wall (inset 0.09m from outer facade plane so interior tile never pokes through exterior stucco)
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.12, wallH, 0.12), warmTileInteriorMat);
+      backWall.position.set(0, wallY, -bd * 0.5 + 0.14);
       backWall.castShadow = true;
       backWall.receiveShadow = true;
       bg.add(backWall);
-
-      if (!isSouthEndCap) {
-        // Outer North facade overlooking Sunrise Hub — bright cream stucco, adobe plinth, walnut pilasters & Capiz window!
-        const northFacade = buildHeritageExteriorSkin(bw, true, 2);
-        northFacade.position.set(0, 0, -bd * 0.5);
-        northFacade.rotation.y = Math.PI;
-        bg.add(northFacade);
-      }
 
       // Side partition walls (for SW & SE front end-caps, keep inner courtyard side half-open with counter-height dwarf wall!)
       for (const sx of [-1, 1]) {
@@ -1612,26 +1759,20 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
           sill.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.94, 0);
           bg.add(sill);
         } else {
-          const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, wallH, bd - 0.08), warmTileInteriorMat);
-          sWall.position.set(sx * (bw * 0.5 - 0.07), wallY, 0);
-          sWall.castShadow = true;
-          bg.add(sWall);
-          // Outer West / East cream stucco + adobe plinth + walnut pilasters + glowing Capiz window!
           const isOuterWing =
             (stall.id === 'seafood_paluto' && sx === -1) || (stall.id === 'merienda_drinks' && sx === 1);
-          if (isOuterWing) {
-            const sideFacade = buildHeritageExteriorSkin(bd, true, 3);
-            sideFacade.position.set(sx * (bw * 0.5), 0, 0);
-            sideFacade.rotation.y = sx * (Math.PI / 2);
-            bg.add(sideFacade);
-          }
+          const insetX = isOuterWing ? 0.14 : 0.07;
+          const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.1), warmTileInteriorMat);
+          sWall.position.set(sx * (bw * 0.5 - insetX), wallY, 0);
+          sWall.castShadow = true;
+          bg.add(sWall);
         }
       }
 
       // Warm backlit kitchen display shelves along the rear tiled wall (Option 4 glowing yellow shelves!)
       for (const sy of [1.18, 1.58]) {
         const shelf = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.36, 0.05, 0.24), warmTimberMat);
-        shelf.position.set(0, sy, -bd * 0.5 + 0.24);
+        shelf.position.set(0, sy, -bd * 0.5 + 0.3);
         bg.add(shelf);
         // Glowing warm display bottles / jars on shelves
         for (let k = -2; k <= 2; k++) {
@@ -1639,7 +1780,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
             new THREE.CylinderGeometry(0.048, 0.054, 0.18, 7),
             k % 2 === 0 ? capizLanternMat : antiqueBronzeMat
           );
-          jar.position.set(k * (bw * 0.15), sy + 0.11, -bd * 0.5 + 0.24);
+          jar.position.set(k * (bw * 0.15), sy + 0.11, -bd * 0.5 + 0.3);
           bayDetailGroup.add(
             jar.translateX(bcx).translateZ(bcz)
           );
@@ -1682,33 +1823,25 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
         bg.add(sideSign);
       }
     } else {
-      // Mid-courtyard West (+X facing) & East (-X facing) open-front palengke stalls
+      // Mid-courtyard West (+X facing: Sisig & Bulalo) & East (-X facing: Kwek-Kwek & Grill) open-front stalls
       const faceDir = stall.frontSignFace === '+X' ? 1 : -1;
-      // Outer perimeter back wall
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, wallH, bd), warmTileInteriorMat);
-      backWall.position.set(-faceDir * (bw * 0.5 - 0.07), wallY, 0);
+      // Outer perimeter tiled interior back wall (inset cleanly inside the unified outer stucco wall)
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.06), warmTileInteriorMat);
+      backWall.position.set(-faceDir * (bw * 0.5 - 0.14), wallY, 0);
       backWall.castShadow = true;
       bg.add(backWall);
 
-      // Outer West / East cream stucco + adobe plinth + walnut pilasters
-      // (East flank gets a glowing Capiz window; West flank keeps clean stucco & pilasters flush behind the NW staircase!)
-      const isEastOuterWall = stall.frontSignFace === '-X';
-      const outerFacade = buildHeritageExteriorSkin(bd, isEastOuterWall, 3);
-      outerFacade.position.set(-faceDir * (bw * 0.5), 0, 0);
-      outerFacade.rotation.y = -faceDir * (Math.PI / 2);
-      bg.add(outerFacade);
-
       // North & South divider walls
       for (const sz of [-1, 1]) {
-        const dWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.08, wallH, 0.14), warmTileInteriorMat);
-        dWall.position.set(0, wallY, sz * (bd * 0.5 - 0.07));
+        const dWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.16, wallH, 0.14), warmTileInteriorMat);
+        dWall.position.set(faceDir * 0.04, wallY, sz * (bd * 0.5 - 0.07));
         bg.add(dWall);
       }
 
       // Warm backlit display shelves along the outer tiled wall
       for (const sy of [1.18, 1.58]) {
         const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, bd - 0.38), warmTimberMat);
-        shelf.position.set(-faceDir * (bw * 0.5 - 0.24), sy, 0);
+        shelf.position.set(-faceDir * (bw * 0.5 - 0.3), sy, 0);
         bg.add(shelf);
       }
 
@@ -1734,23 +1867,14 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       signFace.position.set(faceDir * (bw * 0.5 + 0.045), groundH - signH * 0.5 - 0.05, 0);
       signFace.rotation.y = faceDir * (Math.PI / 2);
       bg.add(signFace);
-
-      // Striped Projecting Awning jutting toward the courtyard aisle!
-      const awning = buildStripedAwning(signW, 0.62, stall.awningColorA, stall.awningColorB);
-      awning.position.set(faceDir * (bw * 0.5 + 0.26), groundH - signH - 0.16, 0);
-      awning.rotation.y = faceDir * (Math.PI / 2);
-      awning.rotation.x = 0.26;
-      bg.add(awning);
     }
 
     root.add(bg);
   }
   addDetail(root, bayDetailGroup);
 
-  // Structural Ground Timber Columns flanking the Central Portal & Elongated Wing Corners (grounded on stone plinths!)
+  // Structural Ground Timber Columns flanking the Inner Courtyard & Portal (outer corners are anchored by unified pilasters!)
   const groundColPositions: [number, number][] = [
-    [-2.22, -6.28],
-    [2.22, -6.28],
     [-2.22, -2.72],
     [2.22, -2.72],
     [-5.26, -2.55],
@@ -1759,8 +1883,6 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     [5.26, 1.98],
     [-5.26, 6.48],
     [5.26, 6.48],
-    [-7.42, 6.48],
-    [7.42, 6.48],
   ];
   const gColBaseGeo = new THREE.BoxGeometry(0.32, 0.34, 0.32);
   const gColShaftGeo = new THREE.BoxGeometry(0.22, groundH - 0.24, 0.22);
@@ -2676,11 +2798,52 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   cheekMesh.receiveShadow = true;
   stairGrp.add(cheekMesh);
 
-  // Sloped Narra top handrail along the stair climb
+  // Unified Bahay-na-Bato Cream Stucco Upper Cladding + Limestone Water-Table + Dark-Narra Pilasters
+  // on the outer West cheek face so the NW staircase blends seamlessly with the 1st-floor exterior wall!
+  const cheekStuccoShape = new THREE.Shape();
+  cheekStuccoShape.moveTo(st.startZ + 0.04, plinthH + 0.04);
+  cheekStuccoShape.lineTo(st.startZ + 0.04, st.bottomY + 0.91);
+  cheekStuccoShape.lineTo(st.topRunZ, st.topY + 0.96);
+  cheekStuccoShape.lineTo(st.landingMinZ - 0.02, st.topY + 0.96);
+  cheekStuccoShape.lineTo(st.landingMinZ - 0.02, plinthH + 0.04);
+  cheekStuccoShape.closePath();
+  const cheekStuccoGeo = new THREE.ExtrudeGeometry(cheekStuccoShape, { depth: 0.032, bevelEnabled: false });
+  cheekStuccoGeo.rotateY(-Math.PI / 2);
+  cheekStuccoGeo.translate(st.wallOuterX + 0.008, 0, 0);
+  const cheekStuccoMesh = new THREE.Mesh(cheekStuccoGeo, exteriorStuccoMat);
+  cheekStuccoMesh.receiveShadow = true;
+  stairGrp.add(cheekStuccoMesh);
+
+  const cheekSpanZ = st.startZ - st.landingMinZ + 0.14;
+  const cheekMidZ = (st.landingMinZ - 0.06 + st.startZ + 0.08) * 0.5;
+  const cheekLedge = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.072, cheekSpanZ),
+    limestoneTrimMat
+  );
+  cheekLedge.position.set(st.wallOuterX - 0.018, plinthH + 0.024, cheekMidZ);
+  stairGrp.add(cheekLedge);
+
+  // Rhythmic vertical dark-Narra trim pilasters articulating the outer stair cheek wall
+  const stairPilasterZs = [st.landingMinZ + 0.02, st.topRunZ, (st.topRunZ + st.startZ) * 0.5];
+  for (const pz of stairPilasterZs) {
+    const pTopY =
+      pz <= st.topRunZ
+        ? st.topY + 0.96
+        : st.bottomY + 0.94 + ((st.startZ - pz) / runLen) * totalRise;
+    const pH = pTopY - plinthH - 0.04;
+    if (pH > 0.25) {
+      const sp = new THREE.Mesh(new THREE.BoxGeometry(0.08, pH, 0.16), darkNarraMat);
+      sp.position.set(st.wallOuterX - 0.02, plinthH + 0.04 + pH * 0.5, pz);
+      sp.castShadow = true;
+      stairGrp.add(sp);
+    }
+  }
+
+  // Sloped Narra top handrail & antique-bronze accent bead along the stair climb
   const railSlopeLen = Math.hypot(runLen, totalRise);
   const railSlopeAngle = Math.atan2(totalRise, runLen);
   const stairHandrail = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 0.07, railSlopeLen + 0.16),
+    new THREE.BoxGeometry(0.18, 0.075, railSlopeLen + 0.16),
     darkNarraMat
   );
   stairHandrail.position.set(
@@ -2691,19 +2854,51 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   stairHandrail.rotation.x = railSlopeAngle;
   stairGrp.add(stairHandrail);
 
-  // North top-landing parapet guard wall
+  const stairBronzeTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(0.028, 0.024, railSlopeLen + 0.14),
+    antiqueBronzeMat
+  );
+  stairBronzeTrim.position.set(
+    st.wallOuterX - 0.025,
+    (st.bottomY + st.topY) * 0.5 + 0.955,
+    (st.startZ + st.topRunZ) * 0.5
+  );
+  stairBronzeTrim.rotation.x = railSlopeAngle;
+  stairGrp.add(stairBronzeTrim);
+
+  // Horizontal dark-Narra cap along top landing parapet
+  const landingTopCap = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.075, landingD + 0.12),
+    darkNarraMat
+  );
+  landingTopCap.position.set(cheekCx, st.topY + 1.02, landingCz - 0.03);
+  stairGrp.add(landingTopCap);
+
+  // North top-landing parapet guard wall (dressed with matching stucco upper panel & dark-Narra cap)
   const northGuardW = st.maxX - st.wallOuterX + 0.06;
-  const northGuard = new THREE.Mesh(
-    new THREE.BoxGeometry(northGuardW, st.topY + 1.04, 0.14),
+  const northGuardCx = (st.wallOuterX + st.maxX) * 0.5;
+  const northGuardBase = new THREE.Mesh(
+    new THREE.BoxGeometry(northGuardW, plinthH + 0.02, 0.14),
     adobePlinthMat
   );
-  northGuard.position.set(
-    (st.wallOuterX + st.maxX) * 0.5,
-    (st.topY + 1.04) * 0.5,
-    st.landingMinZ - 0.04
+  northGuardBase.position.set(northGuardCx, (plinthH + 0.02) * 0.5, st.landingMinZ - 0.04);
+  stairGrp.add(northGuardBase);
+
+  const northGuardUpperH = st.topY + 1.02 - plinthH;
+  const northGuard = new THREE.Mesh(
+    new THREE.BoxGeometry(northGuardW, northGuardUpperH, 0.13),
+    exteriorStuccoMat
   );
+  northGuard.position.set(northGuardCx, plinthH + northGuardUpperH * 0.5, st.landingMinZ - 0.04);
   northGuard.castShadow = true;
   stairGrp.add(northGuard);
+
+  const northGuardCap = new THREE.Mesh(
+    new THREE.BoxGeometry(northGuardW + 0.06, 0.08, 0.18),
+    darkNarraMat
+  );
+  northGuardCap.position.set(northGuardCx, st.topY + 1.02, st.landingMinZ - 0.04);
+  stairGrp.add(northGuardCap);
 
   // Warm welcoming lantern post marking the ground-level stair entrance to the Sunrise Crest Mezzanine!
   const entryPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.48, 0.24), darkNarraMat);

@@ -17,6 +17,7 @@ import {
   getCrowdHumanGeometries,
   getHumanContactShadowMaterial,
 } from './RealisticHumanBuilder';
+import { SARIMANOK_MASCOT_SPEC } from './SarimanokMascotBuilder';
 
 export type GuestState =
   | 'walk'
@@ -466,53 +467,53 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: 33.9, z: 17.3 },
     ],
   },
-  // 10: Meet Sari! Front-Left Shoulder-to-Shoulder Mascot Selfie Loop (1.25m clear of Sari)
+  // 10: Meet Sari! Front-Left Shoulder-to-Shoulder Mascot Selfie Loop (Welcome Arch Court NE, 1.46m clear of Sari & 1.41m clear of lamp)
   {
     initialProp: 'none',
     points: [
-      { x: 1.4, z: 20.8 },
-      { x: 1.8, z: 15.2 },
-      { x: 2.25, z: 12.3 },
+      { x: 1.4, z: 31.2 },
+      { x: 1.8, z: 36.6 },
+      { x: 3.2, z: 39.2 },
       {
-        x: 2.72,
-        z: 10.72,
+        x: 4.45,
+        z: 39.41,
         action: 'selfie',
-        faceX: 2.15,
-        faceZ: 12.15,
+        faceX: 3.07,
+        faceZ: 40.01,
         duration: 5.4,
       },
-      { x: 1.6, z: 12.4 },
-      { x: -1.8, z: 13.4 },
-      { x: -1.6, z: 20.5 },
-      { x: 0.0, z: 22.8 },
+      { x: 2.6, z: 39.9 },
+      { x: -1.4, z: 38.5 },
+      { x: -1.4, z: 31.4 },
+      { x: 0.0, z: 29.8 },
     ],
   },
-  // 11: Meet Sari! Front-Right Mascot Selfie Loop from East Plaza Promenade (1.28m clear of Sari & 1.68m clear of sign)
+  // 11: Meet Sari! Front-Right Mascot Selfie Loop via SE Cross-Connector & Welcome Arch Court (1.37m clear of Sari & 1.80m clear of sign)
   {
     initialProp: 'none',
     points: [
-      { x: 7.4, z: 14.8 },
-      { x: 5.5, z: 13.2 },
+      { x: 12.5, z: 36.25 },
+      { x: 6.4, z: 36.25 },
+      { x: 2.0, z: 36.6 },
+      { x: 2.8, z: 40.3 },
       {
-        x: 3.85,
-        z: 11.58,
+        x: 4.89,
+        z: 40.53,
         action: 'selfie',
-        faceX: 3.35,
-        faceZ: 12.95,
+        faceX: 3.51,
+        faceZ: 41.13,
         duration: 5.2,
       },
-      { x: 5.1, z: 13.5 },
-      { x: 8.8, z: 11.4 },
-      { x: 10.6, z: 7.2 },
-      { x: 10.2, z: 12.5 },
-      { x: 8.4, z: 14.8 },
+      { x: 2.6, z: 40.4 },
+      { x: 1.9, z: 36.5 },
+      { x: 8.8, z: 36.25 },
     ],
   },
 ];
 
 const LANDMARK_TARGETS: LandmarkTarget[] = [
   { x: 0, y: 6.5, z: 44, radius: 13.5, kind: 'photo' },
-  { x: 3.9, y: 1.55, z: 10.3, radius: 7.2, kind: 'photo' },
+  { x: SARIMANOK_MASCOT_SPEC.x, y: 1.65, z: SARIMANOK_MASCOT_SPEC.z, radius: 7.2, kind: 'photo' },
   { x: 0, y: 6.0, z: -24, radius: 15.0, kind: 'photo' },
   { x: 26, y: 5.5, z: 14, radius: 13.5, kind: 'photo' },
   { x: 0, y: 4.5, z: -2, radius: 11.5, kind: 'photo' },
