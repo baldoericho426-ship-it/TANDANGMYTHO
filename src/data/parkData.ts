@@ -180,13 +180,13 @@ export const ATTRACTIONS: AttractionData[] = [
     sx: 416,
     sy: 118,
     world: [16, 18, -34],
-    pin: [16, 42.5, -34],
+    pin: [16, 45.4, -34],
     viewPos: [0, 23, -8],
     viewTgt: [16, 19, -34],
     descTL:
       'Isang mataas na tore na hinulma mula sa disenyo ng gintong susi sa Welcome Arch ng San Pedro. Dahan-dahang iaakyat hanggang tuktok kung saan matatanaw ang buong parke bago biglang ihulog pababa.',
     descEN:
-      'Illuminated antique-gold filigree drop tower crowned with a massive horizontal 3D Golden Key and 360-degree free-fall gondola.',
+      '38-meter illuminated tubular steel gyro-drop tower with warm-gold mast lighting, visible copper magnetic brakes, a grounded loading pavilion, and a single upright Golden Skeleton Key crown.',
   },
   {
     id: 'diwata',
@@ -226,9 +226,9 @@ export const ATTRACTIONS: AttractionData[] = [
     viewPos: [11, 11, 29],
     viewTgt: [26, 4.5, 14],
     descTL:
-      'Makulay at pampamilyang carousel kung saan maaaring sumakay ang mga bata, magulang, at nakatatanda sa mga inukit na gintong tandang at mahiwagang karwahe—pangunahing photo spot sa parke.',
+      'Pampamilyang carousel na pinangungunahan ng Kambal na Gintong Tandang kasama ang marangal na Tikbalang, Batang Bakunawa, hiyas na Sarimanok, kumikinang na Ibong Adarna, at dalawang maharlikang karwahe na gawa sa antik na ginto at pelus na maroon.',
     descEN:
-      'Royal Maroon & Antique Cream striped double-lit carousel draped in fairy lights with 8 bobbing golden roosters and royal carriages.',
+      'Royal Maroon & Antique Cream double-lit carousel led by the Twin Golden Roosters alongside a Philippine mythical menagerie—Noble Tikbalang, Baby Bakunawa, Jeweled Sarimanok, Radiant Ibong Adarna, and two family royal carriages—crafted in unified antique gold and royal maroon velvet.',
   },
 ];
 
@@ -368,6 +368,23 @@ export const FACILITIES: FacilityData[] = [
     purpose:
       'Hiwalay sa Entrance upang maiwasan ang pagsisikip ng tao sa pagpasok at paglabas ng parke.',
     en: 'Dedicated South Exit Gate beside Tindahan ng Agimat to keep crowd dispersal smooth.',
+  },
+  {
+    id: 'solar-grid',
+    req: 'Backup Energy / Microgrid',
+    name: 'Solar Backup Microgrid & BESS',
+    short: 'Solar Grid',
+    loc: 'SE Back-of-House · Parking Canopies · NW UPS',
+    color: '#34D399',
+    sx: 526,
+    sy: 486,
+    world: [52.0, 2.2, 41.5],
+    pin: null,
+    viewPos: [40.5, 11.2, 56.5],
+    viewTgt: [52.0, 2.2, 41.5],
+    purpose:
+      'Nakatagong solar power microgrid at LiFePO4 battery bank sa likod ng Klinika ng Babaylan, may karagdagang solar carport canopy sa Lot A & Lot B at emergency ride-evacuation UPS sa likod ng Bakunawa upang manatiling may kuryente sa oras ng brownout.',
+    en: 'Back-of-house solar microgrid with dual LiFePO4 BESS battery banks, hybrid inverter/ATS skid, and acoustic standby generator behind Klinika, paired with Lot A/B solar parking shade canopies and a NW Thrill Zone emergency ride-evacuation UPS.',
   },
 ];
 

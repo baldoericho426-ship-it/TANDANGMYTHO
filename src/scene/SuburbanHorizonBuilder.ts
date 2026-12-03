@@ -213,6 +213,9 @@ export function isUrbanFootprintClear(x: number, z: number, pad = 2.6): boolean 
   // 3B. Theme Park Guest Parking Lot A (West) & Lot B (East) + Security Perimeter Apron
   if (x > -59.5 - pad && x < -11.0 + pad && z > 53.0 - pad && z < 84.5 + pad) return false;
   if (x > 11.0 - pad && x < 65.5 + pad && z > 53.0 - pad && z < 84.5 + pad) return false;
+  // 3C. Back-of-House Solar Microgrid Compound (SE) & Thrill Zone Solar UPS (NW)
+  if (x > 42.0 - pad && x < 62.0 + pad && z > 34.0 - pad && z < 49.0 + pad) return false;
+  if (x > -63.0 - pad && x < -50.0 + pad && z > -39.5 - pad && z < -28.5 + pad) return false;
   // 4. North Suburban Boulevard (East of West Viaduct)
   if (Math.abs(z - NORTH_BLVD_Z) < NORTH_BLVD_HALF_W + pad + 1.2 && x > OVERPASS_X - 4 && x < 222) {
     return false;
@@ -1696,6 +1699,10 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     parent.add(dg);
   };
 
+  // Shared unit 1x1x1 axis-aligned 4-sided hip roof geometry (pre-rotated by PI/4 before any non-uniform scale)
+  const unitHipRoofGeo = new THREE.ConeGeometry(Math.SQRT1_2, 1.0, 4);
+  unitHipRoofGeo.rotateY(Math.PI / 4);
+
   for (let i = 0; i < BUILDING_PLOTS.length; i++) {
     const p = BUILDING_PLOTS[i];
     const gy = groundY(p.x, p.z);
@@ -1748,10 +1755,9 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       crown.castShadow = nearPark;
       bGrp.add(crown);
 
-      // Pitched glazed skylight atrium ridge on roof
-      const skylight = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.2, 4), mallGlassMat);
-      skylight.rotation.y = Math.PI / 4;
-      skylight.scale.set(p.w * 0.34, 1, p.d * 0.26);
+      // Pitched glazed skylight atrium ridge on roof (pre-rotated unit hip geometry prevents 45° skew)
+      const skylight = new THREE.Mesh(unitHipRoofGeo, mallGlassMat);
+      skylight.scale.set(p.w * 0.46, 2.2, p.d * 0.36);
       skylight.position.set(0, p.h + 2.45, -p.d * 0.08);
       bGrp.add(skylight);
 
@@ -1891,12 +1897,11 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       penthouse.position.set(-p.w * 0.08, p.h + 2.8, 0);
       bGrp.add(penthouse);
       const pentRoof = new THREE.Mesh(
-        new THREE.ConeGeometry(1.0, 2.2, 4),
+        unitHipRoofGeo,
         p.variant % 2 === 0 ? roofTerracottaMat : roofSlateMat
       );
-      pentRoof.rotation.y = Math.PI / 4;
-      pentRoof.scale.set(p.w * 0.44, 1, p.d * 0.44);
-      pentRoof.position.set(-p.w * 0.08, p.h + 5.65, 0);
+      pentRoof.scale.set(p.w * 0.62, 2.2, p.d * 0.62);
+      pentRoof.position.set(-p.w * 0.08, p.h + 5.7, 0);
       bGrp.add(pentRoof);
 
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 2.8, 10), waterTankMat);
@@ -1947,10 +1952,9 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       );
       crownTrim.position.y = p.h + 1.42;
       bGrp.add(crownTrim);
-      const roofCap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.0, 4), roofSlateMat);
-      roofCap.rotation.y = Math.PI / 4;
-      roofCap.scale.set(p.w * 0.46, 1, p.d * 0.46);
-      roofCap.position.y = p.h + 2.55;
+      const roofCap = new THREE.Mesh(unitHipRoofGeo, roofSlateMat);
+      roofCap.scale.set(p.w * 0.66, 2.0, p.d * 0.66);
+      roofCap.position.y = p.h + 2.62;
       bGrp.add(roofCap);
 
       // Recessed reflective glass lobby entrance + cantilevered steel canopy
@@ -1989,21 +1993,19 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       }
 
       const awnMat = p.variant === 0 ? awningMaroonMat : p.variant === 1 ? awningTealMat : awningAmberMat;
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.28, 2.2), awnMat);
-      awning.position.set(0, 3.08, -p.d * 0.5 - 0.92);
-      awning.rotation.x = 0.26;
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.24, 2.0), awnMat);
+      awning.position.set(0, 3.12, -p.d * 0.5 - 0.92);
       awning.castShadow = nearPark;
       bGrp.add(awning);
 
-      // Overhanging soffit + pitched tiled hip roof (replaces flat parapet box!)
+      // Overhanging soffit + pitched tiled hip roof (axis-aligned, zero 45° diamond skew)
       const soffit = new THREE.Mesh(new THREE.BoxGeometry(p.w + 1.1, 0.24, p.d + 1.1), trimTimberMat);
       soffit.position.y = p.h + 0.12;
       bGrp.add(soffit);
       const shRoofMat = p.variant === 0 ? roofTerracottaMat : p.variant === 1 ? roofSlateMat : roofGreenMat;
-      const shRoof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.15, 4), shRoofMat);
-      shRoof.rotation.y = Math.PI / 4;
-      shRoof.scale.set((p.w + 1.35) * 0.72, 1, (p.d + 1.35) * 0.72);
-      shRoof.position.y = p.h + 1.25;
+      const shRoof = new THREE.Mesh(unitHipRoofGeo, shRoofMat);
+      shRoof.scale.set(p.w + 1.4, 2.15, p.d + 1.4);
+      shRoof.position.y = p.h + 0.24 + 1.075;
       shRoof.castShadow = nearPark;
       bGrp.add(shRoof);
     } else if (p.kind === 'townhouse') {
@@ -2044,18 +2046,16 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       soffit.position.y = p.h + 0.1;
       bGrp.add(soffit);
       const roofMat = p.variant === 0 ? roofTerracottaMat : p.variant === 1 ? roofSlateMat : roofGreenMat;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.75, 4), roofMat);
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set((p.w + 1.65) * 0.72, 1, (p.d + 1.65) * 0.72);
-      roof.position.y = p.h + 1.45;
+      const roof = new THREE.Mesh(unitHipRoofGeo, roofMat);
+      roof.scale.set(p.w + 1.65, 2.75, p.d + 1.65);
+      roof.position.y = p.h + 0.21 + 1.375;
       roof.castShadow = nearPark;
       roof.receiveShadow = nearPark;
       bGrp.add(roof);
 
-      // Pitched front porch canopy with twin columns
+      // Level front porch canopy with twin columns
       const porch = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.52, 0.22, 1.65), roofMat);
-      porch.position.set(-p.w * 0.14, 2.85, -p.d * 0.5 - 0.78);
-      porch.rotation.x = 0.16;
+      porch.position.set(-p.w * 0.14, 2.78, -p.d * 0.5 - 0.78);
       bGrp.add(porch);
       for (const px of [-p.w * 0.36, p.w * 0.08]) {
         const pCol = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.7, 0.18), stuccoCreamMat);
@@ -2082,10 +2082,9 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       setback.position.y = p.h + 2.8;
       bGrp.add(setback);
 
-      const spireCap = new THREE.Mesh(new THREE.ConeGeometry(1.0, 3.2, 4), roofSlateMat);
-      spireCap.rotation.y = Math.PI / 4;
-      spireCap.scale.set(p.w * 0.48, 1, p.d * 0.48);
-      spireCap.position.y = p.h + 7.1;
+      const spireCap = new THREE.Mesh(unitHipRoofGeo, roofSlateMat);
+      spireCap.scale.set(p.w * 0.68, 3.2, p.d * 0.68);
+      spireCap.position.y = p.h + 7.2;
       bGrp.add(spireCap);
 
       if (p.h >= 44) {

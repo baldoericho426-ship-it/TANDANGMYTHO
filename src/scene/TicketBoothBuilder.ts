@@ -415,10 +415,11 @@ export function buildTicketBoothPlaza(
     kg.add(cornice);
 
     // Sculpted 2-tier Hipped Royal-Maroon Bahay-na-Bato Pagoda Roof + Gold Roof Finial
-    const lowerRoof = new THREE.Mesh(new THREE.ConeGeometry(2.92, 0.92, 4), mats.marM);
-    lowerRoof.rotation.y = Math.PI / 4;
-    lowerRoof.scale.set(1.1, 1.0, 0.96);
-    lowerRoof.position.y = 3.92;
+    const lowerRoofGeo = new THREE.ConeGeometry(Math.SQRT1_2, 0.92, 4);
+    lowerRoofGeo.rotateY(Math.PI / 4);
+    const lowerRoof = new THREE.Mesh(lowerRoofGeo, mats.marM);
+    lowerRoof.scale.set(4.12, 1.0, 3.62);
+    lowerRoof.position.y = 3.46 + 0.46;
     lowerRoof.castShadow = true;
     kg.add(lowerRoof);
 
@@ -426,12 +427,14 @@ export function buildTicketBoothPlaza(
     roofCollar.position.y = 4.38;
     kg.add(roofCollar);
 
-    const upperRoof = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.62, 4), mats.marM);
-    upperRoof.rotation.y = Math.PI / 4;
-    upperRoof.position.y = 4.72;
+    const upperRoofGeo = new THREE.ConeGeometry(Math.SQRT1_2, 0.62, 4);
+    upperRoofGeo.rotateY(Math.PI / 4);
+    const upperRoof = new THREE.Mesh(upperRoofGeo, mats.marM);
+    upperRoof.scale.set(1.68, 1.0, 1.48);
+    upperRoof.position.y = 4.44 + 0.31;
     kg.add(upperRoof);
 
-    mats.addRoofFinial(kg, 0, 5.02, 0, 0.78);
+    mats.addRoofFinial(kg, 0, 5.05, 0, 0.78);
 
     // Illuminated Overhead "TAKILYA · TICKETS" Signboard facing South approaching crowd
     const signTex = createKioskSignTexture(kIdx === 0 ? 'WINDOW 1' : 'WINDOW 2');

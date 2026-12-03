@@ -34,11 +34,20 @@ import {
 } from './texturesAndShaders';
 import { BakunawaEnhancementRuntime, buildBakunawaEnhancements } from './BakunawaBuilder';
 import {
+  buildCarouselBabyBakunawa,
+  buildCarouselIbongAdarna,
+  buildCarouselSarimanok,
+  buildCarouselTikbalang,
+  CarouselMountRecord,
+  resetCarouselMenagerieCaches,
+} from './CarouselMenagerieBuilder';
+import {
   buildDiwataRapids,
   DiwataRapidsRuntime,
   sampleDiwataCorridor,
 } from './DiwataRapidsBuilder';
 import { buildFeastHallFood, FeastHallFoodRuntime } from './FeastHallFoodBuilder';
+import { buildGintongSusiTower } from './GintongSusiBuilder';
 import {
   attachSarimanokHeadAndTalons,
   buildSarimanokTail,
@@ -116,6 +125,12 @@ import {
   buildParkGatesAndParking,
   ParkGatesParkingRuntime,
 } from './ParkGatesParkingBuilder';
+import {
+  buildSolarGenerators,
+  resetSolarGeneratorCaches,
+  SOLAR_EXCLUSIONS,
+  SolarGeneratorRuntime,
+} from './SolarGeneratorBuilder';
 import {
   type BuildStageProgress,
   createResilientWebGLRenderer,
@@ -252,6 +267,7 @@ export class TandangMythosEngine {
   private fauna: ParkFaunaRuntime | null = null;
   private suburbanHorizon: SuburbanHorizonRuntime | null = null;
   private gatesParking: ParkGatesParkingRuntime | null = null;
+  private solarGrid: SolarGeneratorRuntime | null = null;
   private ridePassengers: RidePassengersSystem | null = null;
   private collisionWorld!: ParkCollisionWorld;
   private ridePhysics!: RidePhysicsSystem;
@@ -361,7 +377,13 @@ export class TandangMythosEngine {
   };
   private tower!: {
     gond: THREE.Group;
+    innerCarriage: THREE.Group;
+    catchCar: THREE.Group;
+    cables: THREE.Mesh[];
+    sheaves: THREE.Mesh[];
     beacons: THREE.Sprite[];
+    sheaveY: number;
+    catchCarOffset: number;
     h: number;
     v: number;
     lbl: string;
@@ -373,7 +395,7 @@ export class TandangMythosEngine {
   };
   private carousel!: {
     tt: THREE.Group;
-    riders: { m: THREE.Group; by: number; ph: number }[];
+    riders: CarouselMountRecord[];
   };
 
   private fpsN = 0;
@@ -1655,6 +1677,7 @@ export class TandangMythosEngine {
       maxAniso: this.maxAniso,
       addDetail: (parent, obj) => this.addDetail(parent, obj),
       registerBumpMat: (mat, scale) => this.regBump(mat, scale),
+      windUniforms: this.windWeather.uniforms,
     });
     this.scene.add(this.feastHall.group);
 
@@ -1695,6 +1718,14 @@ export class TandangMythosEngine {
     this.sunriseSolarRing = this.sunriseHub.sunriseSolarRing;
     this.scene.add(this.sunriseHub.group);
 
+    // Helper: creates a 4-sided hipped roof geometry whose base is an exact 1x1 axis-aligned square
+    // (pre-rotated by PI/4 BEFORE scaling so non-uniform X/Z scales never twist roofs diagonally!)
+    const makeHipRoofGeo = (height: number) => {
+      const geo = new THREE.ConeGeometry(Math.SQRT1_2, height, 4);
+      geo.rotateY(Math.PI / 4);
+      return geo;
+    };
+
     // 4. Tindahan ng Agimat, Klinika ng Babaylan, 3 Restrooms & South Exit Gate (Bahay-na-Bato Pavilions)
     const mkShop = (
       x: number,
@@ -1703,8 +1734,7 @@ export class TandangMythosEngine {
       label: string,
       badge: 'cross' | 'wc' | null,
       w = 6.2,
-      d = 4.4,
-      awning = false
+      d = 4.4
     ) => {
       const g = new THREE.Group();
       g.position.set(x, 0, z);
@@ -1810,56 +1840,16 @@ export class TandangMythosEngine {
       soffit.receiveShadow = true;
       g.add(soffit);
       const roofH = isCompact ? 1.85 : 2.25;
-      const r = new THREE.Mesh(new THREE.ConeGeometry(w * 0.88, roofH, 4), rfM);
-      r.rotation.y = Math.PI / 4;
-      r.scale.set(1.18, 1, (d / w) * 1.26);
-      r.position.y = 3.68 + roofH * 0.5;
+      const r = new THREE.Mesh(makeHipRoofGeo(roofH), rfM);
+      r.scale.set(w + 1.24, 1, d + 1.24);
+      r.position.y = 3.72 + roofH * 0.5;
       r.castShadow = true;
       r.receiveShadow = true;
       g.add(r);
       const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.45, w * 0.28), 0.14, 0.2), gdM);
-      ridgeCap.position.y = 3.66 + roofH;
+      ridgeCap.position.y = 3.7 + roofH;
       g.add(ridgeCap);
-      addRoofFinial(g, 0, 3.68 + roofH - 0.02, 0, isCompact ? 0.72 : 0.92);
-
-      if (awning) {
-        const awMat = this.regBump(
-          new THREE.MeshStandardMaterial({
-            map: this.tex.stripes(),
-            bumpMap: this.tex.stripesBump(),
-            roughness: 0.62,
-          }),
-          0.05
-        );
-        const aw = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.14, 1.45), awMat);
-        aw.position.set(0, 2.98, d * 0.5 + 0.56);
-        aw.rotation.x = 0.34;
-        g.add(aw);
-        const awRim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.08, 0.08), gdM);
-        awRim.position.set(0, 2.74, d * 0.5 + 1.24);
-        g.add(awRim);
-        for (const sx of [-w * 0.38, 0, w * 0.38]) {
-          const strut = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.15), timberM);
-          strut.position.set(sx, 2.66, d * 0.5 + 0.52);
-          strut.rotation.x = -0.32;
-          g.add(strut);
-        }
-      } else if (badge === 'cross') {
-        // Sculpted Royal Maroon & Gold entrance porch hood over Klinika & Info Hub
-        const hood = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.16, 0.92), marM);
-        hood.position.set(0, 3.04, d * 0.5 + 0.42);
-        hood.rotation.x = 0.22;
-        g.add(hood);
-        const hoodTrim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.07, 0.08), gdM);
-        hoodTrim.position.set(0, 2.94, d * 0.5 + 0.86);
-        g.add(hoodTrim);
-        for (const sx of [-w * 0.3, w * 0.3]) {
-          const hBrk = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.48, 0.12), timberM);
-          hBrk.position.set(sx, 2.8, d * 0.5 + 0.28);
-          hBrk.rotation.x = -0.58;
-          g.add(hBrk);
-        }
-      }
+      addRoofFinial(g, 0, 3.72 + roofH - 0.02, 0, isCompact ? 0.72 : 0.92);
 
       // Pierced calado transom fretwork, stepped plinth corner quoins & hanging craft emblem (Eco LOD)
       const shopDetail = new THREE.Group();
@@ -1921,15 +1911,15 @@ export class TandangMythosEngine {
     };
 
     // Rotated to face their cobblestone forecourts & dedicated restroom spurs cleanly
-    mkShop(-28, 33, 1.07, 'TINDAHAN NG AGIMAT', null, 6.6, 4.6, true);
-    mkShop(28, 33, -1.07, 'KLINIKA & INFO HUB', 'cross', 5.8, 4.4, false);
+    mkShop(-28, 33, 1.07, 'TINDAHAN NG AGIMAT', null, 6.6, 4.6);
+    mkShop(28, 33, -1.07, 'KLINIKA & INFO HUB', 'cross', 5.8, 4.4);
     (
       [
         [17.2, 3.4, -1.77], // Central Plaza WC facing west-southwest onto Central Plaza spur
         [-18.2, 2.2, Math.PI], // Left Wing WC facing north onto Bakunawa spoke spur
         [36.6, 20.5, -2.12], // Right Wing WC facing northwest onto Carousel Plaza spur
       ] as [number, number, number][]
-    ).forEach(([x, z, ry]) => mkShop(x, z, ry, 'RESTROOMS', 'wc', 3.6, 2.8, false));
+    ).forEach(([x, z, ry]) => mkShop(x, z, ry, 'RESTROOMS', 'wc', 3.6, 2.8));
 
     // South Exit Gate — Heritage Stone Pillars, Knee-Brackets & Tiled Canopy Crest
     const ex = new THREE.Group();
@@ -1957,13 +1947,13 @@ export class TandangMythosEngine {
     const exCornice = new THREE.Mesh(new THREE.BoxGeometry(5.36, 0.14, 0.92), gdM);
     exCornice.position.y = 4.38;
     ex.add(exCornice);
-    const exCanopy = new THREE.Mesh(new THREE.ConeGeometry(3.4, 0.92, 4), rfM);
-    exCanopy.rotation.y = Math.PI / 4;
-    exCanopy.scale.set(1.24, 1, 0.36);
-    exCanopy.position.y = 4.86;
+    const exCanopy = new THREE.Mesh(makeHipRoofGeo(0.72), rfM);
+    exCanopy.scale.set(5.55, 1, 1.24);
+    exCanopy.position.y = 4.45 + 0.36;
     ex.add(exCanopy);
-    addRoofFinial(ex, -1.65, 4.46, 0, 0.62);
-    addRoofFinial(ex, 1.65, 4.46, 0, 0.62);
+    addRoofFinial(ex, 0, 5.15, 0, 0.68);
+    addRoofFinial(ex, -2.1, 4.46, 0, 0.56);
+    addRoofFinial(ex, 2.1, 4.46, 0, 0.56);
 
     const exT = this.tex.sign('SOUTH EXIT GATE', '#2D0711', '#FFD275');
     const exSignMat = new THREE.MeshStandardMaterial({
@@ -2107,13 +2097,12 @@ export class TandangMythosEngine {
     const bakFascia = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.14, 6.2), gdM);
     bakFascia.position.set(0, 4.18, 0.08);
     bakSt.add(bakFascia);
-    const bakRoof = new THREE.Mesh(new THREE.ConeGeometry(4.75, 2.15, 4), rfM);
-    bakRoof.rotation.y = Math.PI / 4;
-    bakRoof.scale.set(1.06, 1, 1.02);
-    bakRoof.position.set(0, 5.26, 0.08);
+    const bakRoof = new THREE.Mesh(makeHipRoofGeo(2.15), rfM);
+    bakRoof.scale.set(6.58, 1, 6.48);
+    bakRoof.position.set(0, 4.25 + 1.075, 0.08);
     bakRoof.castShadow = true;
     bakSt.add(bakRoof);
-    addRoofFinial(bakSt, 0, 6.3, 0.08, 0.92);
+    addRoofFinial(bakSt, 0, 6.38, 0.08, 0.92);
     // Interior loading steps rising gently toward coaster track
     for (let st = 0; st < 6; st++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.34, 0.62), deckM);
@@ -2188,12 +2177,12 @@ export class TandangMythosEngine {
     const sarFascia = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.14, 6.0), gdM);
     sarFascia.position.set(0, 4.62, 0.1);
     sarSt.add(sarFascia);
-    const sarRoof = new THREE.Mesh(new THREE.ConeGeometry(4.55, 2.0, 4), rfM);
-    sarRoof.rotation.y = Math.PI / 4;
-    sarRoof.position.set(0, 5.65, 0.1);
+    const sarRoof = new THREE.Mesh(makeHipRoofGeo(2.0), rfM);
+    sarRoof.scale.set(6.3, 1, 6.3);
+    sarRoof.position.set(0, 4.69 + 1.0, 0.1);
     sarRoof.castShadow = true;
     sarSt.add(sarRoof);
-    addRoofFinial(sarSt, 0, 6.6, 0.1, 0.9);
+    addRoofFinial(sarSt, 0, 6.66, 0.1, 0.9);
     // Ascending sky-stairs up to elevated boarding platform beneath monorail
     for (let st = 0; st < 8; st++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 0.56), deckM);
@@ -2252,7 +2241,7 @@ export class TandangMythosEngine {
     const twSign = mkSignPlate('GINTONG SUSI', '#2D0711', '#FFD275', 3.7, 0.64);
     twSign.position.set(0, 4.05, 0.36);
     twArch.add(twSign);
-    // Miniature Golden Key Crest crowning the Drop Tower boarding arch
+    // Miniature Golden Key Crest grounded with brass brackets atop the Drop Tower boarding arch
     const miniBow = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.07, 6, 12), gdM);
     miniBow.position.set(-0.95, 4.92, 0);
     twArch.add(miniBow);
@@ -2263,6 +2252,11 @@ export class TandangMythosEngine {
     const miniTooth = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.14), gdM);
     miniTooth.position.set(0.95, 4.69, 0);
     twArch.add(miniTooth);
+    for (const bx of [-0.55, 0.42]) {
+      const miniPost = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.42, 6), gdM);
+      miniPost.position.set(bx, 4.7, 0);
+      twArch.add(miniPost);
+    }
     addStationTrussAndStanchions(twArch, 1.95, 3.85, 0, false);
     this.glow(twArch, 0, 4.78, 0.25, 4.6, this.gGold);
     this.scene.add(twArch);
@@ -2291,12 +2285,11 @@ export class TandangMythosEngine {
     const diwBeam = new THREE.Mesh(new THREE.BoxGeometry(4.55, 0.72, 0.54), marM);
     diwBeam.position.set(0, 3.85, 0);
     diwDock.add(diwBeam);
-    const diwCanopy = new THREE.Mesh(new THREE.ConeGeometry(3.2, 0.85, 4), rfM);
-    diwCanopy.rotation.y = Math.PI / 4;
-    diwCanopy.scale.set(1.22, 1, 0.34);
-    diwCanopy.position.set(0, 4.62, 0);
+    const diwCanopy = new THREE.Mesh(makeHipRoofGeo(0.68), rfM);
+    diwCanopy.scale.set(4.85, 1, 0.98);
+    diwCanopy.position.set(0, 4.21 + 0.34, 0);
     diwDock.add(diwCanopy);
-    addRoofFinial(diwDock, 0, 5.02, 0, 0.65);
+    addRoofFinial(diwDock, 0, 4.88, 0, 0.65);
     const diwSign = mkSignPlate('DIWATA RAPIDS', '#0D3540', '#C2FCFF', 3.7, 0.62);
     diwSign.position.set(0, 3.85, 0.29);
     diwDock.add(diwSign);
@@ -3963,18 +3956,7 @@ export class TandangMythosEngine {
     this.scene.add(sg);
     this.sarimanok = { curve: sCurve, list: sCarriages, p: 0.08 };
 
-    /* --- RIDE 3: TORE NG GINTONG SUSI (Top-Right Wing) --- */
-    const tw = new THREE.Group();
-    tw.position.set(16, 0, -34);
-    const tSt = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.adobePlinth(),
-        bumpMap: this.tex.adobePlinthBump(),
-        color: 0x6a2c3a,
-        roughness: 0.68,
-      }),
-      0.075
-    );
+    /* --- RIDE 3: TORE NG GINTONG SUSI (Top-Right Wing — 38m Tubular Steel Gyro-Drop Tower) --- */
     const bGd = this.regBump(
       new THREE.MeshStandardMaterial({
         map: rideGold,
@@ -3987,270 +3969,32 @@ export class TandangMythosEngine {
       }),
       0.035
     );
-    const fT = this.tex.filigree();
-    const shM = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: fT,
-        emissiveMap: fT,
-        bumpMap: this.tex.filigreeBump(),
-        emissive: 0xffcc66,
-        emissiveIntensity: 0.92,
-        metalness: 0.5,
-        roughness: 0.42,
-      }),
-      0.065
-    );
-
-    const tb = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.2, 2.2, 8), tSt);
-    tb.position.y = 1.1;
-    tb.castShadow = true;
-    tw.add(tb);
-
-    // 8 Octagonal stone buttress piers anchoring the Drop Tower base
-    for (let bi = 0; bi < 8; bi++) {
-      const a = (bi / 8) * Math.PI * 2;
-      const butt = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.6, 1.35), tSt);
-      butt.position.set(Math.cos(a) * 4.55, 1.25, Math.sin(a) * 4.55);
-      butt.rotation.y = -a + Math.PI / 2;
-      butt.rotation.x = 0.16;
-      tw.add(butt);
-      const bCap = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.18, 1.4), bGd);
-      bCap.position.set(Math.cos(a) * 4.42, 2.52, Math.sin(a) * 4.42);
-      bCap.rotation.y = -a + Math.PI / 2;
-      tw.add(bCap);
-    }
-
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.2, 32.5, 3.2), shM);
-    shaft.position.y = 18.4;
-    shaft.castShadow = true;
-    tw.add(shaft);
-
-    for (const sx of [-1.66, 1.66]) {
-      for (const sz of [-1.66, 1.66]) {
-        const rb = new THREE.Mesh(new THREE.BoxGeometry(0.26, 33, 0.26), bGd);
-        rb.position.set(sx, 18.4, sz);
-        tw.add(rb);
-      }
-    }
-
-    // Vertical twin guide-track rails along all 4 shaft faces + railed observation deck balconies (Eco LOD)
-    const twDetail = new THREE.Group();
-    const guideRailM = new THREE.MeshStandardMaterial({
-      color: 0xd9e1e8,
-      metalness: 0.85,
-      roughness: 0.26,
+    const towerBuilt = buildGintongSusiTower({
+      scene: this.scene,
+      tex: this.tex,
+      rideGold,
+      rideGoldBump,
+      sMar,
+      regBump: (mat, base) => this.regBump(mat, base),
+      addDetail: (parent, obj) => this.addDetail(parent, obj),
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gCyan: this.gCyan,
+      gWht: this.gWht,
     });
-    for (const side of [-1, 1]) {
-      for (const off of [-0.52, 0.52]) {
-        const gZ = new THREE.Mesh(new THREE.BoxGeometry(0.11, 31.8, 0.14), guideRailM);
-        gZ.position.set(off, 18.4, side * 1.64);
-        twDetail.add(gZ);
-        const gX = new THREE.Mesh(new THREE.BoxGeometry(0.14, 31.8, 0.11), guideRailM);
-        gX.position.set(side * 1.64, 18.4, off);
-        twDetail.add(gX);
-      }
-    }
-
-    // Sleek vertical copper eddy-current magnetic brake fins tucked flush inside the lower drop zone (y = 4.6..12.4m)
-    const finMat = new THREE.MeshStandardMaterial({
-      color: 0xd97d3a,
-      emissive: 0x6e320c,
-      emissiveIntensity: 0.45,
-      metalness: 0.82,
-      roughness: 0.28,
-    });
-    for (const side of [-1, 1]) {
-      const fZ = new THREE.Mesh(new THREE.BoxGeometry(0.09, 7.8, 0.24), finMat);
-      fZ.position.set(0, 8.5, side * 1.72);
-      twDetail.add(fZ);
-      const fX = new THREE.Mesh(new THREE.BoxGeometry(0.24, 7.8, 0.09), finMat);
-      fX.position.set(side * 1.72, 8.5, 0);
-      twDetail.add(fX);
-    }
-
-    // Flush mid-shaft ornamental molding at y = 19.5m (strictly inside gondola inner bore 2.74m — zero balcony clipping!)
-    const midTrim = new THREE.Mesh(new THREE.BoxGeometry(3.36, 0.72, 3.36), tSt);
-    midTrim.position.y = 19.5;
-    tw.add(midTrim);
-    const midGoldBand = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.22, 3.46), bGd);
-    midGoldBand.position.y = 19.5;
-    tw.add(midGoldBand);
-
-    // Lower hydraulic catch-car bumper deck collar cleanly beneath gondola bottom (y = 3.52m < yL = 4.4m)
-    const catchDeck = new THREE.Mesh(new THREE.CylinderGeometry(3.65, 4.1, 0.44, 16), tSt);
-    catchDeck.position.y = 3.48;
-    tw.add(catchDeck);
-    const catchTrim = new THREE.Mesh(new THREE.TorusGeometry(3.68, 0.1, 6, 20), bGd);
-    catchTrim.rotation.x = Math.PI / 2;
-    catchTrim.position.y = 3.7;
-    tw.add(catchTrim);
-
-    // Grand Summit Observation Deck Balcony mounted exclusively at y = 35.2m (cleanly ABOVE gondola summit stop yH = 32.8m)
-    const crownY = 35.2;
-    const crownW = 4.9;
-    const crownBase = new THREE.Mesh(new THREE.BoxGeometry(crownW, 1.1, crownW), tSt);
-    crownBase.position.y = crownY;
-    tw.add(crownBase);
-    const crownTop = new THREE.Mesh(new THREE.BoxGeometry(crownW + 0.42, 0.32, crownW + 0.42), bGd);
-    crownTop.position.y = crownY + 0.58;
-    tw.add(crownTop);
-
-    const half = (crownW + 0.26) * 0.5;
-    for (const sx of [-half, half]) {
-      for (const sz of [-half, half]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.86, 6), bGd);
-        post.position.set(sx, crownY + 1.14, sz);
-        twDetail.add(post);
-        const fin = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bGd);
-        fin.position.set(sx, crownY + 1.66, sz);
-        twDetail.add(fin);
-      }
-    }
-    for (const side of [-1, 1]) {
-      const rX = new THREE.Mesh(new THREE.BoxGeometry(crownW + 0.32, 0.08, 0.08), bGd);
-      rX.position.set(0, crownY + 1.48, side * half);
-      twDetail.add(rX);
-      const rZ = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, crownW + 0.32), bGd);
-      rZ.position.set(side * half, crownY + 1.48, 0);
-      twDetail.add(rZ);
-    }
-    this.addDetail(tw, twDetail);
-
-    // Monumental Octagonal Stone & Gold Support Pillar + Saddle Cradle grounding the Gintong Susi Key onto the Summit Deck
-    const keyPillar = new THREE.Group();
-    // Stepped octagonal base plinth anchored flush into crownTop (y = 35.94)
-    const kpPlinth = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.56, 0.42, 8), tSt);
-    kpPlinth.position.y = 36.11;
-    kpPlinth.castShadow = true;
-    keyPillar.add(kpPlinth);
-    const kpGoldStep = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.46, 0.12, 8), bGd);
-    kpGoldStep.position.y = 36.34;
-    keyPillar.add(kpGoldStep);
-    const kpMaroonCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 1.18, 0.34, 8), sMar);
-    kpMaroonCollar.position.y = 36.52;
-    keyPillar.add(kpMaroonCollar);
-
-    // Fluted octagonal main column rising cleanly to the underside of the Golden Key shaft (y = 38.24)
-    const kpColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, 1.56, 8), tSt);
-    kpColumn.position.y = 37.38;
-    kpColumn.castShadow = true;
-    keyPillar.add(kpColumn);
-    for (let fi = 0; fi < 4; fi++) {
-      const fa = (fi / 4) * Math.PI * 2;
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.52, 0.16), bGd);
-      rib.position.set(Math.cos(fa) * 0.68, 37.38, Math.sin(fa) * 0.68);
-      keyPillar.add(rib);
-    }
-    const kpCapital = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.64, 0.3, 8), bGd);
-    kpCapital.position.y = 38.12;
-    keyPillar.add(kpCapital);
-
-    // Sculpted Royal Maroon & Gold Saddle Cradle + Twin Clamping Rings locking the Golden Key barrel
-    const kpCradle = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.52, 0.96), sMar);
-    kpCradle.position.y = 38.32;
-    kpCradle.castShadow = true;
-    keyPillar.add(kpCradle);
-    const kpCradleTrim = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.2, 1.06), bGd);
-    kpCradleTrim.position.y = 38.16;
-    keyPillar.add(kpCradleTrim);
-    for (const cx of [-0.54, 0.54]) {
-      const clampRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.085, 8, 18), bGd);
-      clampRing.rotation.y = Math.PI / 2;
-      clampRing.position.set(cx, 38.6, 0);
-      keyPillar.add(clampRing);
-    }
-
-    // Twin Angled Golden Cantilever Struts bracing the horizontal key shaft outward toward the bow & teeth
-    for (const side of [-1, 1]) {
-      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.78, 8), bGd);
-      strut.position.set(side * 1.12, 37.76, 0);
-      strut.rotation.z = -side * 0.84;
-      strut.castShadow = true;
-      keyPillar.add(strut);
-      const outerCollar = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.07, 6, 16), bGd);
-      outerCollar.rotation.y = Math.PI / 2;
-      outerCollar.position.set(side * 1.78, 38.6, 0);
-      keyPillar.add(outerCollar);
-    }
-    tw.add(keyPillar);
-
-    // Massive Glowing Horizontal 3D Golden Key Pinnacle
-    const key = new THREE.Group();
-    key.position.set(0.3, 38.6, 0);
-    const bow = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.3, 8, 18), bGd);
-    bow.position.x = -4.1;
-    key.add(bow);
-    // Ornate 8-spoke golden rosette filigree inside the Golden Key bow
-    const bowDetail = new THREE.Group();
-    bowDetail.position.x = -4.1;
-    const bowInner = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.1, 6, 14), bGd);
-    bowDetail.add(bowInner);
-    for (let si = 0; si < 8; si++) {
-      const sa = (si / 8) * Math.PI * 2;
-      const spk = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.38, 0.14), bGd);
-      spk.position.set(Math.cos(sa) * 0.72, Math.sin(sa) * 0.72, 0);
-      spk.rotation.z = sa + Math.PI / 2;
-      bowDetail.add(spk);
-    }
-    this.addDetail(key, bowDetail);
-
-    const ksh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 8.2, 8), bGd);
-    ksh.rotation.z = Math.PI / 2;
-    ksh.position.x = 1.1;
-    key.add(ksh);
-    const kt1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.2, 0.5), bGd);
-    kt1.position.set(4.5, -1.15, 0);
-    key.add(kt1);
-    const kt2 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.6, 0.5), bGd);
-    kt2.position.set(3.55, -0.85, 0);
-    key.add(kt2);
-    const tBeacons = [
-      this.glow(key, -4.1, 0, 0.6, 11),
-      this.glow(key, 0.4, 0, 0.6, 9),
-      this.glow(key, 4.3, -0.4, 0.6, 8.5),
-    ];
-    tw.add(key);
-
-    const tl = new THREE.PointLight(0xffd275, 21.5, 40, 0.55);
-    tl.position.set(0, 37.5, 3.5);
-    tw.add(tl);
-
-    // Circular Drop Gondola sized with a generous 2.74m clear inner bore so it spins cleanly around the 2.53m shaft corners
-    const gond = new THREE.Group();
-    gond.position.y = 4.4;
-    const gr = new THREE.Mesh(new THREE.TorusGeometry(3.08, 0.34, 8, 24), sMar);
-    gr.rotation.x = Math.PI / 2;
-    gond.add(gr);
-    const gInnerRing = new THREE.Mesh(new THREE.TorusGeometry(2.74, 0.08, 6, 24), bGd);
-    gInnerRing.rotation.x = Math.PI / 2;
-    gond.add(gInnerRing);
-    const gt = new THREE.Mesh(new THREE.TorusGeometry(3.46, 0.13, 6, 24), bGd);
-    gt.rotation.x = Math.PI / 2;
-    gond.add(gt);
-    // 12 Sculpted radial passenger seats & overhead restraint harnesses on the drop gondola
-    const gondSeats = new THREE.Group();
-    for (let si = 0; si < 12; si++) {
-      const sa = (si / 12) * Math.PI * 2;
-      const seat = new THREE.Group();
-      seat.position.set(Math.cos(sa) * 3.32, -0.08, Math.sin(sa) * 3.32);
-      seat.rotation.y = -sa + Math.PI / 2;
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.78, 0.14), sMar);
-      back.position.set(0, 0.24, -0.14);
-      seat.add(back);
-      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.46), sMar);
-      cushion.position.set(0, -0.12, 0.08);
-      seat.add(cushion);
-      const bar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 5, 10, Math.PI), bGd);
-      bar.position.set(0, 0.46, 0.04);
-      bar.rotation.x = 0.55;
-      seat.add(bar);
-      gondSeats.add(seat);
-    }
-    this.addDetail(gond, gondSeats);
-    this.glow(gond, 0, 0, 0, 9.2);
-    tw.add(gond);
-    this.scene.add(tw);
-    this.tower = { gond, beacons: tBeacons, h: 4.4, v: 0, lbl: 'ASCENDING' };
+    this.tower = {
+      gond: towerBuilt.gond,
+      innerCarriage: towerBuilt.innerCarriage,
+      catchCar: towerBuilt.catchCar,
+      cables: towerBuilt.cables,
+      sheaves: towerBuilt.sheaves,
+      beacons: towerBuilt.beacons,
+      sheaveY: towerBuilt.sheaveY,
+      catchCarOffset: towerBuilt.catchCarOffset,
+      h: 4.4,
+      v: 0,
+      lbl: 'ASCENDING',
+    };
 
     /* --- RIDE 4: AGOS NG DIWATA AT SAMPAGUITA (Sculpted Mossy Canyon, Shrine Arch, Grottoes, Bamboo Bridge & Rafts) --- */
     this.diwataRuntime = buildDiwataRapids({
@@ -4401,19 +4145,121 @@ export class TandangMythosEngine {
       0.045
     );
     tt.add(new THREE.Mesh(new THREE.CylinderGeometry(6.35, 6.35, 0.14, 24), deckWoodM));
-    const riders: { m: THREE.Group; by: number; ph: number }[] = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
+    const riders: CarouselMountRecord[] = [];
+    const menagerieSlots: {
+      creatureId: CarouselMountRecord['creatureId'];
+      kind: CarouselMountRecord['kind'];
+      build: () => THREE.Group;
+      saddleX: number;
+      saddleY: number;
+      saddleZ: number;
+      riderScale: number;
+    }[] = [
+      {
+        // Slot 0 (0°): Kambal na Tandang #1 — Lead Hero & Ride POV mount
+        creatureId: 'tandang',
+        kind: 'creature',
+        build: () => makeRooster(0.76, true),
+        saddleX: -0.08,
+        saddleY: 2.04,
+        saddleZ: 0,
+        riderScale: 0.92 / 0.76,
+      },
+      {
+        // Slot 1 (45°): Noble Tikbalang Steed
+        creatureId: 'tikbalang',
+        kind: 'creature',
+        build: () => buildCarouselTikbalang(),
+        saddleX: -0.08,
+        saddleY: 1.54,
+        saddleZ: 0,
+        riderScale: 0.92,
+      },
+      {
+        // Slot 2 (90°): Royal Kalesa Carriage #1 (2-seat family & senior bench)
+        creatureId: 'carriage',
+        kind: 'carriage',
+        build: () => makeCarriage(),
+        saddleX: 0,
+        saddleY: 0.78,
+        saddleZ: -0.14,
+        riderScale: 0.9,
+      },
+      {
+        // Slot 3 (135°): Carved Baby Bakunawa Dragon
+        creatureId: 'bakunawa',
+        kind: 'creature',
+        build: () => buildCarouselBabyBakunawa(),
+        saddleX: -0.06,
+        saddleY: 1.5,
+        saddleZ: 0,
+        riderScale: 0.92,
+      },
+      {
+        // Slot 4 (180°): Kambal na Tandang #2 — Mirror Twin
+        creatureId: 'tandang',
+        kind: 'creature',
+        build: () => makeRooster(0.76, true),
+        saddleX: -0.08,
+        saddleY: 2.04,
+        saddleZ: 0,
+        riderScale: 0.92 / 0.76,
+      },
+      {
+        // Slot 5 (225°): Jeweled Sarimanok Bird
+        creatureId: 'sarimanok',
+        kind: 'creature',
+        build: () => buildCarouselSarimanok(),
+        saddleX: -0.08,
+        saddleY: 1.54,
+        saddleZ: 0,
+        riderScale: 0.92,
+      },
+      {
+        // Slot 6 (270°): Royal Kalesa Carriage #2 (2-seat family & senior bench)
+        creatureId: 'carriage',
+        kind: 'carriage',
+        build: () => makeCarriage(),
+        saddleX: 0,
+        saddleY: 0.78,
+        saddleZ: -0.14,
+        riderScale: 0.9,
+      },
+      {
+        // Slot 7 (315°): Radiant Ibong Adarna Bird
+        creatureId: 'adarna',
+        kind: 'creature',
+        build: () => buildCarouselIbongAdarna(),
+        saddleX: -0.08,
+        saddleY: 1.52,
+        saddleZ: 0,
+        riderScale: 0.92,
+      },
+    ];
+
+    for (let i = 0; i < menagerieSlots.length; i++) {
+      const slot = menagerieSlots[i];
+      const a = (i / menagerieSlots.length) * Math.PI * 2;
       const rx = Math.cos(a) * 4.6;
       const rz = Math.sin(a) * 4.6;
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5.1, 6), bGd);
       p.position.set(rx, 2.55, rz);
       tt.add(p);
-      const obj = i % 2 === 0 ? makeRooster(0.76, true) : makeCarriage();
-      obj.rotation.y = i % 2 === 0 ? -a + Math.PI / 2 : -a;
+      const obj = slot.build();
+      obj.rotation.y = slot.kind === 'creature' ? -a + Math.PI / 2 : -a;
       obj.position.set(rx, 0.72, rz);
       tt.add(obj);
-      riders.push({ m: obj, by: 0.72, ph: i * (Math.PI / 2) });
+      riders.push({
+        m: obj,
+        by: 0.72,
+        ph: i * (Math.PI / 2),
+        kind: slot.kind,
+        creatureId: slot.creatureId,
+        saddleX: slot.saddleX,
+        saddleY: slot.saddleY,
+        saddleZ: slot.saddleZ,
+        riderScale: slot.riderScale,
+      });
     }
     cg.add(tt);
     this.scene.add(cg);
@@ -4452,9 +4298,13 @@ export class TandangMythosEngine {
       fairy: boolean;
     }[] = [];
 
-    // Central Plaza 16-lamp heritage crown
-    const plazaRing: THREE.Vector3[] = [];
+    // Central Plaza heritage crown (omits i = 4 at (0, 14.9) so the Main Entrance Avenue into Dap-ay Feast Hall stays open)
+    const plazaRing: (THREE.Vector3 | null)[] = [];
     for (let i = 0; i < 16; i++) {
+      if (i === 4) {
+        plazaRing.push(null);
+        continue;
+      }
       const a = (i / 16) * Math.PI * 2;
       const lx = Math.cos(a) * 14.9;
       const lz = Math.sin(a) * 14.9;
@@ -4462,9 +4312,12 @@ export class TandangMythosEngine {
       lamps.push({ x: lx, z: lz, isQueue: false, halo: true });
     }
     for (let i = 0; i < 16; i++) {
+      const a = plazaRing[i];
+      const b = plazaRing[(i + 1) % 16];
+      if (!a || !b) continue;
       pairs.push({
-        a: plazaRing[i],
-        b: plazaRing[(i + 1) % 16],
+        a,
+        b,
         capizCount: 1,
         sag: 0.62,
         fairy: true,
@@ -4860,6 +4713,13 @@ export class TandangMythosEngine {
           return false;
         }
       }
+      // Keep Back-of-House Solar Microgrid & Emergency UPS arrays free of shading trees
+      for (let s = 0; s < SOLAR_EXCLUSIONS.length; s++) {
+        const [sx, sz, sr] = SOLAR_EXCLUSIONS[s];
+        if (Math.hypot(x - sx, z - sz) < sr) {
+          return false;
+        }
+      }
       // Keep every cobblestone spoke, queue lane & restroom spur clear of obstructing trees
       for (let s = 0; s < this.spokes.length; s++) {
         const [x1, z1, x2, z2, w] = this.spokes[s];
@@ -5059,6 +4919,18 @@ export class TandangMythosEngine {
       windUniforms: this.windWeather.uniforms,
       maxAniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
     });
+
+    // Backup Solar Power Microgrid, LiFePO4 BESS Compound, Lot A/B Solar Parking Canopies & West Thrill Zone UPS
+    this.solarGrid = buildSolarGenerators({
+      scene: this.scene,
+      collisionWorld: this.collisionWorld,
+      groundY: (x, z) => this.groundY(x, z),
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gCyan: this.gCyan,
+      gEmer: this.gEmer,
+      maxAniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    });
   }
 
   private markDynamicObjects() {
@@ -5066,6 +4938,10 @@ export class TandangMythosEngine {
     this.bakunawa.cars.forEach((c) => markDynamicSubtree(c));
     this.sarimanok.list.forEach((it) => markDynamicSubtree(it.mt));
     markDynamicSubtree(this.tower.gond);
+    markDynamicSubtree(this.tower.innerCarriage);
+    markDynamicSubtree(this.tower.catchCar);
+    this.tower.cables.forEach((c) => markDynamicSubtree(c));
+    this.tower.sheaves.forEach((s) => markDynamicSubtree(s));
     this.tower.beacons.forEach((b) => markDynamicSubtree(b));
     this.diwata.list.forEach((it) => markDynamicSubtree(it.m));
     this.diwataRuntime?.markDynamic();
@@ -5085,6 +4961,7 @@ export class TandangMythosEngine {
     markDynamicSubtree(this.lampBulbMesh);
     this.suburbanHorizon?.markDynamic();
     this.gatesParking?.markDynamic();
+    this.solarGrid?.markDynamic();
   }
 
   private setupSplinesAndPins() {
@@ -5920,15 +5797,18 @@ export class TandangMythosEngine {
         phys
       ) ?? null;
 
+    // Full-rate 60Hz updates for Twin Entrance Fountains, droplets, steam, sculptures, buntings & fireflies
+    this.infill?.update(t, dt, this.eco);
+
     // Staggered 30Hz ambient park life updates in Eco/High, or full 60Hz in Ultra 4K
     if (evenFrame || this.frameTick <= 2) {
-      this.infill?.update(t, ambientDt, this.eco);
       this.fauna?.update(t, ambientDt, this.eco, this.collisionWorld);
     }
     if (oddFrame || this.frameTick <= 2) {
       this.ticketBooth?.update(t, ambientDt);
       this.suburbanHorizon?.update(t, ambientDt, this.eco);
       this.gatesParking?.update(t, ambientDt, this.eco);
+      this.solarGrid?.update(t, ambientDt, this.eco);
     }
 
     // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments, Mascot Selfies & Solid-Body Separation
@@ -6236,6 +6116,8 @@ export class TandangMythosEngine {
     resetSunriseHubCaches();
     resetFeastHallCaches();
     resetSarimanokMascotCaches();
+    resetCarouselMenagerieCaches();
+    resetSolarGeneratorCaches();
 
     if (this.renderer) {
       if (this.onContextLostBound) {

@@ -320,8 +320,8 @@ export class CinematicLightingController {
       { pos: [0, 11.4, -24.0], rot: [0, 0, 0], scale: [4.8, 19.5, 4.8], color: 0xffe18c },
       { pos: [-3.4, 0.8, -19.5], rot: [-0.08, 0, -0.1], scale: [1.9, 9.5, 1.9], color: 0xffcf78 },
       { pos: [3.4, 0.8, -19.5], rot: [-0.08, 0, 0.1], scale: [1.9, 9.5, 1.9], color: 0xffcf78 },
-      // Tore ng Gintong Susi — soaring golden key sky-beacon
-      { pos: [19.8, 36.0, -25.2], rot: [0, 0, 0], scale: [5.4, 22.0, 5.4], color: 0xffe494 },
+      // Tore ng Gintong Susi — soaring vertical golden key spire sky-beacon
+      { pos: [16.0, 36.8, -34.0], rot: [0, 0, 0], scale: [4.8, 22.0, 4.8], color: 0xffe494 },
       // Dap-ay Feast Hall — soft warm claraboya cupola fiesta glow
       { pos: [0, 8.2, -2.5], rot: [0, 0, 0], scale: [4.4, 11.5, 4.4], color: 0xffc670 },
       // Bakunawa Coaster — crimson-amber volcanic rim shaft

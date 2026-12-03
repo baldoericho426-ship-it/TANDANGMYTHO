@@ -866,13 +866,11 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
     }
   }
   const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(platW + 0.65, 0.22, platL + 0.7), roofMat);
-  canopyRoof.position.set(platX + 0.1, platY + 3.3, platZ);
-  canopyRoof.rotation.z = -0.1;
+  canopyRoof.position.set(platX, platY + 3.3, platZ);
   canopyRoof.castShadow = true;
   platGroup.add(canopyRoof);
   const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(platW + 0.72, 0.1, platL + 0.76), brushedGoldM);
-  canopyTrim.position.set(platX + 0.1, platY + 3.16, platZ);
-  canopyTrim.rotation.z = -0.1;
+  canopyTrim.position.set(platX, platY + 3.16, platZ);
   platGroup.add(canopyTrim);
 
   // Sloped Heritage Timber Stairway descending East from Loading Platform toward Bakunawa Station Pavilion

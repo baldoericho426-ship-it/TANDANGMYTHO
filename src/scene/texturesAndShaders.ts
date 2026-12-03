@@ -1755,16 +1755,113 @@ export function createWaterfallShader(): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     depthWrite: false,
     uniforms: { uTime: { value: 0 } },
-    vertexShader:
-      'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float topLock = smoothstep(1.0, 0.84, uv.y);
+        float sideFade = smoothstep(0.0, 0.18, uv.x) * smoothstep(1.0, 0.82, uv.x);
+        float ripple =
+          sin(uv.y * 11.0 + uTime * 6.8 + uv.x * 7.0) * 0.045 +
+          cos(uv.y * 19.0 + uTime * 10.5 - uv.x * 11.0) * 0.022;
+        pos += normal * ripple * topLock * sideFade;
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
     fragmentShader: `
-      uniform float uTime; varying vec2 vUv;
-      void main(){
-        float st=sin(vUv.y*28.0+uTime*8.4+sin(vUv.x*22.0)*2.0)*0.5+0.5;
-        vec3 col=mix(vec3(0.20,0.92,1.0), vec3(0.94,1.0,1.0), st*0.7 + smoothstep(0.22,0.0,vUv.y)*0.5);
-        float edge=smoothstep(0.0,0.14,vUv.x)*smoothstep(1.0,0.86,vUv.x);
-        gl_FragColor=vec4(col, edge*(0.7+0.25*st));
-      }`,
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+
+      float wfHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float wfNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(wfHash(i), wfHash(i + vec2(1.0, 0.0)), u.x),
+          mix(wfHash(i + vec2(0.0, 1.0)), wfHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float wfFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int i = 0; i < 3; i++) {
+          v += a * wfNoise(p);
+          p = p * vec2(2.04, 1.92) + vec2(13.7, 7.3);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        // vUv.y = 1.0 at rock spout lip, 0.0 at plunge pool; +uTime scrolls features smoothly downward
+        float fall = 1.0 - vUv.y;
+        float yFlow = vUv.y * 1.55 - 0.22 * fall * fall;
+
+        // Subtle organic lateral domain warp so vertical chutes weave naturally
+        float warp = (wfNoise(vec2(vUv.x * 5.0, yFlow * 1.8 + uTime * 1.65)) - 0.5) * 0.65;
+
+        // Layer 1: Broad rushing turquoise-aqua body streams
+        float bodyStream = wfFbm(vec2(vUv.x * 6.5 + warp, yFlow * 1.5 + uTime * 2.25));
+        // Layer 2: Faster, narrower vertical whitewater foam cascades
+        float foamChutes = wfFbm(vec2(vUv.x * 13.5 - warp * 0.75, yFlow * 2.3 + uTime * 3.9));
+        // Layer 3: High-speed fine sparkling aeration filaments
+        float fineSpray = wfNoise(vec2(vUv.x * 26.0 + warp * 0.4, yFlow * 4.2 + uTime * 6.1));
+
+        // Natural crest foam spilling over stone lip + churning whitewater boil at plunge pool
+        float crestFoam = smoothstep(0.76, 0.96, vUv.y) * (0.45 + 0.55 * foamChutes);
+        float plungeBoil = smoothstep(0.32, 0.02, vUv.y) * (0.55 + 0.45 * fineSpray);
+
+        float whitewater = clamp(
+          smoothstep(0.46, 0.84, foamChutes) * 0.74 +
+          smoothstep(0.58, 0.92, fineSpray) * 0.34 +
+          crestFoam * 0.68 +
+          plungeBoil * 0.82,
+          0.0,
+          1.0
+        );
+
+        // Subtle grazing-angle shimmer
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - abs(dot(normalize(vNormalW), viewDir)), 2.2);
+
+        vec3 deepAqua = vec3(0.05, 0.44, 0.66);
+        vec3 midTurquoise = vec3(0.18, 0.86, 0.96);
+        vec3 foamWhite = vec3(0.95, 0.99, 1.0);
+
+        vec3 col = mix(deepAqua, midTurquoise, clamp(bodyStream * 1.15 + 0.15, 0.0, 1.0));
+        col = mix(col, foamWhite, whitewater);
+        col += vec3(0.55, 0.95, 1.0) * fresnel * 0.28;
+
+        // Organic noise-modulated feathered silhouette (eliminates hard rectangular plane borders)
+        float edgeWave = (wfNoise(vec2(vUv.x * 9.0, yFlow * 2.2 + uTime * 2.6)) - 0.5) * 0.12;
+        float leftEdge = smoothstep(0.02 + edgeWave, 0.19 + edgeWave, vUv.x);
+        float rightEdge = smoothstep(0.98 + edgeWave, 0.81 + edgeWave, vUv.x);
+        float topEdge = smoothstep(1.0, 0.89, vUv.y);
+        float bottomEdge = smoothstep(0.0, 0.08, vUv.y);
+        float silhouette = leftEdge * rightEdge * topEdge * bottomEdge;
+
+        // Water thickness varies across chutes: thick opaque foam ribbons, translucent glassy gaps
+        float alpha = silhouette * clamp(0.54 + bodyStream * 0.24 + whitewater * 0.36 + plungeBoil * 0.15, 0.0, 0.96);
+        if (alpha < 0.02) discard;
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
   });
 }
 

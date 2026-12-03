@@ -339,12 +339,12 @@ export class ParkCollisionWorld {
       true
     );
 
-    // 4 Classic Black Wrought-Iron Heritage Lamp Posts & 2 Front Tropical Palm Planters
+    // 2 Front Tropical Palm Planters (and any configured heritage lamp posts)
     for (const [lx, lz] of FEAST_HALL_SPEC.heritageLamps) {
       this.addCylinder(lx, lz, FEAST_HALL_SPEC.lampPostRadius, 0, 3.7, true);
     }
     for (const [px, pz] of FEAST_HALL_SPEC.frontPalms) {
-      this.addCylinder(px, pz, FEAST_HALL_SPEC.palmPlanterRadius, 0, 4.2, true);
+      this.addCylinder(px, pz, FEAST_HALL_SPEC.palmPlanterRadius, 0, 5.2, true);
     }
 
     // 4 Pole-Free Dap-ay Courtyard Dining Tables + 16 Crafted Wooden Dining Chairs (solid to both walkers & player!)
@@ -473,10 +473,11 @@ export class ParkCollisionWorld {
       );
     }
 
-    // 8. Tore ng Gintong Susi Drop Tower (16, 0, -34)
-    this.addCylinder(16, -34, 4.6, 0, 3.2, true); // Boarding base plinth
-    this.addCylinder(16, -34, 2.55, 0, 36.8, true); // Central filigree shaft
-    this.addBox(16, 38.0, -34, 13.5, 5.8, 4.8, false); // Summit Golden Key crown
+    // 8. Tore ng Gintong Susi Gyro-Drop Tower (16, 0, -34)
+    this.addCylinder(16, -34, 4.82, 0, 3.65, true); // Grounded stone-and-steel loading pavilion & fence
+    this.addCylinder(20.55, -36.55, 1.65, 0, 2.75, true); // Rear-east operator control booth & VFD cabinet
+    this.addCylinder(16, -34, 1.98, 0, 34.8, true); // Tubular steel mast, guide rails & copper brake fins
+    this.addCylinder(16, -34, 2.78, 34.4, 43.8, false); // Sheave house catwalk & vertical Golden Key spire
 
     // 9. Karwahe ng Kambal na Tandang Grand Carousel (26, 0, 14)
     this.addCylinder(26, 14, 7.55, 0, 10.6, true); // Full carousel stage + marquee canopy

@@ -236,13 +236,103 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     emissiveIntensity: 1.65,
     roughness: 0.3,
   });
-  const waterJetMat = new THREE.MeshBasicMaterial({
-    color: 0xc2fbff,
-    transparent: true,
-    opacity: 0.62,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
+  // Flowing aerated water stream shader (UV-scrolled foam streaks + glistening specular caustics)
+  const createFountainFlowShader = (
+    flowSpeed: number,
+    isCurtain: boolean,
+    phaseOffset = 0
+  ): THREE.ShaderMaterial => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeed: { value: flowSpeed },
+        uPhase: { value: phaseOffset },
+        uCurtain: { value: isCurtain ? 1.0 : 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalW;
+        uniform float uTime;
+        uniform float uCurtain;
+        uniform float uPhase;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          if (uCurtain > 0.5) {
+            // Subtle organic flutter on the falling mid-bowl waterfall sheet
+            float wave = sin(uv.x * 37.699 + uTime * 5.2 + uPhase) * 0.022
+                       + sin(uv.y * 14.0 - uTime * 8.5) * 0.014;
+            float fallMask = smoothstep(1.0, 0.25, uv.y);
+            p.x += normal.x * wave * fallMask;
+            p.z += normal.z * wave * fallMask;
+          }
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vNormalW;
+        uniform float uTime;
+        uniform float uSpeed;
+        uniform float uPhase;
+        uniform float uCurtain;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        void main() {
+          // For tubes, uv.x runs along the arc; for vertical cylinders/curtains, uv.y runs vertically
+          float along = uCurtain > 0.5 ? (1.0 - vUv.y) : vUv.x;
+          float across = uCurtain > 0.5 ? vUv.x : vUv.y;
+
+          float flow1 = vnoise(vec2(across * (uCurtain > 0.5 ? 24.0 : 8.0), along * 9.0 - uTime * uSpeed + uPhase));
+          float flow2 = vnoise(vec2(across * (uCurtain > 0.5 ? 42.0 : 14.0) + 3.1, along * 17.0 - uTime * (uSpeed * 1.48) - uPhase));
+          float foam = smoothstep(0.36, 0.84, flow1 * 0.58 + flow2 * 0.42);
+
+          // Bright aerated crest foam + glistening turquoise core
+          vec3 coreCol = vec3(0.42, 0.92, 1.0);
+          vec3 foamCol = vec3(0.95, 0.99, 1.0);
+          vec3 col = mix(coreCol, foamCol, foam * 0.82);
+
+          // Splash froth highlight near basin landing (bottom of curtain or far end of arc)
+          float splashEdge = smoothstep(0.76, 1.0, along);
+          col = mix(col, vec3(1.0), splashEdge * 0.45);
+
+          // Soft entrance/exit feathering so water streams never show hard polygon edges
+          float endFade = smoothstep(0.0, 0.08, along) * smoothstep(1.0, 0.92, along);
+          float alpha = (uCurtain > 0.5 ? 0.34 : 0.48) + foam * (uCurtain > 0.5 ? 0.36 : 0.38);
+          alpha *= endFade;
+
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    uTimes.push(mat.uniforms.uTime);
+    return mat;
+  };
+
+  const fountainArcMat = createFountainFlowShader(3.4, false, 0.0);
+  const fountainJetCoreMat = createFountainFlowShader(4.6, true, 1.3);
+  const fountainCurtainMat = createFountainFlowShader(2.7, true, 2.6);
 
   // Dedicated GPU wind-animated hanging Capiz lantern materials & origin-pivoted geometries
   const hangingLanternGoldM = regBump(
@@ -289,8 +379,64 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   infillLanternShellGeo.translate(0, -0.58, 0);
 
   // Animated runtime collections
-  const fountainJets: { mesh: THREE.Mesh; baseY: number; ph: number }[] = [];
-  const fountainRings: { mesh: THREE.Mesh; ph: number }[] = [];
+  const fountainJets: {
+    core: THREE.Mesh;
+    sheath: THREE.Mesh;
+    baseY: number;
+    ph: number;
+    crownGlow: THREE.Sprite;
+    basinGlow: THREE.Sprite;
+  }[] = [];
+  const fountainRings: {
+    mesh: THREE.Mesh;
+    ph: number;
+    speed: number;
+    minScale: number;
+    maxScale: number;
+    baseOpacity: number;
+  }[] = [];
+  interface FountainDropletSeed {
+    ox: number;
+    oy: number;
+    oz: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    ph: number;
+    size: number;
+    isSplash: boolean;
+  }
+  const fountainDroplets: FountainDropletSeed[] = [];
+  interface CartSteamSeed {
+    ox: number;
+    oy: number;
+    oz: number;
+    riseH: number;
+    speed: number;
+    ph: number;
+    size: number;
+    colHex: number;
+  }
+  const cartSteams: CartSteamSeed[] = [];
+  const animatedEmberGlows: { sp: THREE.Sprite; baseScale: number; ph: number }[] = [];
+  const tandangHaloSpinners: { grp: THREE.Group; glow: THREE.Sprite; ph: number }[] = [];
+  const diwataLotusAnim: {
+    petals: { pivot: THREE.Group; basePitch: number; ph: number }[];
+    ringA: THREE.Mesh;
+    ringB: THREE.Mesh;
+  }[] = [];
+  const floorPoolShimmers: { mat: THREE.MeshBasicMaterial; baseOp: number; ph: number }[] = [];
+  const monumentMotes: {
+    cx: number;
+    cy: number;
+    cz: number;
+    rad: number;
+    height: number;
+    speed: number;
+    ph: number;
+    colHex: number;
+  }[] = [];
   const hangingLanterns: {
     grp: THREE.Group;
     halo: THREE.Sprite;
@@ -300,7 +446,15 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     init: boolean;
   }[] = [];
   const totemOrbs: { mesh: THREE.Mesh; halo: THREE.Sprite; baseY: number; ph: number }[] = [];
-  const lilyNodes: { obj: THREE.Object3D; baseY: number; ph: number }[] = [];
+  const lilyNodes: {
+    obj: THREE.Object3D;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    baseYaw: number;
+    ph: number;
+    ring?: THREE.Mesh;
+  }[] = [];
   const flowerCollectors: { x: number; y: number; z: number; s: number; col: number }[] = [];
   const hedgeCollectors: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }[] = [];
 
@@ -412,22 +566,32 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     waterDisc.position.y = 0.74;
     court.add(waterDisc);
 
-    // Animated expanding water ripple ring
-    const ripple = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.56, 20),
-      new THREE.MeshBasicMaterial({
-        color: 0xd4fcff,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    ripple.rotation.x = -Math.PI / 2;
-    ripple.position.y = 0.77;
-    markDynamicSubtree(ripple);
-    court.add(ripple);
-    fountainRings.push({ mesh: ripple, ph: side > 0 ? 0 : 1.9 });
+    // Layered expanding center water ripple rings (3 staggered concentric waves — continuous flow)
+    const fPhase = side > 0 ? 0 : 1.75;
+    for (let ri = 0; ri < 3; ri++) {
+      const ripple = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.56, 22),
+        new THREE.MeshBasicMaterial({
+          color: 0xd8fdff,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      ripple.rotation.x = -Math.PI / 2;
+      ripple.position.y = 0.765 + ri * 0.004;
+      markDynamicSubtree(ripple);
+      court.add(ripple);
+      fountainRings.push({
+        mesh: ripple,
+        ph: fPhase + ri / 3,
+        speed: 0.46,
+        minScale: 0.55,
+        maxScale: 3.7,
+        baseOpacity: 0.44,
+      });
+    }
 
     // Sculpted 2-Tier Fountain Pedestal & Bronze Spout
     const stem1 = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 1.15, 8), stoneM);
@@ -450,6 +614,15 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     midWater.position.y = 1.88;
     court.add(midWater);
 
+    // 360° Flowing Mid-Bowl Overflow Waterfall Veil cascading into the lower stone basin
+    const overflowCurtain = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.14, 1.38, 1.14, 20, 4, true),
+      fountainCurtainMat
+    );
+    overflowCurtain.position.y = 1.33;
+    markDynamicSubtree(overflowCurtain);
+    court.add(overflowCurtain);
+
     const stem2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.92, 8), bronzeM);
     stem2.position.y = 2.28;
     court.add(stem2);
@@ -462,30 +635,124 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     nozzle.position.y = 3.04;
     court.add(nozzle);
 
-    // Animated glistening water plume & 4 cascading fountain arcs (Eco-scalable detail)
-    const plume = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.95, 8, 1, true), waterJetMat);
-    plume.rotation.x = Math.PI;
-    plume.position.y = 3.56;
-    markDynamicSubtree(plume);
-    court.add(plume);
-    fountainJets.push({ mesh: plume, baseY: 3.56, ph: side > 0 ? 0 : 2.3 });
+    // Animated 2-layer pressurized crown geyser (inner crystal column + outer frothy sheath)
+    const plumeCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.2, 1.05, 10, 1, true),
+      fountainJetCoreMat
+    );
+    plumeCore.position.y = 3.64;
+    markDynamicSubtree(plumeCore);
+    court.add(plumeCore);
 
+    const plumeSheath = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.15, 0.96, 12, 1, true),
+      fountainJetCoreMat
+    );
+    plumeSheath.position.y = 3.56;
+    markDynamicSubtree(plumeSheath);
+    court.add(plumeSheath);
+
+    // 4 Upper Parabolic Water Arcs (top lotus -> outer basin) + 4 Lower Rim Arcs (mid bowl -> outer basin)
     const arcsGrp = new THREE.Group();
     for (let ai = 0; ai < 4; ai++) {
       const ang = (ai / 4) * Math.PI * 2 + Math.PI / 4;
       const curve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(Math.cos(ang) * 0.2, 2.86, Math.sin(ang) * 0.2),
-        new THREE.Vector3(Math.cos(ang) * 1.15, 2.75, Math.sin(ang) * 1.15),
-        new THREE.Vector3(Math.cos(ang) * 1.72, 0.78, Math.sin(ang) * 1.72)
+        new THREE.Vector3(Math.cos(ang) * 0.22, 2.88, Math.sin(ang) * 0.22),
+        new THREE.Vector3(Math.cos(ang) * 1.18, 3.05, Math.sin(ang) * 1.18),
+        new THREE.Vector3(Math.cos(ang) * 1.74, 0.76, Math.sin(ang) * 1.74)
       );
-      const jetTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.042, 5, false), waterJetMat);
+      const jetTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.046, 6, false), fountainArcMat);
       arcsGrp.add(jetTube);
+
+      // Localized splash ripple ring right where each upper arc impacts the lower basin
+      const hitX = Math.cos(ang) * 1.74;
+      const hitZ = Math.sin(ang) * 1.74;
+      const hitRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.14, 0.22, 14),
+        new THREE.MeshBasicMaterial({
+          color: 0xe6ffff,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      hitRing.rotation.x = -Math.PI / 2;
+      hitRing.position.set(hitX, 0.775, hitZ);
+      markDynamicSubtree(hitRing);
+      court.add(hitRing);
+      fountainRings.push({
+        mesh: hitRing,
+        ph: fPhase + ai * 0.27,
+        speed: 1.05,
+        minScale: 0.55,
+        maxScale: 2.35,
+        baseOpacity: 0.52,
+      });
+
+      // Mid-bowl rim cascading spouts rotated 45° from upper arcs for an intricate woven water crown
+      const lowAng = ang + Math.PI / 4;
+      const lowCurve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(Math.cos(lowAng) * 1.08, 1.9, Math.sin(lowAng) * 1.08),
+        new THREE.Vector3(Math.cos(lowAng) * 1.56, 1.84, Math.sin(lowAng) * 1.56),
+        new THREE.Vector3(Math.cos(lowAng) * 1.86, 0.76, Math.sin(lowAng) * 1.86)
+      );
+      const lowTube = new THREE.Mesh(new THREE.TubeGeometry(lowCurve, 10, 0.036, 5, false), fountainArcMat);
+      arcsGrp.add(lowTube);
+
+      // Register arc landing splash droplets (6 droplets bursting at each impact point)
+      for (let d = 0; d < 6; d++) {
+        const da = (d / 6) * Math.PI * 2 + ai * 0.7 + side;
+        fountainDroplets.push({
+          ox: fx + hitX,
+          oy: fy + 0.78,
+          oz: fz + hitZ,
+          vx: Math.cos(da) * (0.45 + (d % 3) * 0.22),
+          vy: 1.35 + (d % 4) * 0.34,
+          vz: Math.sin(da) * (0.45 + (d % 3) * 0.22),
+          life: 0.52 + (d % 3) * 0.12,
+          ph: (ai * 0.23 + d * 0.17 + (side > 0 ? 0 : 0.41)) % 1,
+          size: 0.048 + (d % 3) * 0.015,
+          isSplash: true,
+        });
+      }
     }
+    markDynamicSubtree(arcsGrp);
     addDetail(court, arcsGrp);
 
-    // Warm underwater cyan-gold reflection sprites
-    glow(court, 0, 1.0, 0, 4.4, gCyan, false);
-    glow(court, 0, 3.15, 0, 2.8, gWht, true);
+    // Register 56 ballistic crown spray droplets launching from the top bronze nozzle in gravity arcs
+    for (let d = 0; d < 56; d++) {
+      const da = d * 2.39996 + (side > 0 ? 0.3 : 1.9);
+      const tierOuter = d % 3 === 0;
+      const radialSpd = tierOuter ? 0.88 + (d % 5) * 0.14 : 0.32 + (d % 4) * 0.13;
+      const upSpd = tierOuter ? 2.85 + (d % 5) * 0.22 : 2.35 + (d % 4) * 0.26;
+      fountainDroplets.push({
+        ox: fx,
+        oy: fy + 3.16,
+        oz: fz,
+        vx: Math.cos(da) * radialSpd,
+        vy: upSpd,
+        vz: Math.sin(da) * radialSpd,
+        life: tierOuter ? 1.08 : 0.82,
+        ph: (d / 56 + (side > 0 ? 0 : 0.37)) % 1,
+        size: 0.046 + (d % 4) * 0.014,
+        isSplash: false,
+      });
+    }
+
+    // Dynamic underwater cyan-gold reflection & crown mist sprites
+    const basinGlow = glow(court, 0, 1.0, 0, 4.4, gCyan, false);
+    const crownGlow = glow(court, 0, 3.28, 0, 2.9, gWht, true);
+    markDynamicSubtree(basinGlow);
+    markDynamicSubtree(crownGlow);
+    fountainJets.push({
+      core: plumeCore,
+      sheath: plumeSheath,
+      baseY: 3.58,
+      ph: side > 0 ? 0 : 2.3,
+      crownGlow,
+      basinGlow,
+    });
 
     // 4 Surrounding Curved Low Adobe Stone Planters + Manicured Hedges + Blooms
     for (let qi = 0; qi < 4; qi++) {
@@ -704,20 +971,20 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     addRoofFinial(head, 0, 4.9, 0, 0.85);
     addHangingCapizLantern(head, 0, 3.05, 0, 1.08, 3.1);
 
-    // Warm golden pier floor light pool + chandelier aura (replaces extra per-pixel PBR PointLight)
-    const pierPool = new THREE.Mesh(
-      new THREE.CircleGeometry(2.55, 16),
-      new THREE.MeshBasicMaterial({
-        color: 0xffcb6d,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    // Warm golden pier floor light pool + chandelier aura (flickers softly with hanging Capiz sway)
+    const pierPoolMat = new THREE.MeshBasicMaterial({
+      color: 0xffcb6d,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pierPool = new THREE.Mesh(new THREE.CircleGeometry(2.55, 16), pierPoolMat);
     pierPool.rotation.x = -Math.PI / 2;
     pierPool.position.y = 0.11;
+    markDynamicSubtree(pierPool);
     head.add(pierPool);
+    floorPoolShimmers.push({ mat: pierPoolMat, baseOp: 0.24, ph: 0.7 });
     glow(head, 0, 2.25, 0, 5.2, gGold, false);
 
     pier.add(head);
@@ -780,9 +1047,33 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
         heart.position.y = 0.12 * ls;
         lg.add(heart);
       }
+      let lilyRing: THREE.Mesh | undefined;
+      if (hasLotus && idx % 2 === 0) {
+        lilyRing = new THREE.Mesh(
+          new THREE.RingGeometry(ls * 0.92, ls * 1.04, 16),
+          new THREE.MeshBasicMaterial({
+            color: 0x9ef0ff,
+            transparent: true,
+            opacity: 0.26,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        lilyRing.rotation.x = -Math.PI / 2;
+        lilyRing.position.y = 0.015;
+        lg.add(lilyRing);
+      }
       markDynamicSubtree(lg);
       root.add(lg);
-      lilyNodes.push({ obj: lg, baseY: -0.02, ph: idx * 0.85 });
+      lilyNodes.push({
+        obj: lg,
+        baseX: lx,
+        baseY: -0.02,
+        baseZ: lz,
+        baseYaw: idx * 1.15,
+        ph: idx * 0.85,
+        ring: lilyRing,
+      });
     });
 
     // Instanced Shoreline Cattail Reeds bordering Twilight Lake
@@ -914,13 +1205,14 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       map: createCanopyStripeTex(stripeHex1, stripeHex2),
       roughness: 0.72,
     });
-    const canopy = new THREE.Mesh(new THREE.ConeGeometry(2.38, 0.82, 4), stripeMat);
-    canopy.rotation.y = Math.PI / 4;
-    canopy.scale.set(1.08, 1, 0.74);
-    canopy.position.y = 3.24;
+    const canopyGeo = new THREE.ConeGeometry(Math.SQRT1_2, 0.78, 4);
+    canopyGeo.rotateY(Math.PI / 4);
+    const canopy = new THREE.Mesh(canopyGeo, stripeMat);
+    canopy.scale.set(2.86, 1, 1.72);
+    canopy.position.y = 3.33;
     canopy.castShadow = true;
     cart.add(canopy);
-    addRoofFinial(cart, 0, 3.64, 0, 0.58);
+    addRoofFinial(cart, 0, 3.71, 0, 0.55);
 
     // Illuminated Signage Fascia Plaque facing front (+Z)
     const signTex = tex.sign(title, stripeHex1, '#FFE8A6');
@@ -941,6 +1233,33 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       cart.add(jar);
     }
     addHangingCapizLantern(cart, 0, 2.95, 0.42, 0.62, ph);
+
+    // Aromatic rising steam / grill smoke / frosty sorbetes vapor wisps drifting in the park breeze
+    const isGrill = title.includes('INIHAW');
+    const isCold = title.includes('SORBETES');
+    const steamColor = isGrill ? 0xffe4c4 : isCold ? 0xd2f7ff : 0xfff6e2;
+    const steamCount = isGrill ? 14 : 10;
+    for (let si = 0; si < steamCount; si++) {
+      const localX = ((si % 5) - 2) * 0.36;
+      const localZ = ((si % 3) - 1) * 0.2;
+      const wx = x + Math.cos(yaw) * localX + Math.sin(yaw) * localZ;
+      const wz = z - Math.sin(yaw) * localX + Math.cos(yaw) * localZ;
+      cartSteams.push({
+        ox: wx,
+        oy: gy + 1.66,
+        oz: wz,
+        riseH: isGrill ? 2.15 : isCold ? 0.95 : 1.45,
+        speed: isGrill ? 0.48 + (si % 4) * 0.08 : isCold ? 0.34 + (si % 3) * 0.06 : 0.4 + (si % 4) * 0.06,
+        ph: (ph * 0.37 + si / steamCount) % 1,
+        size: isGrill ? 0.14 + (si % 3) * 0.04 : 0.1 + (si % 3) * 0.03,
+        colHex: steamColor,
+      });
+    }
+    if (isGrill) {
+      const ember = glow(cart, 0, 1.68, 0.1, 2.2, gGold, false);
+      markDynamicSubtree(ember);
+      animatedEmberGlows.push({ sp: ember, baseScale: 2.2, ph });
+    }
 
     // Side flower accents softening cart corners
     addFloralCluster(x + Math.cos(yaw) * 1.9, gy + 0.14, z - Math.sin(yaw) * 1.9, 0.55, 4, ph);
@@ -996,14 +1315,41 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     tandang.rotation.y = Math.atan2(16.0, 10.5) - Math.PI * 0.5;
     mon.add(tandang);
 
-    // Radiant golden sun-halo arch framing the sculpture
-    const haloArch = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.065, 7, 22, Math.PI * 1.25), goldM);
-    haloArch.position.set(0, 3.05, 0);
-    haloArch.rotation.y = Math.atan2(16.0, 10.5);
-    haloArch.rotation.z = -Math.PI * 0.125;
-    addDetail(mon, haloArch);
+    // Rotating Radiant Golden Sunburst Halo Wheel framing the sculpture
+    const haloMount = new THREE.Group();
+    haloMount.position.set(0, 3.05, 0);
+    haloMount.rotation.y = Math.atan2(16.0, 10.5);
+    const haloSpin = new THREE.Group();
+    const haloArch = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.06, 7, 24), goldM);
+    haloSpin.add(haloArch);
+    for (let ri = 0; ri < 12; ri++) {
+      const ra = (ri / 12) * Math.PI * 2;
+      const rayLen = ri % 2 === 0 ? 0.44 : 0.28;
+      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.06, rayLen, 4), goldM);
+      ray.position.set(Math.cos(ra) * (1.42 + rayLen * 0.48), Math.sin(ra) * (1.42 + rayLen * 0.48), 0);
+      ray.rotation.z = ra - Math.PI / 2;
+      haloSpin.add(ray);
+    }
+    markDynamicSubtree(haloSpin);
+    haloMount.add(haloSpin);
+    addDetail(mon, haloMount);
 
-    glow(mon, 0, 3.1, 0, 4.4, gGold, false);
+    const tandangGlow = glow(mon, 0, 3.1, 0, 4.4, gGold, false);
+    markDynamicSubtree(tandangGlow);
+    tandangHaloSpinners.push({ grp: haloSpin, glow: tandangGlow, ph: 0.4 });
+    // Golden dawn sparkle motes spiraling up around the Gilded Tandang Monument
+    for (let mi = 0; mi < 12; mi++) {
+      monumentMotes.push({
+        cx: sx,
+        cy: sy + 1.4,
+        cz: sz,
+        rad: 1.55 + (mi % 3) * 0.35,
+        height: 3.1,
+        speed: 0.32 + (mi % 4) * 0.06,
+        ph: mi / 12,
+        colHex: 0xffe07a,
+      });
+    }
     addFloralCluster(sx, sy + 0.38, sz, 2.05, 16, 4.2);
     root.add(mon);
     collisionWorld?.addCylinder(sx, sz, 2.72, sy, sy + 3.6, true);
@@ -1027,7 +1373,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     plinth.castShadow = true;
     totem.add(plinth);
 
-    // Sculpted blooming lotus cradle petals in hammered gold & jade
+    // Sculpted breathing lotus cradle petals in hammered gold & jade (pivoted at base hinge!)
     const lotusMat = new THREE.MeshStandardMaterial({
       color: 0x39b89c,
       emissive: 0x125e50,
@@ -1035,16 +1381,25 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       roughness: 0.36,
       metalness: 0.35,
     });
+    const lotusPetals: { pivot: THREE.Group; basePitch: number; ph: number }[] = [];
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
+      const yawHolder = new THREE.Group();
+      yawHolder.position.set(Math.cos(a) * 0.42, 1.62, Math.sin(a) * 0.42);
+      yawHolder.rotation.y = -a;
+      const pivot = new THREE.Group();
+      const basePitch = 0.56;
+      pivot.rotation.z = -basePitch;
       const petal = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.05, 5), i % 2 === 0 ? lotusMat : goldM);
-      petal.position.set(Math.cos(a) * 0.56, 2.02, Math.sin(a) * 0.56);
-      petal.rotation.z = -Math.cos(a) * 0.58;
-      petal.rotation.x = Math.sin(a) * 0.58;
-      totem.add(petal);
+      petal.position.y = 0.52;
+      pivot.add(petal);
+      markDynamicSubtree(pivot);
+      yawHolder.add(pivot);
+      totem.add(yawHolder);
+      lotusPetals.push({ pivot, basePitch, ph: i * 0.45 });
     }
 
-    // Floating Luminous Diwata Pearl Orb
+    // Floating Luminous Diwata Pearl Orb + Twin Counter-Rotating Celestial Astrolabe Rings
     const orb = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.46, 2),
       new THREE.MeshStandardMaterial({
@@ -1057,9 +1412,39 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     orb.position.y = 2.95;
     markDynamicSubtree(orb);
     totem.add(orb);
+
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.028, 6, 24), goldM);
+    ringA.position.y = 2.95;
+    markDynamicSubtree(ringA);
+    totem.add(ringA);
+
+    const ringB = new THREE.Mesh(
+      new THREE.TorusGeometry(0.94, 0.022, 6, 24),
+      new THREE.MeshBasicMaterial({ color: 0x6cf6ff, transparent: true, opacity: 0.72 })
+    );
+    ringB.position.y = 2.95;
+    markDynamicSubtree(ringB);
+    totem.add(ringB);
+
+    diwataLotusAnim.push({ petals: lotusPetals, ringA, ringB });
+
     const orbHalo = glow(totem, 0, 2.95, 0, 4.2, gCyan, false);
     markDynamicSubtree(orbHalo);
     totemOrbs.push({ mesh: orb, halo: orbHalo, baseY: 2.95, ph: 1.2 });
+
+    // Spiraling cyan-emerald spirit motes ascending around the Diwata Lotus Totem
+    for (let mi = 0; mi < 12; mi++) {
+      monumentMotes.push({
+        cx: tx,
+        cy: ty + 1.5,
+        cz: tz,
+        rad: 1.35 + (mi % 3) * 0.3,
+        height: 2.8,
+        speed: 0.36 + (mi % 4) * 0.07,
+        ph: (mi / 12 + 0.5) % 1,
+        colHex: mi % 2 === 0 ? 0x5ef7ff : 0x52ffb8,
+      });
+    }
 
     addFloralCluster(tx, ty + 0.36, tz, 1.85, 14, 7.5);
     root.add(totem);
@@ -1162,20 +1547,20 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     addRoofFinial(gz, 0, 6.0, 0, 0.92);
     addHangingCapizLantern(gz, 0, 3.62, 0, 1.15, ph);
 
-    // Warm golden pavilion floor glow pool + interior lantern aura (replaces extra per-pixel PBR PointLight)
-    const gzPool = new THREE.Mesh(
-      new THREE.CircleGeometry(2.85, 16),
-      new THREE.MeshBasicMaterial({
-        color: 0xffcb6d,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    // Warm golden pavilion floor glow pool + interior lantern aura (gentle candlelight shimmer)
+    const gzPoolMat = new THREE.MeshBasicMaterial({
+      color: 0xffcb6d,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const gzPool = new THREE.Mesh(new THREE.CircleGeometry(2.85, 16), gzPoolMat);
     gzPool.rotation.x = -Math.PI / 2;
     gzPool.position.y = 0.46;
+    markDynamicSubtree(gzPool);
     gz.add(gzPool);
+    floorPoolShimmers.push({ mat: gzPoolMat, baseOp: 0.24, ph });
     glow(gz, 0, 2.75, 0, 5.4, gGold, false);
 
     // Surrounding floral pockets & hedges hugging non-entry sides
@@ -1395,6 +1780,8 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   });
   pennantMesh.instanceMatrix.needsUpdate = true;
   if (pennantMesh.instanceColor) pennantMesh.instanceColor.needsUpdate = true;
+  pennantMesh.frustumCulled = false;
+  markDynamicSubtree(pennantMesh);
   root.add(pennantMesh);
 
   /* =====================================================================
@@ -1631,17 +2018,25 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   hedgeMesh.computeBoundingSphere();
   root.add(hedgeMesh);
 
-  // Instanced Tropical Flower Clusters (Eco-scalable lushness)
+  // Instanced Tropical Flower Clusters with matching wind sway (moves cohesively with planter shrubs!)
   const flowerGeo = new THREE.DodecahedronGeometry(0.55, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x3a1820,
+    emissiveIntensity: 0.24,
+    roughness: 0.68,
+    flatShading: true,
+  });
+  applyTreeWindShader(flowerMat, windUniforms, {
+    baseY: -0.45,
+    heightSpan: 1.2,
+    swayAmp: 0.095,
+    flutterAmp: 0.048,
+    tag: 'infill-flowers',
+  });
   const flowerMesh = new THREE.InstancedMesh(
     flowerGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x3a1820,
-      emissiveIntensity: 0.24,
-      roughness: 0.68,
-      flatShading: true,
-    }),
+    flowerMat,
     Math.max(1, flowerCollectors.length)
   );
   flowerCollectors.forEach((fl, idx) => {
@@ -1655,6 +2050,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   });
   flowerMesh.instanceMatrix.needsUpdate = true;
   if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
+  flowerMesh.computeBoundingSphere();
   root.add(flowerMesh);
 
   /* =====================================================================
@@ -1710,7 +2106,61 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   });
   const fireflyMesh = new THREE.InstancedMesh(ffGeo, ffMat, fireflies.length);
   fireflyMesh.frustumCulled = false;
+  markDynamicSubtree(fireflyMesh);
   root.add(fireflyMesh);
+
+  // Instanced Ballistic Fountain Water Droplets & Splash Mist (zero per-frame allocations)
+  const dropGeo = new THREE.SphereGeometry(1, 5, 4);
+  const dropMat = new THREE.MeshBasicMaterial({
+    color: 0xe4fdff,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const fountainDropMesh = new THREE.InstancedMesh(
+    dropGeo,
+    dropMat,
+    Math.max(1, fountainDroplets.length)
+  );
+  fountainDropMesh.frustumCulled = false;
+  markDynamicSubtree(fountainDropMesh);
+  root.add(fountainDropMesh);
+
+  // Instanced Fiesta Food Cart Aromatic Steam / Grill Smoke / Cold Sorbetes Vapor
+  const steamGeo = new THREE.SphereGeometry(1, 6, 5);
+  const steamMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+  const cartSteamMesh = new THREE.InstancedMesh(
+    steamGeo,
+    steamMat,
+    Math.max(1, cartSteams.length)
+  );
+  cartSteamMesh.frustumCulled = false;
+  markDynamicSubtree(cartSteamMesh);
+  root.add(cartSteamMesh);
+
+  // Instanced Spiraling Golden/Cyan Mythical Monument Motes
+  const moteGeo = new THREE.OctahedronGeometry(0.075, 0);
+  const moteMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.86,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const monumentMoteMesh = new THREE.InstancedMesh(
+    moteGeo,
+    moteMat,
+    Math.max(1, monumentMotes.length)
+  );
+  monumentMoteMesh.frustumCulled = false;
+  markDynamicSubtree(monumentMoteMesh);
+  root.add(monumentMoteMesh);
 
   // Also add soft floating emerald-gold ambient wisps over Twilight Lake reeds (optional in Eco)
   glow(root, -24.5, 1.8, 14.5, 3.8, gEmer, true);
@@ -1722,51 +2172,147 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   const setEco = (eco: boolean) => {
     isEcoMode = eco;
     fireflyMesh.visible = !eco;
-    // Halve flower cluster density cleanly in Eco Mode
+    cartSteamMesh.visible = !eco;
+    monumentMoteMesh.visible = !eco;
+    // Halve droplet & flower cluster density cleanly in Eco Mode while keeping fountains lively
+    fountainDropMesh.count = eco ? Math.ceil(fountainDroplets.length * 0.45) : fountainDroplets.length;
     flowerMesh.count = eco ? Math.ceil(flowerCollectors.length * 0.5) : flowerCollectors.length;
   };
 
   const _hlOff = new THREE.Vector3();
   const _hlWq = new THREE.Quaternion();
+  const _wDir = new THREE.Vector2(1, 0);
 
   const update = (t: number, _dt: number, eco: boolean) => {
-    // 1. Fountain vertical water plumes & expanding surface ripple rings
-    for (let i = 0; i < fountainJets.length; i++) {
-      const fj = fountainJets[i];
-      const pulse = 0.88 + 0.18 * Math.sin(t * 6.5 + fj.ph) + 0.08 * Math.sin(t * 13.2 + fj.ph);
-      fj.mesh.scale.set(0.92 + 0.12 * pulse, pulse, 0.92 + 0.12 * pulse);
-      fj.mesh.position.y = fj.baseY + (pulse - 1) * 0.22;
-    }
-    for (let i = 0; i < fountainRings.length; i++) {
-      const fr = fountainRings[i];
-      const c = (t * 0.55 + fr.ph) % 1;
-      const sc = 0.45 + c * 3.1;
-      fr.mesh.scale.set(sc, sc, 1);
-      (fr.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - c) * 0.48;
+    const wStr = windUniforms.uWindStrength.value;
+    const wTime = windUniforms.uWindTime.value;
+    if (windUniforms.uWindDir?.value) {
+      _wDir.copy(windUniforms.uWindDir.value);
     }
 
-    // 2. Gentle Diwata Lotus Totem orb levitation & spin
+    // 1. Twin Entrance Fountains: musical crown surge, layered splash ripples & ballistic droplets
+    for (let i = 0; i < fountainJets.length; i++) {
+      const fj = fountainJets[i];
+      // Multi-harmonic pressure surge so the twin fountains breathe organically out of phase
+      const choreo = 0.94 + 0.18 * Math.sin(t * 1.45 + fj.ph) + 0.08 * Math.sin(t * 6.8 + fj.ph * 2.1);
+      const jitter = 0.04 * Math.sin(t * 14.5 + fj.ph);
+      const coreScaleY = choreo + jitter;
+      const sheathScaleY = 0.88 + (choreo - 0.94) * 1.25;
+      fj.core.scale.set(0.92 + choreo * 0.1, coreScaleY, 0.92 + choreo * 0.1);
+      fj.core.position.y = fj.baseY + (coreScaleY - 1) * 0.34;
+      fj.core.rotation.y = t * 1.6 + fj.ph;
+
+      fj.sheath.scale.set(0.88 + choreo * 0.18, sheathScaleY, 0.88 + choreo * 0.18);
+      fj.sheath.position.y = fj.baseY - 0.04 + (sheathScaleY - 1) * 0.26;
+      fj.sheath.rotation.y = -t * 1.15 + fj.ph;
+
+      const cg = 2.65 + (choreo - 0.9) * 1.4;
+      fj.crownGlow.scale.set(cg, cg, 1);
+      fj.crownGlow.position.y = 3.24 + (choreo - 1) * 0.32;
+      const bg = 4.2 + 0.45 * Math.sin(t * 3.2 + fj.ph);
+      fj.basinGlow.scale.set(bg, bg, 1);
+    }
+
+    for (let i = 0; i < fountainRings.length; i++) {
+      const fr = fountainRings[i];
+      const c = (t * fr.speed + fr.ph) % 1;
+      const easeOut = 1 - (1 - c) * (1 - c);
+      const sc = fr.minScale + easeOut * (fr.maxScale - fr.minScale);
+      fr.mesh.scale.set(sc, sc, 1);
+      const fadeIn = Math.min(1, c * 5.0);
+      (fr.mesh.material as THREE.MeshBasicMaterial).opacity = fadeIn * (1 - c) * fr.baseOpacity;
+    }
+
+    // Ballistic parabolic fountain droplets & basin impact splashes (wind-deflected!)
+    const activeDrops = fountainDropMesh.count;
+    const gravity = 8.4;
+    const windPushX = _wDir.x * wStr * 0.22;
+    const windPushZ = _wDir.y * wStr * 0.22;
+    for (let i = 0; i < activeDrops; i++) {
+      const fd = fountainDroplets[i];
+      const u = ((t / fd.life) + fd.ph) % 1;
+      const age = u * fd.life;
+      const dx = fd.ox + (fd.vx + windPushX * age) * age;
+      const dy = fd.oy + fd.vy * age - 0.5 * gravity * age * age;
+      const dz = fd.oz + (fd.vz + windPushZ * age) * age;
+      // Hide cleanly below basin surface (y = 0.74)
+      const fade = Math.sin(u * Math.PI);
+      const sc = dy > 0.74 ? fd.size * (0.45 + 0.75 * fade) : 0.0001;
+      // Stretch vertically slightly with instantaneous fall speed for crisp liquid motion read
+      const vyNow = Math.abs(fd.vy - gravity * age);
+      const stretchY = 1.0 + Math.min(1.6, vyNow * 0.26);
+      _d.position.set(dx, Math.max(0.74, dy), dz);
+      _d.rotation.set(0, 0, 0);
+      _d.scale.set(sc, sc * stretchY, sc);
+      _d.updateMatrix();
+      fountainDropMesh.setMatrixAt(i, _d.matrix);
+    }
+    fountainDropMesh.instanceMatrix.needsUpdate = true;
+
+    // 2. Mythical Sculptures: Gilded Tandang rotating sunburst & Diwata Lotus breathing bloom + astrolabe rings
+    for (let i = 0; i < tandangHaloSpinners.length; i++) {
+      const th = tandangHaloSpinners[i];
+      th.grp.rotation.z = t * 0.34;
+      const gs = 4.2 + 0.55 * Math.sin(t * 2.1 + th.ph);
+      th.glow.scale.set(gs, gs, 1);
+    }
+
     for (let i = 0; i < totemOrbs.length; i++) {
       const ob = totemOrbs[i];
-      const y = ob.baseY + Math.sin(t * 1.8 + ob.ph) * 0.2;
+      const y = ob.baseY + Math.sin(t * 1.85 + ob.ph) * 0.22;
       ob.mesh.position.y = y;
-      ob.mesh.rotation.y = t * 0.75;
-      ob.mesh.rotation.x = Math.sin(t * 0.9 + ob.ph) * 0.25;
+      ob.mesh.rotation.y = t * 0.85;
+      ob.mesh.rotation.x = Math.sin(t * 0.95 + ob.ph) * 0.28;
       ob.halo.position.y = y;
-      const hs = 3.8 + Math.sin(t * 2.6 + ob.ph) * 0.55;
+      const hs = 3.85 + Math.sin(t * 2.6 + ob.ph) * 0.62;
       ob.halo.scale.set(hs, hs, 1);
     }
 
-    // 3. Gentle water-lily bobbing on Twilight Lake
+    for (let i = 0; i < diwataLotusAnim.length; i++) {
+      const dl = diwataLotusAnim[i];
+      const bloom = Math.sin(t * 1.25) * 0.14;
+      for (let p = 0; p < dl.petals.length; p++) {
+        const pt = dl.petals[p];
+        pt.pivot.rotation.z = -(pt.basePitch + bloom + Math.sin(t * 1.9 + pt.ph) * 0.045);
+      }
+      const orbY = 2.95 + Math.sin(t * 1.85 + 1.2) * 0.22;
+      dl.ringA.position.y = orbY;
+      dl.ringA.rotation.x = 0.68 + Math.sin(t * 0.7) * 0.22;
+      dl.ringA.rotation.y = t * 1.15;
+      dl.ringB.position.y = orbY;
+      dl.ringB.rotation.x = -0.82 + Math.cos(t * 0.62) * 0.24;
+      dl.ringB.rotation.y = -t * 0.88;
+      dl.ringB.rotation.z = t * 0.42;
+    }
+
+    // 3. Natural 2-axis lake swell bobbing, gentle drift & water shimmer on Twilight Lake lilies
     for (let i = 0; i < lilyNodes.length; i++) {
       const ln = lilyNodes[i];
-      ln.obj.position.y = ln.baseY + Math.sin(t * 1.65 + ln.ph) * 0.032;
-      ln.obj.rotation.z = Math.sin(t * 1.15 + ln.ph) * 0.035;
+      const swellA = Math.sin(t * 1.45 + ln.ph);
+      const swellB = Math.cos(t * 1.05 + ln.ph * 1.3);
+      ln.obj.position.set(
+        ln.baseX + swellB * 0.045,
+        ln.baseY + swellA * 0.036,
+        ln.baseZ + swellA * 0.035
+      );
+      ln.obj.rotation.set(swellB * 0.045, ln.baseYaw + Math.sin(t * 0.42 + ln.ph) * 0.09, swellA * 0.048);
+      if (ln.ring) {
+        const rc = (t * 0.34 + ln.ph * 0.21) % 1;
+        const rsc = 0.96 + rc * 0.52;
+        ln.ring.scale.set(rsc, rsc, 1);
+        (ln.ring.material as THREE.MeshBasicMaterial).opacity = (1 - rc) * 0.24;
+      }
+    }
+
+    // 4. Warm lantern candlelight shimmer on Gazebo & Pier floor pools
+    for (let i = 0; i < floorPoolShimmers.length; i++) {
+      const fp = floorPoolShimmers[i];
+      fp.mat.opacity = fp.baseOp + Math.sin(t * 3.1 + fp.ph) * 0.035 + Math.sin(t * 6.7 + fp.ph * 2.0) * 0.018;
     }
 
     if (eco || isEcoMode) return;
 
-    // 4. Sync gazebo/pier/cart Capiz lantern halo sprites to GPU vertex-shader pendulum sway
+    // 5. Sync gazebo/pier/cart Capiz lantern halo sprites to GPU vertex-shader pendulum sway
     for (let i = 0; i < hangingLanterns.length; i++) {
       const hl = hangingLanterns[i];
       if (!hl.init) {
@@ -1781,37 +2327,96 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       hl.halo.position.set(_hlOff.x, -0.58 + _hlOff.y, _hlOff.z);
     }
 
-    // 5. Weather-reactive fiesta banderitas pennant breeze flutter
-    const wStr = windUniforms.uWindStrength.value;
-    const wTime = windUniforms.uWindTime.value;
-    const flutterAmp = 0.1 + wStr * 0.24;
-    const rollAmp = 0.045 + wStr * 0.12;
+    // 6. Fiesta Carts: curling wind-drifted steam/grill smoke & ember flicker
+    for (let i = 0; i < animatedEmberGlows.length; i++) {
+      const eg = animatedEmberGlows[i];
+      const flk = eg.baseScale * (0.86 + 0.16 * Math.sin(t * 7.8 + eg.ph) + 0.1 * Math.sin(t * 15.3 + eg.ph));
+      eg.sp.scale.set(flk, flk, 1);
+    }
+    for (let i = 0; i < cartSteams.length; i++) {
+      const cs = cartSteams[i];
+      const u = (t * cs.speed + cs.ph) % 1;
+      const sway = Math.sin(t * 2.2 + cs.ph * 9.0 + u * 4.0) * 0.12 * u;
+      const drift = u * u * (0.35 + wStr * 0.55);
+      const puff = Math.sin(u * Math.PI);
+      const sc = cs.size * (0.65 + u * 1.65) * puff;
+      _d.position.set(
+        cs.ox + _wDir.x * drift + sway,
+        cs.oy + u * cs.riseH,
+        cs.oz + _wDir.y * drift - sway * 0.7
+      );
+      _d.rotation.set(0, u * 2.4, 0);
+      _d.scale.set(sc, sc * 0.82, sc);
+      _d.updateMatrix();
+      cartSteamMesh.setMatrixAt(i, _d.matrix);
+      tmpCol.setHex(cs.colHex);
+      cartSteamMesh.setColorAt(i, tmpCol);
+    }
+    cartSteamMesh.instanceMatrix.needsUpdate = true;
+    if (cartSteamMesh.instanceColor) cartSteamMesh.instanceColor.needsUpdate = true;
+
+    // 7. Spiraling Golden & Spirit Motes ascending around Tandang Monument & Diwata Totem
+    for (let i = 0; i < monumentMotes.length; i++) {
+      const mm = monumentMotes[i];
+      const u = (t * mm.speed + mm.ph) % 1;
+      const ang = u * Math.PI * 3.2 + mm.ph * Math.PI * 2;
+      const r = mm.rad * (1.0 - u * 0.35);
+      const pulse = Math.sin(u * Math.PI);
+      _d.position.set(mm.cx + Math.cos(ang) * r, mm.cy + u * mm.height, mm.cz + Math.sin(ang) * r);
+      _d.rotation.set(t * 2.0 + i, t * 2.6, 0);
+      _d.scale.setScalar(0.45 + pulse * 0.95);
+      _d.updateMatrix();
+      monumentMoteMesh.setMatrixAt(i, _d.matrix);
+      tmpCol.setHex(mm.colHex);
+      monumentMoteMesh.setColorAt(i, tmpCol);
+    }
+    monumentMoteMesh.instanceMatrix.needsUpdate = true;
+    if (monumentMoteMesh.instanceColor) monumentMoteMesh.instanceColor.needsUpdate = true;
+
+    // 8. Traveling wind-gust wave on Fiesta Banderitas pennant garlands (primary billow + crisp fabric snap)
+    const flutterAmp = 0.14 + wStr * 0.32;
+    const snapAmp = 0.05 + wStr * 0.14;
+    const rollAmp = 0.06 + wStr * 0.15;
+    const windLean = 0.08 + wStr * 0.18;
     for (let i = 0; i < pennantData.length; i++) {
       const pd = pennantData[i];
-      const flutter = Math.sin(wTime * 3.8 + pd.ph) * flutterAmp;
+      const wave1 = Math.sin(wTime * 4.4 - pd.ph * 1.15);
+      const wave2 = Math.sin(wTime * 9.6 - pd.ph * 2.35);
+      const flutter = windLean + wave1 * flutterAmp + wave2 * snapAmp;
+      const roll = Math.cos(wTime * 3.1 - pd.ph) * rollAmp;
       _d.position.set(pd.x, pd.y, pd.z);
-      _d.rotation.set(flutter, pd.yaw, Math.cos(wTime * 2.5 + pd.ph) * rollAmp);
+      _d.rotation.set(flutter, pd.yaw, roll);
       _d.scale.set(1, 1, 1);
       _d.updateMatrix();
       pennantMesh.setMatrixAt(i, _d.matrix);
     }
     pennantMesh.instanceMatrix.needsUpdate = true;
 
-    // 6. Bioluminescent firefly organic 3D wander & warm lime-gold twinkle
+    // 9. Bioluminescent Fireflies: organic 3D Lissajous hover + realistic flash-linger-coast blink cycle
     for (let i = 0; i < fireflies.length; i++) {
       const ff = fireflies[i];
-      const fx = ff.bx + Math.sin(t * ff.sp + ff.ph) * ff.rx;
-      const fy = ff.by + Math.sin(t * ff.sp * 1.35 + ff.ph * 1.7) * 0.38;
-      const fz = ff.bz + Math.cos(t * ff.sp * 0.85 + ff.ph) * ff.rz;
-      const pulse = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * 2.6 + ff.ph * 2.3), 2);
-      const sc = 0.45 + pulse * 0.95;
+      const fx =
+        ff.bx +
+        Math.sin(t * ff.sp + ff.ph) * ff.rx +
+        Math.sin(t * ff.sp * 1.9 + ff.ph * 0.6) * (ff.rx * 0.28);
+      const fy =
+        ff.by +
+        Math.sin(t * ff.sp * 1.45 + ff.ph * 1.7) * 0.42 +
+        Math.cos(t * ff.sp * 2.8 + ff.ph) * 0.12;
+      const fz =
+        ff.bz +
+        Math.cos(t * ff.sp * 0.88 + ff.ph) * ff.rz +
+        Math.cos(t * ff.sp * 1.7 + ff.ph * 1.2) * (ff.rz * 0.25);
+      // Natural firefly flash envelope: bright pulse followed by calm dim glide
+      const blinkWave = 0.5 + 0.5 * Math.sin(t * 2.15 + ff.ph * 2.3);
+      const flash = Math.pow(blinkWave, 3.2);
+      const sc = 0.35 + flash * 1.15;
       _d.position.set(fx, fy, fz);
       _d.rotation.set(0, 0, 0);
       _d.scale.setScalar(sc);
       _d.updateMatrix();
       fireflyMesh.setMatrixAt(i, _d.matrix);
-      // Warm golden-chartreuse firefly glow color
-      tmpCol.setRGB(0.88 * pulse + 0.12, 0.96 * pulse + 0.08, 0.34 * pulse);
+      tmpCol.setRGB(0.9 * flash + 0.12, 0.98 * flash + 0.1, 0.32 * flash + 0.04);
       fireflyMesh.setColorAt(i, tmpCol);
     }
     fireflyMesh.instanceMatrix.needsUpdate = true;

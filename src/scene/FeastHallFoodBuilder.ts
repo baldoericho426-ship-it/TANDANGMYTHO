@@ -809,47 +809,47 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       spawnSteamColumn(bulaloPt.x, bulaloPt.y, bulaloPt.z, 4, 0.95, 0.3);
       spawnSteamColumn(sisigPt.x, sisigPt.y, sisigPt.z, 3, 0.72, 0.24);
     } else if (spec.id === 'seafood_paluto') {
-      // STALL 4 (SW FRONT END-CAP TURQUOISE-CYAN MARQUEE!): SEAFOOD PALUTO GRILL
+      // STALL 4 (SW COURTYARD-FACING TURQUOISE-CYAN MARQUEE): SEAFOOD PALUTO GRILL
       const iceTray = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.07, 0.46), timberMat);
-      iceTray.position.set(-0.48, cy + 0.035, 0.02);
+      iceTray.position.set(-0.58, cy + 0.035, 0.02);
       st.add(iceTray);
       const iceBed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.04, 0.38), iceBedM);
-      iceBed.position.set(-0.48, cy + 0.075, 0.02);
+      iceBed.position.set(-0.58, cy + 0.075, 0.02);
       st.add(iceBed);
       for (let f = 0; f < 2; f++) {
         const fish = new THREE.Mesh(new THREE.SphereGeometry(0.1, 9, 6), fishSilverM);
         fish.scale.set(1.5, 0.32, 0.52);
-        fish.position.set(-0.52, cy + 0.11, -0.06 + f * 0.13);
+        fish.position.set(-0.62, cy + 0.11, -0.06 + f * 0.13);
         fish.rotation.y = 0.16;
         st.add(fish);
       }
       for (let p = 0; p < 4; p++) {
         const prawn = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.012, 6, 9, Math.PI * 1.25), shrimpM);
         prawn.rotation.x = Math.PI / 2;
-        prawn.position.set(-0.26 + (p % 2) * 0.07, cy + 0.105, -0.08 + Math.floor(p / 2) * 0.1);
+        prawn.position.set(-0.36 + (p % 2) * 0.07, cy + 0.105, -0.08 + Math.floor(p / 2) * 0.1);
         st.add(prawn);
       }
 
       const seaGrill = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.15, 0.46), ironGrillM);
-      seaGrill.position.set(0.46, cy + 0.075, 0.0);
+      seaGrill.position.set(0.56, cy + 0.075, 0.0);
       st.add(seaGrill);
       const seaCoals = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.38), emberBedM);
-      seaCoals.position.set(0.46, cy + 0.145, 0.0);
+      seaCoals.position.set(0.56, cy + 0.145, 0.0);
       st.add(seaCoals);
       const bangusLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.012, 0.2), bananaLeafM);
-      bangusLeaf.position.set(0.28, cy + 0.185, 0.0);
+      bangusLeaf.position.set(0.38, cy + 0.185, 0.0);
       st.add(bangusLeaf);
       const bangusBody = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.038, 0.14), lechonMeatM);
-      bangusBody.position.set(0.28, cy + 0.208, 0.0);
+      bangusBody.position.set(0.38, cy + 0.208, 0.0);
       st.add(bangusBody);
       for (let sq = 0; sq < 3; sq++) {
         const squid = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.17, 8), squidCreamM);
         squid.rotation.x = Math.PI / 2;
-        squid.position.set(0.58 + sq * 0.1, cy + 0.2, 0.0);
+        squid.position.set(0.68 + sq * 0.1, cy + 0.2, 0.0);
         st.add(squid);
       }
 
-      const seaPt = toWorld(0.46, cy + 0.28, 0.0);
+      const seaPt = toWorld(0.56, cy + 0.28, 0.0);
       spawnSteamColumn(seaPt.x, seaPt.y, seaPt.z, 4, 0.95, 0.3);
     } else if (spec.id === 'street_grill') {
       // STALL 5 (EAST MID-COURTYARD SUNLIT-AMBER MARQUEE): KWEK-KWEK WOK & BBQ GRILL
@@ -907,10 +907,10 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       const grillPt = toWorld(0.78, cy + 0.25, 0.0);
       spawnSteamColumn(grillPt.x, grillPt.y, grillPt.z, 4, 0.9, 0.28);
     } else if (spec.id === 'merienda_drinks') {
-      // STALL 6 (SE FRONT END-CAP FIERY RED-ORANGE MARQUEE!): SAMALAMIG, SORBETES & KAKANIN
+      // STALL 6 (SE COURTYARD-FACING FIERY RED-ORANGE MARQUEE): SAMALAMIG, SORBETES & KAKANIN
       const juiceMats = [sagoGulamanJuiceM, bukoPandanJuiceM];
       for (let d = 0; d < 2; d++) {
-        const dx = -0.68 + d * 0.34;
+        const dx = -0.84 + d * 0.34;
         const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 10), timberMat);
         stand.position.set(dx, cy + 0.04, -0.08);
         st.add(stand);
@@ -926,14 +926,14 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       }
 
       const iceBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.34), sorbetesCartBlueM);
-      iceBox.position.set(0.08, cy + 0.1, 0.04);
+      iceBox.position.set(0.04, cy + 0.1, 0.04);
       st.add(iceBox);
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.045, 0.36), sorbetesCartRedM);
-      stripe.position.set(0.08, cy + 0.1, 0.04);
+      stripe.position.set(0.04, cy + 0.1, 0.04);
       st.add(stripe);
       const scoopMats = [ubeM, cornYellowM];
       for (let c = 0; c < 2; c++) {
-        const cx = -0.02 + c * 0.2;
+        const cx = -0.06 + c * 0.2;
         const cone = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.095, 8), waffleConeM);
         cone.rotation.x = Math.PI;
         cone.position.set(cx, cy + 0.072, 0.25);
@@ -945,25 +945,25 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
 
       // Puffing Bamboo Puto Bumbong Steamer + Golden Bibingka & Halo-Halo
       const steamerTank = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.2), ironGrillM);
-      steamerTank.position.set(0.08, cy + 0.07, -0.22);
+      steamerTank.position.set(0.04, cy + 0.07, -0.22);
       st.add(steamerTank);
       for (const bx of [-0.08, 0.08]) {
         const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.18, 8), bambooM);
-        tube.position.set(0.08 + bx, cy + 0.21, -0.22);
+        tube.position.set(0.04 + bx, cy + 0.21, -0.22);
         st.add(tube);
         const ubeTip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.034, 7), ubeM);
-        ubeTip.position.set(0.08 + bx, cy + 0.31, -0.22);
+        ubeTip.position.set(0.04 + bx, cy + 0.31, -0.22);
         st.add(ubeTip);
       }
 
       const kak1 = buildBibingkaKakanin(1.05);
-      kak1.position.set(0.62, cy + 0.004, 0.06);
+      kak1.position.set(0.68, cy + 0.004, 0.06);
       st.add(kak1);
       const haloSample = buildHaloHalo(1.04);
-      haloSample.position.set(0.84, cy + 0.004, -0.14);
+      haloSample.position.set(0.96, cy + 0.004, -0.14);
       st.add(haloSample);
 
-      const bumbongPt = toWorld(0.08, cy + 0.36, -0.22);
+      const bumbongPt = toWorld(0.04, cy + 0.36, -0.22);
       spawnSteamColumn(bumbongPt.x, bumbongPt.y, bumbongPt.z, 4, 0.9, 0.26);
     }
   }
@@ -1208,11 +1208,11 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
   }
 
   const SELLER_SPECS: SellerSpec[] = [
-    // 1. NW Saffron Bay — Master Lechonero
+    // 1. NW Saffron Bay — Master Lechonero (inside bay behind counter z = -3.18, facing South +Z)
     {
       role: 'lechonero',
       x: -3.55,
-      z: -1.62,
+      z: -3.96,
       yaw: 0,
       skinHex: 0xd49c72,
       shirtHex: 0xf4ecdc,
@@ -1224,11 +1224,11 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       leftTool: 'tongs',
       phase: 0.2,
     },
-    // 2. NE Cream-Gold Bay — Palayok & Halo-Halo Kusinera
+    // 2. NE Cream-Gold Bay — Palayok & Halo-Halo Kusinera (inside bay behind counter z = -3.18, facing South +Z)
     {
       role: 'kusinera',
-      x: 3.45,
-      z: -1.62,
+      x: 3.35,
+      z: -3.96,
       yaw: 0,
       skinHex: 0xe0ac84,
       shirtHex: 0xf7efe0,
@@ -1239,11 +1239,11 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       rightTool: 'wooden_ladle',
       phase: 1.4,
     },
-    // 3. West Mid-Courtyard Crimson Bay — Sisig & Bulalo Chef
+    // 3. West Mid-Courtyard Crimson Bay — Sisig & Bulalo Chef (inside bay behind counter x = -5.72, facing East +X)
     {
       role: 'sisig_chef',
-      x: -6.48,
-      z: 1.85,
+      x: -6.5,
+      z: -0.25,
       yaw: Math.PI / 2,
       skinHex: 0xc98e62,
       shirtHex: 0xf0eadf,
@@ -1255,12 +1255,12 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       leftTool: 'spatula',
       phase: 2.3,
     },
-    // 4. SW Turquoise-Cyan Front Bay — Seafood Paluto Grill Master
+    // 4. SW Turquoise-Cyan Courtyard Bay — Seafood Paluto Grill Master (inside bay behind counter x = -5.72, facing East +X)
     {
       role: 'seafood_chef',
-      x: -6.38,
-      z: 6.18,
-      yaw: 0,
+      x: -6.5,
+      z: 4.3,
+      yaw: Math.PI / 2,
       skinHex: 0xc88f64,
       shirtHex: 0xdce8f0,
       apronHex: 0x136f85,
@@ -1271,11 +1271,11 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       leftTool: 'spatula',
       phase: 3.4,
     },
-    // 5. East Mid-Courtyard Sunlit-Amber Bay — Kwek-Kwek & Street Grill Vendor with Pamaypay Fan
+    // 5. East Mid-Courtyard Sunlit-Amber Bay — Kwek-Kwek & Street Grill Vendor (inside bay behind counter x = +5.72, facing West -X)
     {
       role: 'grill_vendor',
-      x: 6.48,
-      z: 1.85,
+      x: 6.5,
+      z: -0.25,
       yaw: -Math.PI / 2,
       skinHex: 0xd89f74,
       shirtHex: 0x263f5c,
@@ -1287,12 +1287,12 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
       leftTool: 'tongs',
       phase: 4.5,
     },
-    // 6. SE Fiery Red-Orange Front Bay — Samalamig & Kakanin Merienda Vendor
+    // 6. SE Fiery Red-Orange Courtyard Bay — Samalamig & Kakanin Vendor (inside bay behind counter x = +5.72, facing West -X)
     {
       role: 'samalamig_vendor',
-      x: 6.38,
-      z: 6.18,
-      yaw: 0,
+      x: 6.5,
+      z: 4.3,
+      yaw: -Math.PI / 2,
       skinHex: 0xe6b48e,
       shirtHex: 0xf4f0e2,
       apronHex: 0xc44b1e,

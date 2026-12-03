@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { LightingMood } from '../utils/uiState';
+import {
+  createRealisticPalmGeometries,
+  getTreeBarkTextures,
+  getTreeFoliageTextures,
+} from './RealisticTreeBuilder';
 import { markEcoDetail } from './SceneOptimizer';
+import { applyTreeWindShader, type WindUniforms } from './WindWeatherSystem';
 
 export interface SunriseCrestStallSpec {
   id:
@@ -145,10 +151,10 @@ export const FEAST_HALL_SPEC = {
       bayMaxX: -5.28,
       bayMinZ: 2.08,
       bayMaxZ: 6.52,
-      counterX: -6.36,
-      counterZ: 5.96,
-      yaw: 0,
-      counterW: 2.02,
+      counterX: -5.72,
+      counterZ: 4.3,
+      yaw: Math.PI / 2,
+      counterW: 2.88,
       counterD: 0.78,
       signBgTop: '#33D4E0',
       signBgBot: '#1393AD',
@@ -156,7 +162,7 @@ export const FEAST_HALL_SPEC = {
       signBorder: '#C6FAFF',
       awningColorA: 0x267a44,
       awningColorB: 0xd9a838,
-      frontSignFace: '+Z',
+      frontSignFace: '+X',
     },
     {
       id: 'street_grill',
@@ -187,10 +193,10 @@ export const FEAST_HALL_SPEC = {
       bayMaxX: 7.45,
       bayMinZ: 2.08,
       bayMaxZ: 6.52,
-      counterX: 6.36,
-      counterZ: 5.96,
-      yaw: 0,
-      counterW: 2.02,
+      counterX: 5.72,
+      counterZ: 4.3,
+      yaw: -Math.PI / 2,
+      counterW: 2.88,
       counterD: 0.78,
       signBgTop: '#F05324',
       signBgBot: '#B82012',
@@ -198,7 +204,7 @@ export const FEAST_HALL_SPEC = {
       signBorder: '#FFD266',
       awningColorA: 0xc43018,
       awningColorB: 0xf4b23c,
-      frontSignFace: '+Z',
+      frontSignFace: '-X',
     },
   ] as readonly SunriseCrestStallSpec[],
   // Walkable U-Shaped Second-Tier Mezzanine Viewing Deck (y = 3.10m, centered at z = +0.10m!)
@@ -273,13 +279,8 @@ export const FEAST_HALL_SPEC = {
     bottomY: 0.025,
     topY: 3.1,
   },
-  // 4 Classic Black Wrought-Iron Heritage Lamp Posts framing the South Courtyard Approach (Option 4 foreground!)
-  heritageLamps: [
-    [-5.25, 8.1],
-    [5.25, 8.1],
-    [-2.35, 8.45],
-    [2.35, 8.45],
-  ] as readonly [number, number][],
+  // Front heritage lamp posts removed to keep the South Courtyard Approach open and uncluttered
+  heritageLamps: [] as readonly [number, number][],
   lampPostRadius: 0.18,
   // 2 Lush Sculpted Tropical Palm Trees in stone planters framing SW & SE foreground corners with full walk clearance
   frontPalms: [
@@ -1028,6 +1029,7 @@ export interface FeastHallBuildOptions {
   maxAniso: number;
   addDetail: <T extends THREE.Object3D>(parent: THREE.Object3D, obj: T) => T;
   registerBumpMat: (mat: THREE.MeshStandardMaterial, scale: number) => THREE.MeshStandardMaterial;
+  windUniforms?: WindUniforms;
 }
 
 export interface FeastHallHandle {
@@ -1046,10 +1048,10 @@ export interface FeastHallHandle {
  * 5. 6 Illuminated Open-Front Ground-Level Palengke Bays with Color-Coded Backlit Fiesta Marquees
  *    & Striped Awnings flanking a wide 4.50m Central Fiesta Portal looking straight to Sunrise Hub
  * 6. Instanced Multi-Colored Triangular Fiesta Banderitas Bunting, Floating Cream Capiz Lanterns,
- *    4 Heritage Wrought-Iron Lamp Posts, 2 Sculpted Tropical Palm Trees & Unified Terracotta Courtyard
+ *    2 Wind-Swaying Botanical Tropical Palm Trees & Unified Terracotta Courtyard
  */
 export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHallHandle {
-  const { tables, maxAniso, addDetail, registerBumpMat } = opts;
+  const { tables, maxAniso, addDetail, registerBumpMat, windUniforms } = opts;
 
   const root = new THREE.Group();
   root.name = 'DapAySunriseCrestFeastHall';
@@ -1288,18 +1290,42 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     0.04
   );
 
+  const palmBarkTex = getTreeBarkTextures(Math.min(4, maxAniso));
+  const palmFoliageTex = getTreeFoliageTextures(Math.min(4, maxAniso));
+
   const palmTrunkMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4c34,
-    roughness: 0.88,
-    metalness: 0.02,
+    color: 0xffffff,
+    map: palmBarkTex.palmMap,
+    bumpMap: palmBarkTex.palmBump,
+    bumpScale: 0.16,
+    roughness: 0.9,
   });
 
   const palmFrondMat = new THREE.MeshStandardMaterial({
-    color: 0x2c6e38,
-    roughness: 0.66,
-    metalness: 0.02,
+    color: 0xffffff,
+    map: palmFoliageTex.palmFrondMap,
+    alphaTest: 0.38,
     side: THREE.DoubleSide,
+    vertexColors: true,
+    roughness: 0.72,
   });
+
+  if (windUniforms) {
+    applyTreeWindShader(palmTrunkMat, windUniforms, {
+      baseY: 0,
+      heightSpan: 4.8,
+      swayAmp: 0.34,
+      flutterAmp: 0.018,
+      tag: 'feast-front-palm-trunk',
+    });
+    applyTreeWindShader(palmFrondMat, windUniforms, {
+      baseY: 0,
+      heightSpan: 4.8,
+      swayAmp: 0.38,
+      flutterAmp: 0.15,
+      tag: 'feast-front-palm-crown',
+    });
+  }
 
   const soilMat = new THREE.MeshStandardMaterial({
     color: 0x35251a,
@@ -1689,32 +1715,27 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   northEastWall.rotation.y = Math.PI;
   root.add(northEastWall);
 
-  // 3B. Six Illuminated Open-Front Ground-Level Palengke Stalls
-  const buildStripedAwning = (
-    width: number,
-    depth: number,
-    colorA: number,
-    colorB: number
-  ): THREE.Group => {
-    const ag = new THREE.Group();
-    const stripes = 7;
-    const sw = width / stripes;
-    const matA = new THREE.MeshStandardMaterial({ color: colorA, roughness: 0.72 });
-    const matB = new THREE.MeshStandardMaterial({ color: colorB, roughness: 0.72 });
-    for (let i = 0; i < stripes; i++) {
-      const m = i % 2 === 0 ? matA : matB;
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(sw + 0.005, 0.045, depth), m);
-      slat.position.set(-width * 0.5 + sw * (i + 0.5), 0, 0);
-      slat.castShadow = true;
-      ag.add(slat);
-      // Crisp scalloped valance lip hanging off front edge
-      const val = new THREE.Mesh(new THREE.BoxGeometry(sw + 0.005, 0.14, 0.03), m);
-      val.position.set(-width * 0.5 + sw * (i + 0.5), -0.08, depth * 0.5);
-      ag.add(val);
-    }
-    return ag;
-  };
+  // South Outer End-Cap Wall — West Wing (z = +6.50, x in [-7.45 .. -5.33], local +X points world +X)
+  const southWestWall = buildUnifiedExteriorWall({
+    totalW: 2.12,
+    pilasterXs: [-1.0], // Aligns with outer SW corner at x = -7.39; inner edge meets [-5.26, 6.48] corner column
+    windows: [{ localX: 0.04, width: 0.96 }],
+    sconceXs: [-1.0],
+  });
+  southWestWall.position.set(-6.39, 0, 6.5);
+  root.add(southWestWall);
 
+  // South Outer End-Cap Wall — East Wing (z = +6.50, x in [+5.33 .. +7.45], local +X points world +X)
+  const southEastWall = buildUnifiedExteriorWall({
+    totalW: 2.12,
+    pilasterXs: [1.0], // Aligns with outer SE corner at x = +7.39; inner edge meets [+5.26, 6.48] corner column
+    windows: [{ localX: -0.04, width: 0.96 }],
+    sconceXs: [1.0],
+  });
+  southEastWall.position.set(6.39, 0, 6.5);
+  root.add(southEastWall);
+
+  // 3B. Six Uniform Single-Front Open-Courtyard Ground-Level Palengke Stalls
   for (const stall of FEAST_HALL_SPEC.stalls) {
     const bw = stall.bayMaxX - stall.bayMinX;
     const bd = stall.bayMaxZ - stall.bayMinZ;
@@ -1729,52 +1750,30 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     ceiling.position.y = groundH - 0.05;
     bg.add(ceiling);
 
-    // Build interior tiled backdrop walls leaving the customer-facing front completely open!
+    // Build interior tiled backdrop walls leaving ONE single customer-facing courtyard front completely open!
     const wallH = groundH - 0.08;
     const wallY = pad.floorY + wallH * 0.5;
 
     if (stall.frontSignFace === '+Z') {
-      const isSouthEndCap = stall.id === 'seafood_paluto' || stall.id === 'merienda_drinks';
-
-      // Rear North wall (inset 0.09m from outer facade plane so interior tile never pokes through exterior stucco)
+      // North-wing stalls (Ihawan & Lechon, Palayok & Halo-Halo) facing South (+Z) into the courtyard
       const backWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.12, wallH, 0.12), warmTileInteriorMat);
       backWall.position.set(0, wallY, -bd * 0.5 + 0.14);
       backWall.castShadow = true;
       backWall.receiveShadow = true;
       bg.add(backWall);
 
-      // Side partition walls (for SW & SE front end-caps, keep inner courtyard side half-open with counter-height dwarf wall!)
       for (const sx of [-1, 1]) {
-        const isInnerCourtyardWall =
-          isSouthEndCap && ((stall.id === 'seafood_paluto' && sx === 1) || (stall.id === 'merienda_drinks' && sx === -1));
-        if (isInnerCourtyardWall) {
-          // Open side display counter overlooking the dining tables (adobe plinth + cream stucco + warm teak counter sill)
-          const dwarfBase = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, bd - 0.12), adobePlinthMat);
-          dwarfBase.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.21, 0);
-          bg.add(dwarfBase);
-          const dwarf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, bd - 0.14), exteriorStuccoMat);
-          dwarf.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.67, 0);
-          bg.add(dwarf);
-          const sill = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.065, bd - 0.08), warmTimberMat);
-          sill.position.set(sx * (bw * 0.5 - 0.07), pad.floorY + 0.94, 0);
-          bg.add(sill);
-        } else {
-          const isOuterWing =
-            (stall.id === 'seafood_paluto' && sx === -1) || (stall.id === 'merienda_drinks' && sx === 1);
-          const insetX = isOuterWing ? 0.14 : 0.07;
-          const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.1), warmTileInteriorMat);
-          sWall.position.set(sx * (bw * 0.5 - insetX), wallY, 0);
-          sWall.castShadow = true;
-          bg.add(sWall);
-        }
+        const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.1), warmTileInteriorMat);
+        sWall.position.set(sx * (bw * 0.5 - 0.07), wallY, 0);
+        sWall.castShadow = true;
+        bg.add(sWall);
       }
 
-      // Warm backlit kitchen display shelves along the rear tiled wall (Option 4 glowing yellow shelves!)
+      // Warm backlit kitchen display shelves along the rear tiled wall
       for (const sy of [1.18, 1.58]) {
         const shelf = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.36, 0.05, 0.24), warmTimberMat);
         shelf.position.set(0, sy, -bd * 0.5 + 0.3);
         bg.add(shelf);
-        // Glowing warm display bottles / jars on shelves
         for (let k = -2; k <= 2; k++) {
           const jar = new THREE.Mesh(
             new THREE.CylinderGeometry(0.048, 0.054, 0.18, 7),
@@ -1787,7 +1786,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
         }
       }
 
-      // Vibrant Backlit Marquee Signboard right under the walnut mezzanine fascia!
+      // Vibrant Backlit Marquee Signboard right under the walnut mezzanine fascia
       const signTex = getStallMarqueeTexture(stall, maxAniso);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
@@ -1807,34 +1806,22 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
       signFace.position.set(0, groundH - signH * 0.5 - 0.05, bd * 0.5 + 0.045);
       bg.add(signFace);
-
-      // Projecting Striped Fiesta Awning directly beneath the vibrant marquee sign for SW & SE front end-caps!
-      if (isSouthEndCap) {
-        const awning = buildStripedAwning(signW, 0.62, stall.awningColorA, stall.awningColorB);
-        awning.position.set(0, groundH - signH - 0.18, bd * 0.5 + 0.24);
-        awning.rotation.x = 0.26;
-        bg.add(awning);
-
-        // Secondary glowing side marquee facing inward toward the courtyard dining tables!
-        const sideSign = new THREE.Mesh(new THREE.PlaneGeometry(bd * 0.68, 0.54), signMat);
-        const sideDir = stall.id === 'seafood_paluto' ? 1 : -1;
-        sideSign.position.set(sideDir * (bw * 0.5 + 0.015), groundH - 0.34, 0.15);
-        sideSign.rotation.y = sideDir * (Math.PI / 2);
-        bg.add(sideSign);
-      }
     } else {
-      // Mid-courtyard West (+X facing: Sisig & Bulalo) & East (-X facing: Kwek-Kwek & Grill) open-front stalls
+      // West-wing (+X: Sisig & Bulalo, Seafood Paluto) & East-wing (-X: Kwek-Kwek & Grill, Samalamig & Kakanin) stalls
       const faceDir = stall.frontSignFace === '+X' ? 1 : -1;
+      const isSouthEndCap = stall.id === 'seafood_paluto' || stall.id === 'merienda_drinks';
+
       // Outer perimeter tiled interior back wall (inset cleanly inside the unified outer stucco wall)
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.06), warmTileInteriorMat);
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, wallH, bd - 0.12), warmTileInteriorMat);
       backWall.position.set(-faceDir * (bw * 0.5 - 0.14), wallY, 0);
       backWall.castShadow = true;
       bg.add(backWall);
 
-      // North & South divider walls
+      // North & South divider walls (inset South end-cap wall 0.14m so interior tile never pokes through outer stucco)
       for (const sz of [-1, 1]) {
+        const insetZ = isSouthEndCap && sz === 1 ? 0.14 : 0.07;
         const dWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.16, wallH, 0.14), warmTileInteriorMat);
-        dWall.position.set(faceDir * 0.04, wallY, sz * (bd * 0.5 - 0.07));
+        dWall.position.set(faceDir * 0.04, wallY, sz * (bd * 0.5 - insetZ));
         bg.add(dWall);
       }
 
@@ -1845,7 +1832,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
         bg.add(shelf);
       }
 
-      // Vibrant Backlit Marquee Signboard facing inward into the bustling dining court!
+      // Single Vibrant Backlit Marquee Signboard facing inward into the bustling dining court
       const signTex = getStallMarqueeTexture(stall, maxAniso);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
@@ -2977,132 +2964,68 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   root.add(tableTopI, tableApronI, tablePedI);
 
   // -------------------------------------------------------------------------
-  // 9. OPTION 4 FOREGROUND FRAMING: 4 CLASSIC BLACK WROUGHT-IRON HERITAGE
-  //    LAMP POSTS & 2 LUSH SCULPTED TROPICAL PALM TREES IN PLANTER BEDS!
+  // 9. FOREGROUND FRAMING: 2 DETAILED WIND-SWAYING TROPICAL PALM TREES IN PLANTER BEDS
   // -------------------------------------------------------------------------
-  const lampBaseGeo = new THREE.CylinderGeometry(0.14, 0.21, 0.56, 8);
-  const lampShaftGeo = new THREE.CylinderGeometry(0.048, 0.075, 2.38, 8);
-  const lampNeckGeo = new THREE.CylinderGeometry(0.11, 0.06, 0.14, 8);
-  const lampLanternGeo = new THREE.CylinderGeometry(0.17, 0.12, 0.36, 6);
-  const lampRoofGeo = new THREE.ConeGeometry(0.24, 0.2, 6);
-  const lampFinialGeo = new THREE.SphereGeometry(0.048, 8, 6);
+  // Carved stone circular planter beds framing the South-West & South-East market corners
+  const planterPotGeo = new THREE.CylinderGeometry(0.56, 0.62, 0.42, 12);
+  const planterRimGeo = new THREE.TorusGeometry(0.57, 0.055, 6, 16);
+  const planterSoilGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10);
 
-  for (const [lx, lz] of FEAST_HALL_SPEC.heritageLamps) {
-    const lp = new THREE.Group();
-    lp.position.set(lx, padY, lz);
+  for (const [px, pz] of FEAST_HALL_SPEC.frontPalms) {
+    const planter = new THREE.Group();
+    planter.position.set(px, 0, pz);
 
-    const base = new THREE.Mesh(lampBaseGeo, wroughtIronMat);
-    base.position.y = 0.28;
-    base.castShadow = true;
-    lp.add(base);
-
-    const shaft = new THREE.Mesh(lampShaftGeo, wroughtIronMat);
-    shaft.position.y = 0.56 + 1.19;
-    shaft.castShadow = true;
-    lp.add(shaft);
-
-    const neck = new THREE.Mesh(lampNeckGeo, wroughtIronMat);
-    neck.position.y = 2.98;
-    lp.add(neck);
-
-    const glass = new THREE.Mesh(lampLanternGeo, lampGlassMat);
-    glass.position.y = 3.22;
-    lp.add(glass);
-
-    const hood = new THREE.Mesh(lampRoofGeo, wroughtIronMat);
-    hood.position.y = 3.48;
-    lp.add(hood);
-
-    const fin = new THREE.Mesh(lampFinialGeo, antiqueBronzeMat);
-    fin.position.y = 3.6;
-    lp.add(fin);
-
-    root.add(lp);
-  }
-
-  // 2 Lush Sculpted Tropical Palm Trees framing the South-West & South-East market corners
-  const buildTropicalPalm = (px: number, pz: number, leanDir: number) => {
-    const pg = new THREE.Group();
-    pg.position.set(px, 0, pz);
-
-    // Carved stone circular planter bed + rich soil
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.42, 12), adobePlinthMat);
+    const pot = new THREE.Mesh(planterPotGeo, adobePlinthMat);
     pot.position.y = 0.21;
     pot.castShadow = true;
     pot.receiveShadow = true;
-    pg.add(pot);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.055, 6, 16), limestoneTrimMat);
+    planter.add(pot);
+
+    const rim = new THREE.Mesh(planterRimGeo, limestoneTrimMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.y = 0.42;
-    pg.add(rim);
-    const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10), soilMat);
+    planter.add(rim);
+
+    const soil = new THREE.Mesh(planterSoilGeo, soilMat);
     soil.position.y = 0.4;
-    pg.add(soil);
+    planter.add(soil);
 
-    // Curved segmented tropical coconut trunk rising gracefully to y = 3.75m
-    const segs = 9;
-    let curX = 0;
-    let curY = 0.42;
-    for (let s = 0; s < segs; s++) {
-      const t = s / segs;
-      const rBot = THREE.MathUtils.lerp(0.18, 0.1, t);
-      const rTop = THREE.MathUtils.lerp(0.165, 0.095, (s + 1) / segs);
-      const segH = 0.39;
-      const tilt = leanDir * (0.04 + t * 0.1);
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH + 0.03, 8), palmTrunkMat);
-      seg.position.set(curX + Math.sin(tilt) * segH * 0.5, curY + segH * 0.5, 0);
-      seg.rotation.z = -tilt;
-      seg.castShadow = true;
-      pg.add(seg);
-      curX += Math.sin(tilt) * segH;
-      curY += Math.cos(tilt) * segH;
-    }
+    root.add(planter);
+  }
 
-    // Crown of 9 Lush Arching Feathery Tropical Palm Fronds + Coconuts
-    const crown = new THREE.Group();
-    crown.position.set(curX, curY, 0);
-    for (let c = 0; c < 3; c++) {
-      const ca = (c / 3) * Math.PI * 2;
-      const nut = new THREE.Mesh(new THREE.SphereGeometry(0.095, 7, 6), warmTimberMat);
-      nut.position.set(Math.cos(ca) * 0.14, -0.06, Math.sin(ca) * 0.14);
-      crown.add(nut);
-    }
+  // Detailed ringed coconut palm trunks + 13 feathered 3-tier arching fronds matching all other park palms
+  const { trunkGeo: frontPalmTrunkGeo, crownGeo: frontPalmCrownGeo } =
+    createRealisticPalmGeometries(4.8, 0.68);
+  const frontPalmCount = FEAST_HALL_SPEC.frontPalms.length;
+  const frontPalmTrunkI = new THREE.InstancedMesh(frontPalmTrunkGeo, palmTrunkMat, frontPalmCount);
+  const frontPalmCrownI = new THREE.InstancedMesh(frontPalmCrownGeo, palmFrondMat, frontPalmCount);
+  frontPalmTrunkI.castShadow = true;
+  frontPalmTrunkI.receiveShadow = true;
+  frontPalmCrownI.castShadow = true;
+  frontPalmCrownI.receiveShadow = true;
 
-    const frondCount = 9;
-    for (let f = 0; f < frondCount; f++) {
-      const yaw = (f / frondCount) * Math.PI * 2 + (leanDir > 0 ? 0.3 : 0);
-      const frondGrp = new THREE.Group();
-      frondGrp.rotation.y = yaw;
-      frondGrp.rotation.x = 0.35 + (f % 2) * 0.24;
+  const palmDummy = new THREE.Object3D();
+  const palmTint = new THREE.Color();
+  FEAST_HALL_SPEC.frontPalms.forEach(([px, pz], idx) => {
+    const isWest = px < 0;
+    // Lean symmetrically outward away from the Feast Hall corners toward South-West / South-East
+    palmDummy.position.set(px, 0.36, pz);
+    palmDummy.rotation.set(0, isWest ? -Math.PI + 0.36 : -0.36, 0);
+    palmDummy.scale.setScalar(isWest ? 0.94 : 0.98);
+    palmDummy.updateMatrix();
+    frontPalmTrunkI.setMatrixAt(idx, palmDummy.matrix);
+    frontPalmCrownI.setMatrixAt(idx, palmDummy.matrix);
 
-      // Sculpted 3-segment arching palm frond leaf blade
-      const f1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.92), palmFrondMat);
-      f1.position.set(0, 0.08, 0.46);
-      f1.rotation.x = -0.18;
-      f1.castShadow = true;
-      frondGrp.add(f1);
-
-      const f2 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.022, 0.85), palmFrondMat);
-      f2.position.set(0, 0.05, 1.24);
-      f2.rotation.x = 0.28;
-      f2.castShadow = true;
-      frondGrp.add(f2);
-
-      const f3 = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 4), palmFrondMat);
-      f3.scale.set(1, 1, 0.14);
-      f3.position.set(0, -0.22, 1.82);
-      f3.rotation.x = Math.PI / 2 + 0.65;
-      frondGrp.add(f3);
-
-      crown.add(frondGrp);
-    }
-
-    pg.add(crown);
-    root.add(pg);
-  };
-
-  buildTropicalPalm(FEAST_HALL_SPEC.frontPalms[0][0], FEAST_HALL_SPEC.frontPalms[0][1], -1);
-  buildTropicalPalm(FEAST_HALL_SPEC.frontPalms[1][0], FEAST_HALL_SPEC.frontPalms[1][1], 1);
+    const shade = isWest ? 0.92 : 0.98;
+    palmTint.setRGB(0.2 * shade, 0.54 * shade, 0.23 * shade);
+    frontPalmCrownI.setColorAt(idx, palmTint);
+  });
+  frontPalmTrunkI.instanceMatrix.needsUpdate = true;
+  frontPalmTrunkI.computeBoundingSphere();
+  frontPalmCrownI.instanceMatrix.needsUpdate = true;
+  if (frontPalmCrownI.instanceColor) frontPalmCrownI.instanceColor.needsUpdate = true;
+  frontPalmCrownI.computeBoundingSphere();
+  root.add(frontPalmTrunkI, frontPalmCrownI);
 
   // -------------------------------------------------------------------------
   // 10. Balanced Warm Fiesta Sunset PointLights (Auto-Pooled) & Mood Hooks

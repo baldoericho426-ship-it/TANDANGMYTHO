@@ -8,6 +8,7 @@ import {
   DiwataSplashEvent,
   getDiwataRapidsBoulders,
 } from './DiwataRapidsBuilder';
+import type { CarouselMountKind } from './CarouselMenagerieBuilder';
 
 export interface RidePhysicsRefs {
   bakunawa: { f: CoasterFrames; cars: THREE.Group[]; p: number; kmh: number };
@@ -25,7 +26,13 @@ export interface RidePhysicsRefs {
   };
   tower: {
     gond: THREE.Group;
+    innerCarriage?: THREE.Group;
+    catchCar?: THREE.Group;
+    cables?: THREE.Mesh[];
+    sheaves?: THREE.Mesh[];
     beacons: THREE.Sprite[];
+    sheaveY?: number;
+    catchCarOffset?: number;
     h: number;
     v: number;
     lbl: string;
@@ -37,7 +44,7 @@ export interface RidePhysicsRefs {
   };
   carousel: {
     tt: THREE.Group;
-    riders: { m: THREE.Group; by: number; ph: number }[];
+    riders: { m: THREE.Group; by: number; ph: number; kind?: CarouselMountKind }[];
   };
   collisionWorld: ParkCollisionWorld;
 }
@@ -182,6 +189,10 @@ export class RidePhysicsSystem {
   private tReboundVel = 0;
   private tReleasePulse = 0;
   private tActionIntensity = 0.0;
+  private tCatchY = 14.5 + 1.08;
+  private tCatchVelY = 0;
+  private tDropElapsed = 0;
+  private tSheaveAngle = 0;
   private tColliderIdx = -1;
 
   // --- Diwata Rapids State ---
@@ -726,10 +737,11 @@ export class RidePhysicsSystem {
   }
 
   /* =========================================================================
-     3. TORE NG GINTONG SUSI — Newtonian Free-Fall, Eddy Brakes & Solid Deck Stop
+     3. TORE NG GINTONG SUSI — Newtonian Free-Fall, Eddy Brakes, Catch-Car & Cables
      ========================================================================= */
   private stepDropTower(dt: number, _t: number, _windNorm: number) {
     this.tReleasePulse = Math.max(0, this.tReleasePulse - dt * 3.8);
+    const catchOff = this.refs.tower.catchCarOffset ?? 1.08;
 
     if (this.tPhase === 'BOARDING') {
       this.tPhaseTimer += dt;
@@ -748,11 +760,24 @@ export class RidePhysicsSystem {
       this.tSpinVel = THREE.MathUtils.lerp(this.tSpinVel, 0, Math.min(1, dt * 4));
       this.tVertG = THREE.MathUtils.lerp(this.tVertG, 1.0, Math.min(1, dt * 8));
 
-      if (this.tPhaseTimer >= 2.4) {
+      // Decoupled catch-car descends smoothly and latches onto parked gondola before next ascent
+      const dockY = this.tHeight + catchOff;
+      const catchGap = this.tCatchY - dockY;
+      if (catchGap > 0.015) {
+        const descentRate = THREE.MathUtils.clamp(catchGap * 4.5, 1.4, 9.6);
+        this.tCatchVelY = -descentRate;
+        this.tCatchY = Math.max(dockY, this.tCatchY - descentRate * dt);
+      } else {
+        this.tCatchY = dockY;
+        this.tCatchVelY = 0;
+      }
+
+      if (this.tPhaseTimer >= 2.4 && this.tCatchY <= dockY + 0.04) {
         this.tPhase = 'ASCENDING';
         this.tPhaseTimer = 0;
         this.tRebound = 0;
         this.tReboundVel = 0;
+        this.tCatchY = this.tYL + catchOff;
       }
     } else if (this.tPhase === 'ASCENDING') {
       // Smooth hydraulic ease-in at bottom and ease-out approaching summit crown
@@ -768,11 +793,15 @@ export class RidePhysicsSystem {
       this.tHeight += this.tVelY * dt;
       this.tSpinVel = THREE.MathUtils.lerp(this.tSpinVel, 0.26, Math.min(1, dt * 2.5));
       this.tVertG = THREE.MathUtils.lerp(this.tVertG, 1.0 + accel / GRAVITY, Math.min(1, dt * 8));
+      this.tCatchY = this.tHeight + catchOff;
+      this.tCatchVelY = this.tVelY;
 
-      // Solid upper crown stop buffer: never penetrates golden key crown
+      // Solid upper crown stop buffer: never penetrates machinery catwalk
       if (this.tHeight >= this.tYH) {
         this.tHeight = this.tYH;
         this.tVelY = 0;
+        this.tCatchY = this.tYH + catchOff;
+        this.tCatchVelY = 0;
         this.tPhase = 'SUMMIT HOLD!';
         this.tPhaseTimer = 0;
       }
@@ -780,6 +809,8 @@ export class RidePhysicsSystem {
       this.tPhaseTimer += dt;
       this.tHeight = this.tYH;
       this.tVelY = 0;
+      this.tCatchY = this.tYH + catchOff;
+      this.tCatchVelY = 0;
       // Gently slow panoramic spin to heighten suspense
       this.tSpinVel = THREE.MathUtils.lerp(this.tSpinVel, 0.04, Math.min(1, dt * 2.2));
       this.tVertG = THREE.MathUtils.lerp(this.tVertG, 1.0, Math.min(1, dt * 10));
@@ -787,16 +818,31 @@ export class RidePhysicsSystem {
       if (this.tPhaseTimer >= 1.95) {
         this.tPhase = 'FREE-FALL DROP!';
         this.tPhaseTimer = 0;
+        this.tDropElapsed = 0;
         this.tReleasePulse = 1.0; // Mechanical latch release jolt!
         this.tVelY = -0.6;
       }
     } else if (this.tPhase === 'FREE-FALL DROP!') {
       // True Newtonian gravitational free-fall (scaled cleanly to 28.4m visual drop height -> ~94 km/h)
+      this.tDropElapsed += dt;
       const dropGrav = 16.4;
       this.tVelY -= dropGrav * dt;
       this.tHeight += this.tVelY * dt;
       this.tSpinVel = THREE.MathUtils.lerp(this.tSpinVel, 0.08, Math.min(1, dt * 2));
       this.tVertG = THREE.MathUtils.lerp(this.tVertG, 0.02, Math.min(1, dt * 14));
+
+      // Catch-car holds at summit for 0.45s so separation is dramatic, then begins smooth retrieval descent
+      if (this.tDropElapsed > 0.45) {
+        const minSafeY = this.tHeight + catchOff + 0.65;
+        if (this.tCatchY > minSafeY) {
+          this.tCatchVelY = -9.2;
+          this.tCatchY = Math.max(minSafeY, this.tCatchY - 9.2 * dt);
+        } else {
+          this.tCatchVelY = 0;
+        }
+      } else {
+        this.tCatchVelY = 0;
+      }
 
       if (this.tHeight <= this.tYBrake) {
         this.tPhase = 'MAGNETIC BRAKE';
@@ -815,6 +861,15 @@ export class RidePhysicsSystem {
 
       const pullG = THREE.MathUtils.clamp(1.0 + brakeAccel / GRAVITY, 1.1, 3.55);
       this.tVertG = THREE.MathUtils.lerp(this.tVertG, pullG, Math.min(1, dt * 10));
+
+      // Catch-car continues smooth retrieval descent cleanly behind the braking gondola
+      const minSafeY = this.tHeight + catchOff + 0.35;
+      if (this.tCatchY > minSafeY) {
+        this.tCatchVelY = -9.2;
+        this.tCatchY = Math.max(minSafeY, this.tCatchY - 9.2 * dt);
+      } else {
+        this.tCatchVelY = 0;
+      }
 
       // Solid catch-car bumper contact at boarding deck (strict non-interpenetration y >= yL)
       if (this.tHeight <= this.tYL) {
@@ -847,17 +902,23 @@ export class RidePhysicsSystem {
     }
 
     this.tSpin += this.tSpinVel * dt;
+    // Rotate overhead 0.38m-radius cable sheaves in physical lockstep with hoist catch-car travel
+    this.tSheaveAngle += (this.tCatchVelY / 0.38) * dt;
   }
 
   private applyDropTowerTransforms(t: number, windNorm: number) {
     const tw = this.refs.tower;
+    const catchOff = tw.catchCarOffset ?? 1.08;
+    const sheaveY = tw.sheaveY ?? 35.15;
     let gy = this.tHeight;
+    let cy = this.tCatchY;
     let pulseScale = 1.0;
 
     if (this.tPhase === 'SUMMIT HOLD!') {
       // Subtle wind micro-sway + cable tension tremor at 33m summit
       const sway = (0.025 + windNorm * 0.045) * Math.sin(t * (14 + windNorm * 8));
       gy += sway;
+      cy += sway;
       pulseScale = 1.2 + 0.3 * Math.sin(t * 18);
     } else if (this.tPhase === 'FREE-FALL DROP!') {
       pulseScale = 1.38;
@@ -865,6 +926,7 @@ export class RidePhysicsSystem {
 
     // Strict physical floor clamp
     gy = Math.max(this.tYL, Math.min(this.tYH + 0.08, gy));
+    cy = Math.max(gy + catchOff, Math.min(this.tYH + catchOff + 0.08, cy));
 
     tw.h = gy;
     tw.v = Math.abs(this.tVelY) * 3.6;
@@ -872,8 +934,33 @@ export class RidePhysicsSystem {
     tw.gond.position.y = gy;
     tw.gond.rotation.y = this.tSpin;
 
+    // Non-rotating inner guide carriage stays locked to the 4 vertical steel guide rails & brake fins
+    if (tw.innerCarriage) {
+      tw.innerCarriage.position.y = gy;
+    }
+
+    // Decoupled steel hoist catch-car + taut wire-rope hoist cables + spinning overhead sheaves
+    if (tw.catchCar) {
+      tw.catchCar.position.y = cy;
+    }
+    if (tw.cables && tw.cables.length > 0) {
+      const cableBot = cy + 0.3;
+      const cableLen = Math.max(0.2, sheaveY - cableBot);
+      const cableMidY = (sheaveY + cableBot) * 0.5;
+      for (let i = 0; i < tw.cables.length; i++) {
+        tw.cables[i].position.y = cableMidY;
+        tw.cables[i].scale.y = cableLen;
+      }
+    }
+    if (tw.sheaves && tw.sheaves.length > 0) {
+      for (let i = 0; i < tw.sheaves.length; i++) {
+        tw.sheaves[i].rotation.z = this.tSheaveAngle;
+      }
+    }
+
+    const baseBeaconSizes = [10.0, 7.6, 6.4];
     for (let i = 0; i < tw.beacons.length; i++) {
-      const sc = (11 - i * 1.2) * pulseScale;
+      const sc = (baseBeaconSizes[i] ?? 8.0) * pulseScale;
       tw.beacons[i].scale.set(sc, sc, 1);
     }
 
@@ -1242,10 +1329,11 @@ export class RidePhysicsSystem {
       r.m.position.y = Math.max(r.by - 0.34, r.by + lift);
       // Subtle forward/back galloping pitch linked to upward cam velocity
       const gallopVel = Math.cos(this.cCamPhase + r.ph) * ampScale;
-      if (i % 2 === 0) {
-        // Golden roosters face local +X
+      if (r.kind !== 'carriage') {
+        // Mythical creature mounts face local +X (galloping forward pitch)
         r.m.rotation.z = gallopVel * 0.065;
       } else {
+        // Royal kalesa carriages face local +Z (gentle rocking pitch)
         r.m.rotation.x = gallopVel * 0.04;
       }
     }

@@ -9,6 +9,7 @@ import {
 import { getSeatedRiderGeometries, SeatedRiderGeometrySet } from './RealisticHumanBuilder';
 import { mkTex } from './texturesAndShaders';
 import { markDynamicSubtree } from './SceneOptimizer';
+import type { CarouselMountRecord } from './CarouselMenagerieBuilder';
 
 export interface RideThrillSnapshot {
   bakunawa: { pos: THREE.Vector3; intensity: number; inverted: boolean };
@@ -23,7 +24,7 @@ export interface RidePassengerSetup {
   towerGondola: THREE.Group;
   sarimanokVehicles: { sw: THREE.Group }[];
   diwataRafts: { m: THREE.Group }[];
-  carouselMounts: { m: THREE.Group }[];
+  carouselMounts: CarouselMountRecord[];
 }
 
 interface SeatedPassenger {
@@ -296,20 +297,24 @@ export class RidePassengersSystem {
       }
     });
 
-    // 5. Grand Carousel: 1 rider per golden rooster + 2 riders per ornate kalesa carriage (12 riders)
+    // 5. Grand Carousel: 1 straddled rider per mythical creature (6) + 2 bench riders per royal carriage (4) = 10 riders
     setup.carouselMounts.forEach((mount, mi) => {
-      const isRooster = mi % 2 === 0;
-      if (isRooster) {
-        // Compensate for makeRooster(0.76, true) scale so rider matches park scale cleanly
-        const rider = buildSeatedPassenger(pool, seed++, 0.92 / 0.76, true, mi === 0 ? 'carousel' : null);
-        rider.root.position.set(-0.08, 2.04, 0);
-        rider.root.rotation.y = Math.PI / 2; // Face +X (rooster forward direction)
+      if (mount.kind === 'creature') {
+        const rider = buildSeatedPassenger(
+          pool,
+          seed++,
+          mount.riderScale,
+          true,
+          mi === 0 ? 'carousel' : null
+        );
+        rider.root.position.set(mount.saddleX, mount.saddleY, mount.saddleZ);
+        rider.root.rotation.y = Math.PI / 2; // Face +X (creature forward direction)
         mount.m.add(rider.root);
         this.carouselRiders.push(rider);
       } else {
         for (const sx of [-0.26, 0.26]) {
-          const rider = buildSeatedPassenger(pool, seed++, 0.9, false, null);
-          rider.root.position.set(sx, 0.78, -0.14);
+          const rider = buildSeatedPassenger(pool, seed++, mount.riderScale, false, null);
+          rider.root.position.set(mount.saddleX + sx, mount.saddleY, mount.saddleZ);
           mount.m.add(rider.root);
           this.carouselRiders.push(rider);
         }

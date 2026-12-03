@@ -247,7 +247,7 @@ test('Sunrise Hub Pavilion is walkable through all 4 cardinal portals while colu
   assert.equal(sampleSunriseHubWalkY(centerX + 3.2, centerZ - 2.1, 0), terraceY);
 });
 
-test('Dap-ay Sunrise Crest central portal and courtyard are walkable while all 6 palengke bays, heritage lamps, and front palms stay solid', () => {
+test('Dap-ay Sunrise Crest central portal and courtyard are walkable while all 6 palengke bays and front palms stay solid', () => {
   const world = new ParkCollisionWorld();
   const radius = 0.36;
 
@@ -260,6 +260,8 @@ test('Dap-ay Sunrise Crest central portal and courtyard are walkable while all 6
     [0, -6.3], // North exit threshold toward Sunrise Hub
     [-4.65, -0.25], // Clear customer lane in front of West Sisig & Bulalo stall
     [4.65, -0.25], // Clear customer lane in front of East Kwek-Kwek & Grill stall
+    [-4.65, 4.3], // Clear customer lane in front of SW Seafood Paluto stall
+    [4.65, 4.3], // Clear customer lane in front of SE Samalamig & Kakanin stall
   ];
   for (const [px, pz] of openSpots) {
     const probe = { x: px, z: pz };
@@ -288,11 +290,20 @@ test('Dap-ay Sunrise Crest central portal and courtyard are walkable while all 6
     assert.equal(world.resolveAgent2D(probe, radius), false, `Palengke stall bay ${stall.id} must resolve cleanly`);
   }
 
-  // 4. All 4 heritage wrought-iron lamp posts and 2 front tropical palm planters must be solid
-  for (const [lx, lz] of FEAST_HALL_SPEC.heritageLamps) {
-    const probe = { x: lx + 0.04, z: lz - 0.03 };
-    assert.equal(world.resolveAgent2D(probe, radius), true, `Heritage lamp at (${lx}, ${lz}) must be solid`);
-    assert.equal(world.resolveAgent2D(probe, radius), false, `Heritage lamp at (${lx}, ${lz}) must resolve cleanly`);
+  // 4. Former front lamp post spots stay unobstructed and 2 front tropical palm planters remain solid
+  assert.equal(FEAST_HALL_SPEC.heritageLamps.length, 0);
+  for (const [lx, lz] of [
+    [-5.25, 8.1],
+    [5.25, 8.1],
+    [-2.35, 8.45],
+    [2.35, 8.45],
+  ] as const) {
+    const probe = { x: lx, z: lz };
+    assert.equal(
+      world.resolveAgent2D(probe, radius),
+      false,
+      `Former front lamp spot (${lx}, ${lz}) must stay unobstructed`
+    );
   }
   for (const [px, pz] of FEAST_HALL_SPEC.frontPalms) {
     const probe = { x: px + 0.05, z: pz - 0.04 };
