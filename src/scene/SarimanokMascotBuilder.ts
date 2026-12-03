@@ -28,6 +28,7 @@ export interface SarimanokMascotRuntime {
   setMood: (mood: LightingMood) => void;
   setEco: (eco: boolean) => void;
   triggerGreet: () => void;
+  notifySelfiePose: (guestX: number, guestZ: number, flashFired: boolean) => void;
   update: (t: number, dt: number, focusPos?: THREE.Vector3 | null) => void;
 }
 
@@ -1646,6 +1647,10 @@ export function buildSarimanokMascot(opts: {
   // 4. ZERO-GC EXPRESSIVE THEME-PARK MASCOT ANIMATION LOOP
   // -------------------------------------------------------------------------
   let greetTimer = 0;
+  let selfieActiveTimer = 0;
+  let selfieFlashTimer = 0;
+  let selfiePoseBlend = 0;
+  let selfieSideSign = 0; // -1 = guest on Sari's left, +1 = guest on Sari's right
   let hovered = false;
   let ecoMode = false;
   let blinkTimer = 2.4;
@@ -1656,6 +1661,7 @@ export function buildSarimanokMascot(opts: {
 
   const _worldPos = new THREE.Vector3();
   const _localFocus = new THREE.Vector3();
+  const _selfieCamPos = new THREE.Vector3();
 
   return {
     group: root,
@@ -1688,24 +1694,57 @@ export function buildSarimanokMascot(opts: {
     triggerGreet: () => {
       greetTimer = 2.6;
     },
+    notifySelfiePose: (guestX: number, guestZ: number, flashFired: boolean) => {
+      selfieActiveTimer = 0.35;
+      // Aim Sari's gaze right into the guest's outstretched selfie smartphone lens in front of them!
+      _selfieCamPos.set(guestX - 0.34, 1.56, guestZ + 0.72);
+      // Determine whether the guest is posing on Sari's left or right side in Sari's local space
+      _localFocus.set(guestX, 1.0, guestZ);
+      root.worldToLocal(_localFocus);
+      selfieSideSign = _localFocus.x < -0.15 ? -1 : _localFocus.x > 0.15 ? 1 : 0;
+      if (flashFired) {
+        selfieFlashTimer = 0.95;
+      }
+    },
     update: (t: number, dt: number, focusPos?: THREE.Vector3 | null) => {
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
 
       if (greetTimer > 0) {
         greetTimer = Math.max(0, greetTimer - clampedDt);
       }
+      if (selfieActiveTimer > 0) {
+        selfieActiveTimer = Math.max(0, selfieActiveTimer - clampedDt);
+      }
+      if (selfieFlashTimer > 0) {
+        selfieFlashTimer = Math.max(0, selfieFlashTimer - clampedDt);
+      }
+
       const greetActive = greetTimer > 0;
       const greetNorm = greetActive ? Math.min(1, greetTimer / 0.45) : 0;
+      selfiePoseBlend = THREE.MathUtils.damp(
+        selfiePoseBlend,
+        selfieActiveTimer > 0 && !greetActive ? 1 : 0,
+        5.5,
+        clampedDt
+      );
+      const selfieFlashNorm = selfieFlashTimer > 0 ? Math.min(1, selfieFlashTimer / 0.35) : 0;
 
-      // 1. Soft bouncy mascot breathing idle + joyful greeting hops
+      // 1. Soft bouncy mascot breathing idle + joyful greeting hops + selfie-flash mini-hop!
       const idleBob = Math.sin(t * 2.65) * 0.022;
       const hopPhase = greetActive ? Math.abs(Math.sin(greetTimer * Math.PI * 3.0)) : 0;
-      mascotActor.position.y = 0.04 + hopPhase * 0.26 * greetNorm;
+      const selfieHop =
+        !greetActive && selfieFlashTimer > 0
+          ? Math.abs(Math.sin(selfieFlashTimer * Math.PI * 2.1)) * 0.13 * selfieFlashNorm
+          : 0;
+      mascotActor.position.y = 0.04 + hopPhase * 0.26 * greetNorm + selfieHop;
 
       const targetScale = hovered ? 1.04 : 1.0;
       smoothHoverScale = THREE.MathUtils.damp(smoothHoverScale, targetScale, 8, clampedDt);
       const stretchY =
-        1.0 + Math.sin(t * 2.65) * 0.014 + (hopPhase > 0.15 ? 0.048 * greetNorm : -0.028 * greetNorm);
+        1.0 +
+        Math.sin(t * 2.65) * 0.014 +
+        (hopPhase > 0.15 ? 0.048 * greetNorm : -0.028 * greetNorm) +
+        (selfieHop > 0.02 ? 0.028 * selfieFlashNorm : 0);
       const squashXZ = 1.0 / Math.sqrt(Math.max(0.88, stretchY));
       mascotActor.scale.set(
         smoothHoverScale * squashXZ,
@@ -1713,25 +1752,34 @@ export function buildSarimanokMascot(opts: {
         smoothHoverScale * squashXZ
       );
 
-      // Gentle friendly mascot hip/body sway
+      // Gentle friendly mascot hip/body sway + adorable lean toward the selfie guest!
       bodyGroup.position.y = 0.39 + idleBob;
-      bodyGroup.rotation.z = Math.sin(t * 1.45) * 0.048 + (greetActive ? Math.sin(t * 12.5) * 0.06 * greetNorm : 0);
-      bodyGroup.rotation.y = Math.sin(t * 0.92) * 0.075;
+      bodyGroup.rotation.z =
+        Math.sin(t * 1.45) * 0.048 * (1 - selfiePoseBlend * 0.6) +
+        -selfieSideSign * 0.095 * selfiePoseBlend +
+        (greetActive ? Math.sin(t * 12.5) * 0.06 * greetNorm : 0);
+      bodyGroup.rotation.y =
+        Math.sin(t * 0.92) * 0.075 * (1 - selfiePoseBlend * 0.7) +
+        selfieSideSign * 0.11 * selfiePoseBlend;
 
-      // Cute little mid-air foot kicks during happy greeting hops
-      leftLeg.rotation.x = hopPhase * 0.32 * greetNorm;
-      rightLeg.rotation.x = -hopPhase * 0.24 * greetNorm;
+      // Cute little mid-air foot kicks during happy greeting/flash hops
+      const activeHopLeg = Math.max(hopPhase * greetNorm, selfieHop * 4.2);
+      leftLeg.rotation.x = activeHopLeg * 0.32;
+      rightLeg.rotation.x = -activeHopLeg * 0.24;
 
-      // 2. Expressive Two-Segment Theme-Park Mascot Wing-Arm Waving!
+      // 2. Expressive Two-Segment Theme-Park Mascot Wing-Arm Waving & Selfie Posing!
       const waveCycle = Math.sin(t * 0.55);
       const isAutoWaving = waveCycle > 0.25 || hovered;
       const waveBlend = greetActive
         ? 1.0
-        : isAutoWaving
-          ? Math.max(THREE.MathUtils.smoothstep(waveCycle, 0.25, 0.58), hovered ? 0.9 : 0)
-          : hovered
-            ? 0.9
-            : 0;
+        : Math.max(
+            selfiePoseBlend,
+            isAutoWaving
+              ? Math.max(THREE.MathUtils.smoothstep(waveCycle, 0.25, 0.58), hovered ? 0.9 : 0)
+              : hovered
+                ? 0.9
+                : 0
+          );
 
       if (greetActive) {
         // Excited dual wing-arm cheer wave!
@@ -1742,35 +1790,62 @@ export function buildSarimanokMascot(opts: {
         leftWing.shoulder.rotation.set(-0.28, 0, -1.42 - cheerFlap);
         leftWing.forearm.rotation.set(0, 0, -0.58 - Math.sin(t * 14.5 - 0.5) * 0.36);
       } else {
-        // Right wing lifts shoulder and waves the feathered hand warmly side-to-side!
-        const handWave = Math.sin(t * 6.8) * 0.36;
-        rightWing.shoulder.rotation.z = THREE.MathUtils.lerp(0.14 + Math.sin(t * 2.65) * 0.05, 1.52, waveBlend);
-        rightWing.shoulder.rotation.x = THREE.MathUtils.lerp(0.06, -0.3, waveBlend);
-        rightWing.forearm.rotation.z = THREE.MathUtils.lerp(0.08, 0.42 + handWave, waveBlend);
+        // Right wing lifts shoulder and waves the feathered hand warmly (extra cheery flutter on selfie flash!)
+        const waveFreq = selfieFlashTimer > 0 ? 11.5 : 6.8;
+        const handWave = Math.sin(t * waveFreq) * (0.36 + 0.14 * selfieFlashNorm);
+        rightWing.shoulder.rotation.z = THREE.MathUtils.lerp(0.14 + Math.sin(t * 2.65) * 0.05, 1.54, waveBlend);
+        rightWing.shoulder.rotation.x = THREE.MathUtils.lerp(0.06, -0.32, waveBlend);
+        rightWing.forearm.rotation.z = THREE.MathUtils.lerp(0.08, 0.46 + handWave, waveBlend);
 
-        // Left wing rests cheerfully on hip / sways naturally
-        leftWing.shoulder.rotation.z = -0.14 - Math.sin(t * 2.65 + 0.4) * 0.06;
-        leftWing.shoulder.rotation.x = 0.06 + Math.sin(t * 1.45) * 0.04;
-        leftWing.forearm.rotation.z = -0.1 - Math.sin(t * 1.45) * 0.06;
+        // Left wing lifts into a cute pose during selfies (and cheers up on flash!), otherwise rests on hip
+        const leftPoseBlend = Math.min(1, selfiePoseBlend * 0.75 + selfieFlashNorm * 0.5);
+        leftWing.shoulder.rotation.z = THREE.MathUtils.lerp(
+          -0.14 - Math.sin(t * 2.65 + 0.4) * 0.06,
+          -1.15 - Math.sin(t * 9.5) * 0.18 * selfieFlashNorm,
+          leftPoseBlend
+        );
+        leftWing.shoulder.rotation.x = THREE.MathUtils.lerp(
+          0.06 + Math.sin(t * 1.45) * 0.04,
+          -0.26,
+          leftPoseBlend
+        );
+        leftWing.forearm.rotation.z = THREE.MathUtils.lerp(
+          -0.1 - Math.sin(t * 1.45) * 0.06,
+          -0.42 - Math.sin(t * 9.5) * 0.2 * selfieFlashNorm,
+          leftPoseBlend
+        );
       }
 
       // 3. Happy Wagging Rainbow Tail Fan & Swinging Golden Key Charm
-      const tailSpeed = greetActive ? 13.5 : 3.1;
-      tailPivot.rotation.y = Math.sin(t * tailSpeed) * (greetActive ? 0.24 : 0.12);
+      const tailSpeed = greetActive ? 13.5 : selfieFlashTimer > 0 ? 10.5 : selfiePoseBlend > 0.3 ? 5.8 : 3.1;
+      const tailAmp = greetActive ? 0.24 : selfieFlashTimer > 0 ? 0.2 : selfiePoseBlend > 0.3 ? 0.16 : 0.12;
+      tailPivot.rotation.y = Math.sin(t * tailSpeed) * tailAmp;
       tailPivot.rotation.x = 0.06 + Math.sin(t * 2.65 - 0.5) * 0.06;
       keyCharm.rotation.z = -bodyGroup.rotation.z * 1.5 + Math.sin(t * 3.0) * 0.07;
       keyCharm.rotation.x = 0.06 + Math.abs(Math.sin(t * 2.65)) * 0.07;
 
-      // 4. Smooth Friendly Head Look-At Tracking toward nearby guest/camera + endearing head tilt!
+      // 4. Smooth Friendly Head Look-At Tracking toward selfie phone camera OR nearby player + endearing head tilt!
       let targetHeadYaw = Math.sin(t * 0.8) * 0.2;
       let targetHeadPitch = Math.sin(t * 1.3) * 0.04;
-      if (focusPos) {
-        root.getWorldPosition(_worldPos);
-        const dx = focusPos.x - _worldPos.x;
-        const dz = focusPos.z - _worldPos.z;
+      root.getWorldPosition(_worldPos);
+
+      let activeFocus: THREE.Vector3 | null = focusPos ?? null;
+      if (selfieActiveTimer > 0 && !greetActive) {
+        // Look right into the guest's selfie smartphone unless the player is standing even closer (< 3.2m)
+        const playerDist = focusPos
+          ? Math.hypot(focusPos.x - _worldPos.x, focusPos.z - _worldPos.z)
+          : Infinity;
+        if (playerDist > 3.2) {
+          activeFocus = _selfieCamPos;
+        }
+      }
+
+      if (activeFocus) {
+        const dx = activeFocus.x - _worldPos.x;
+        const dz = activeFocus.z - _worldPos.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.6 && dist < 14.0) {
-          _localFocus.copy(focusPos);
+          _localFocus.copy(activeFocus);
           root.worldToLocal(_localFocus);
           const desiredYaw = Math.atan2(_localFocus.x, _localFocus.z);
           if (Math.abs(desiredYaw) < 1.35) {
@@ -1784,17 +1859,25 @@ export function buildSarimanokMascot(opts: {
       smoothHeadPitch = THREE.MathUtils.damp(smoothHeadPitch, targetHeadPitch, 6.2, clampedDt);
 
       headPivot.rotation.y = smoothHeadYaw;
-      headPivot.rotation.x = smoothHeadPitch + (greetActive ? -0.1 + Math.sin(t * 11) * 0.07 : 0);
-      headPivot.rotation.z = Math.sin(t * 1.15 + 0.5) * 0.088;
+      headPivot.rotation.x =
+        smoothHeadPitch +
+        (greetActive ? -0.1 + Math.sin(t * 11) * 0.07 : -0.04 * selfiePoseBlend);
+      // Cute photo-ready head tilt toward the selfie guest!
+      headPivot.rotation.z =
+        Math.sin(t * 1.15 + 0.5) * 0.088 * (1 - selfiePoseBlend * 0.65) +
+        -selfieSideSign * 0.15 * selfiePoseBlend;
 
       // Bouncy okir crown plumes lagging playfully behind head sway
-      crestGroup.rotation.x = -0.04 - headPivot.rotation.x * 0.42 + Math.sin(t * 5.0) * (greetActive ? 0.13 : 0.04);
+      crestGroup.rotation.x =
+        -0.04 - headPivot.rotation.x * 0.42 + Math.sin(t * 5.0) * (greetActive || selfieFlashTimer > 0 ? 0.12 : 0.04);
       crestGroup.rotation.z = -headPivot.rotation.z * 0.52;
 
-      // 5. Expressive Smiling Lower Beak Chirp Animation!
+      // 5. Expressive Smiling Lower Beak Chirp Animation (big beaming selfie smile on flash!)
       const chirpOpen = greetActive
         ? 0.16 + Math.max(0, Math.sin(t * 16.5)) * 0.26 * greetNorm
-        : 0.14 + Math.max(0, Math.sin(t * 1.85) - 0.9) * 0.85;
+        : selfieFlashTimer > 0
+          ? 0.24 + Math.max(0, Math.sin(t * 12.0)) * 0.16 * selfieFlashNorm
+          : 0.14 + selfiePoseBlend * 0.08 + Math.max(0, Math.sin(t * 1.85) - 0.9) * 0.85;
       lowerBeakPivot.rotation.x = chirpOpen;
 
       // 6. Natural Soft Plush Eyelid Blinking every 2.8 – 4.8 seconds!

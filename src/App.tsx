@@ -13,6 +13,7 @@ import {
   TOUR_STOPS,
 } from './data/parkData';
 import { IssuedParkPass } from './data/ticketBoothData';
+import { ParkAmbientAudio } from './scene/ParkAmbientAudio';
 import type { NearbyInteractable, PlayerHudSnapshot } from './scene/PlayerController';
 import type { TandangMythosEngine } from './scene/TandangMythosEngine';
 import type { WeatherState } from './scene/WindWeatherSystem';
@@ -118,6 +119,9 @@ export default function App() {
   const [lightingMood, setLightingMood] = useState<LightingMood>('twilight');
   const [weather, setWeather] = useState<WeatherState>('calm');
   const [audioOn, setAudioOn] = useState(false);
+  const audioRef = useRef<ParkAmbientAudio | null>(null);
+  const audioOnRef = useRef(false);
+  const hasAutoStartedAudioRef = useRef(false);
   const [qualityPreset, setQualityPreset] = useState<RenderQualityPreset>(() =>
     getInitialStartupProfile() === 'lite' ? 'eco' : 'ultra'
   );
@@ -328,11 +332,46 @@ export default function App() {
   }, []);
 
   const handleToggleAudio = useCallback(() => {
+    hasAutoStartedAudioRef.current = true;
     setAudioOn((prev) => {
       const next = !prev;
-      engineRef.current?.setAudioEnabled(next);
+      audioOnRef.current = next;
+      audioRef.current?.setEnabled(next);
       return next;
     });
+  }, []);
+
+  // Preload hidden YouTube IFrame audio players & start both tracks on the user's first click anywhere in the park
+  useEffect(() => {
+    const audio = new ParkAmbientAudio();
+    audioRef.current = audio;
+    audio.preload();
+
+    const onFirstParkInteraction = (ev: Event) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('[data-audio-toggle="true"]')) {
+        return;
+      }
+      if (!hasAutoStartedAudioRef.current) {
+        hasAutoStartedAudioRef.current = true;
+        audioOnRef.current = true;
+        setAudioOn(true);
+        audio.setEnabled(true);
+      } else if (audioOnRef.current) {
+        audio.ensurePlayingFromGesture();
+      }
+    };
+
+    window.addEventListener('click', onFirstParkInteraction, { capture: true });
+    window.addEventListener('touchend', onFirstParkInteraction, { capture: true });
+    return () => {
+      window.removeEventListener('click', onFirstParkInteraction, { capture: true });
+      window.removeEventListener('touchend', onFirstParkInteraction, { capture: true });
+      audio.dispose();
+      if (audioRef.current === audio) {
+        audioRef.current = null;
+      }
+    };
   }, []);
 
   const handleSelectWeather = useCallback((nextWeather: WeatherState) => {
@@ -688,6 +727,9 @@ export default function App() {
             onPlayerInteract: (target) => {
               playerInteractRef.current(target);
             },
+            onSpatialAudioSample: (sample, nowMs) => {
+              audioRef.current?.updateFromCamera(sample, nowMs);
+            },
           },
           {
             startupProfile,
@@ -1011,6 +1053,61 @@ export default function App() {
               <kbd className="hidden lg:inline-block px-1.5 py-0.5 rounded bg-[#160D17] border border-[#D4AF37]/22 font-mono text-[10px] text-[#C6B7A9]">
                 M
               </kbd>
+            </button>
+
+            <button
+              type="button"
+              data-audio-toggle="true"
+              onClick={handleToggleAudio}
+              aria-label={audioOn ? 'Mute park audio' : 'Unmute park audio'}
+              aria-pressed={audioOn}
+              title={audioOn ? 'Mute Park Audio' : 'Unmute Park Audio'}
+              className={`hud-surface rounded-xl px-3 h-10 flex items-center gap-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                audioOn
+                  ? 'border-[#D4AF37]/65 text-[#F2D28B]'
+                  : 'text-[#C6B7A9] hover:border-[#D4AF37]/60 hover:text-[#FAF3E3]'
+              }`}
+            >
+              {audioOn ? (
+                <svg
+                  className="w-3.5 h-3.5 text-[#D4AF37] shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M11 5L6 9H3v6h3l5 4V5z"
+                  />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  className="w-3.5 h-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M11 5L6 9H3v6h3l5 4V5z"
+                  />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M22 9l-6 6M16 9l6 6"
+                  />
+                </svg>
+              )}
+              <span className="hidden sm:inline">{audioOn ? 'Sound' : 'Muted'}</span>
             </button>
 
             <button

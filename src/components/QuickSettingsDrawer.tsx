@@ -343,13 +343,13 @@ export function QuickSettingsDrawer({
               </section>
 
               {/* Audio */}
-              <section className="space-y-2">
+              <section className="space-y-2" data-audio-toggle="true">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C6B7A9]">
                   Soundscape
                 </h3>
                 <ToggleRow
                   label="Park Audio"
-                  description="Ambient park atmosphere, breeze, and ride audio cues"
+                  description="Background music and coaster ambience"
                   checked={audioOn}
                   onChange={onToggleAudio}
                 />

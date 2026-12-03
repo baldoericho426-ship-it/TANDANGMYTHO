@@ -222,6 +222,7 @@
             if (detail) detail.textContent = 'Retrying module connection with session credentials...';
             fetch(targetUrl, { credentials: 'include' })
               .then(function (res) {
+                if (window.__TANDANG_BOOTED__) return;
                 var ct = (res.headers.get('content-type') || '').toLowerCase();
                 if (!res.ok) {
                   showBootRecovery('Module request failed (HTTP ' + res.status + '). Reload the page to refresh your session.');

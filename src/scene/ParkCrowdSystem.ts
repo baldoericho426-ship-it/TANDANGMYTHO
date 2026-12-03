@@ -38,13 +38,15 @@ export type RoutineAction =
   | 'order'
   | 'info'
   | 'wc'
-  | 'deliver';
+  | 'deliver'
+  | 'selfie';
 export type HeadgearKind = 'hair' | 'cap' | 'sunhat';
 export type PropKind = 'none' | 'lantern' | 'balloon' | 'agimatBag' | 'tray' | 'ticket';
 
 export interface CrowdTicketCallbacks {
   onCashierPay?: (kioskIdx: 0 | 1) => void;
   onTurnstilePass?: (laneIdx: number) => void;
+  onMascotSelfie?: (guestX: number, guestZ: number, flashFired: boolean) => void;
 }
 
 interface PathDef {
@@ -464,10 +466,53 @@ const BUILDING_ROUTINES: RoutineDef[] = [
       { x: 33.9, z: 17.3 },
     ],
   },
+  // 10: Meet Sari! Front-Left Shoulder-to-Shoulder Mascot Selfie Loop (1.25m clear of Sari)
+  {
+    initialProp: 'none',
+    points: [
+      { x: 1.4, z: 20.8 },
+      { x: 1.8, z: 15.2 },
+      { x: 2.25, z: 12.3 },
+      {
+        x: 2.72,
+        z: 10.72,
+        action: 'selfie',
+        faceX: 2.15,
+        faceZ: 12.15,
+        duration: 5.4,
+      },
+      { x: 1.6, z: 12.4 },
+      { x: -1.8, z: 13.4 },
+      { x: -1.6, z: 20.5 },
+      { x: 0.0, z: 22.8 },
+    ],
+  },
+  // 11: Meet Sari! Front-Right Mascot Selfie Loop from East Plaza Promenade (1.28m clear of Sari & 1.68m clear of sign)
+  {
+    initialProp: 'none',
+    points: [
+      { x: 7.4, z: 14.8 },
+      { x: 5.5, z: 13.2 },
+      {
+        x: 3.85,
+        z: 11.58,
+        action: 'selfie',
+        faceX: 3.35,
+        faceZ: 12.95,
+        duration: 5.2,
+      },
+      { x: 5.1, z: 13.5 },
+      { x: 8.8, z: 11.4 },
+      { x: 10.6, z: 7.2 },
+      { x: 10.2, z: 12.5 },
+      { x: 8.4, z: 14.8 },
+    ],
+  },
 ];
 
 const LANDMARK_TARGETS: LandmarkTarget[] = [
   { x: 0, y: 6.5, z: 44, radius: 13.5, kind: 'photo' },
+  { x: 3.9, y: 1.55, z: 10.3, radius: 7.2, kind: 'photo' },
   { x: 0, y: 6.0, z: -24, radius: 15.0, kind: 'photo' },
   { x: 26, y: 5.5, z: 14, radius: 13.5, kind: 'photo' },
   { x: 0, y: 4.5, z: -2, radius: 11.5, kind: 'photo' },
@@ -641,11 +686,11 @@ export class ParkCrowdSystem {
   private agents: GuestAgent[] = [];
 
   private strollerCount = 48;
-  private routineCount = 26;
+  private routineCount = 30;
   private queuerCount = 30;
   private benchCount = 14;
   private dinerCount = getDapAyStools().length;
-  private totalCount = 134;
+  private totalCount = 138;
   private eco = false;
 
   // Queue advance clocks
@@ -1236,17 +1281,28 @@ export class ParkCrowdSystem {
       });
     }
 
-    // 2. Building & Infrastructure Routine Guests (26 guests across Takilya/Turnstiles, Agimat/Exit, Feast Hall, Info Hub, 3 WCs)
+    // 2. Building & Infrastructure Routine Guests (30 guests across Takilya/Turnstiles, Agimat/Exit, Feast Hall, Info Hub, 3 WCs & Meet Sari Selfies)
     const routineAssignments = [
       0, 0, 0, 0, 1, 1, 1, 1, // 8 Takilya Ticket-Paying -> Brass Turnstile entrants
       2, 2, 2, 3, 3, 3,       // 6 Tindahan ng Agimat -> South Exit shoppers
       4, 4, 5, 5,             // 4 Dap-ay Feast Hall order & food-tray runners
       6, 6, 6, 6,             // 4 Klinika & Info Hub visitors
       7, 7, 8, 9,             // 4 Restroom visitors across all 3 WC units
+      10, 11, 10, 11,         // 4 Sari Mascot Selfie visitors (2 per side, staggered halfway apart)
     ];
     routineAssignments.forEach((rIdx, k) => {
       const def = BUILDING_ROUTINES[rIdx];
-      const startWp = k % def.points.length;
+      // Stagger the two guests on each mascot selfie loop to opposite sides so they take turns cleanly
+      const startWp =
+        rIdx === 10
+          ? k === 26
+            ? 2
+            : 6
+          : rIdx === 11
+            ? k === 27
+              ? 1
+              : 5
+            : k % def.points.length;
       const pt = def.points[startWp];
       const nextWp = (startWp + 1) % def.points.length;
       const npt = def.points[nextWp];
@@ -1697,7 +1753,19 @@ export class ParkCrowdSystem {
             g.isWalking = true;
           }
         } else {
+          const prevTimer = g.stateTimer;
           g.stateTimer -= safeDt;
+          if (g.routineAction === 'selfie') {
+            g.showPhone = true;
+            // Fire two joyful selfie camera flashes during the pose (first snap & second candid snap)
+            const snap1 = prevTimer > 3.2 && g.stateTimer <= 3.2;
+            const snap2 = prevTimer > 1.35 && g.stateTimer <= 1.35;
+            const flashFired = snap1 || snap2;
+            if (flashFired) {
+              g.flashAge = 0;
+            }
+            ticketCb?.onMascotSelfie?.(g.x, g.z, flashFired);
+          }
           if (g.stateTimer <= 0) {
             g.state = 'routineWalk';
             g.routineAction = null;
@@ -2049,6 +2117,28 @@ export class ParkCrowdSystem {
             targetTorsoPitch = 0.12;
           } else if (g.routineAction === 'wc') {
             targetHeadPitch = 0.05;
+          } else if (g.routineAction === 'selfie') {
+            // Authentic outstretched-arm selfie pose beside Sari!
+            // Right arm extends forward & slightly upward holding the smartphone camera angled back toward guest & Sari
+            const leanSign = g.routineIdx === 10 ? 1 : -1; // Lean gently toward Sari's side
+            targetRightArmX = -1.82 + Math.sin(t * 2.2 + g.phase) * 0.035;
+            targetRightArmZ = 0.14;
+            // Free left arm strikes a cheerful selfie pose (high wave or upbeat side pose)
+            if ((i & 1) === 0) {
+              targetLeftArmX = -2.08;
+              targetLeftArmZ = 0.28 + Math.sin(t * 7.6 + g.phase) * 0.18;
+            } else {
+              targetLeftArmX = -1.52 + Math.sin(t * 3.4 + g.phase) * 0.08;
+              targetLeftArmZ = 0.36;
+            }
+            targetHeadPitch = -0.1 + Math.sin(t * 1.9 + g.phase) * 0.03;
+            targetHeadYaw = leanSign * 0.07 + Math.sin(t * 1.4 + g.phase) * 0.05;
+            targetTorsoPitch = -0.04;
+            targetTorsoRoll = -leanSign * 0.065;
+            targetTorsoYaw = leanSign * 0.08;
+            if (g.flashAge >= 0) {
+              targetHopY = Math.sin((1 - g.flashAge / 0.28) * Math.PI) * 0.045;
+            }
           }
         }
         g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 6.5));
@@ -2336,12 +2426,20 @@ export class ParkCrowdSystem {
       }
 
       if (g.showPhone) {
-        this.composeLocal(0, shoulderLocalY + 0.08, 0.38, -0.12, 0, 0, 1, 1, 1);
-        this._handM.multiplyMatrices(this._torsoM, this._localM);
+        const isSelfie = g.state === 'routineAct' && g.routineAction === 'selfie';
+        if (isSelfie) {
+          // Parent smartphone directly to outstretched right hand (_partM = rightArmMesh transform),
+          // tilted upright facing back toward the guest & Sari for a true selfie camera angle!
+          this.composeLocal(0, -0.53, 0.05, 1.45, 0.18, 0, 1.15, 1.15, 1.15);
+          this._handM.multiplyMatrices(this._partM, this._localM);
+        } else {
+          this.composeLocal(0, shoulderLocalY + 0.08, 0.38, -0.12, 0, 0, 1, 1, 1);
+          this._handM.multiplyMatrices(this._torsoM, this._localM);
+        }
         this.phoneMesh.setMatrixAt(i, this._handM);
 
         if (g.flashAge >= 0 && activeFlashIdx < this.flashSprites.length) {
-          this._worldHand.set(0, 0.02, 0.09).applyMatrix4(this._handM);
+          this._worldHand.set(0, 0.02, isSelfie ? -0.07 : 0.09).applyMatrix4(this._handM);
           const sp = this.flashSprites[activeFlashIdx++];
           const k = 1 - g.flashAge / 0.28;
           const intensity = Math.max(0, k * k);

@@ -538,9 +538,9 @@ function buildPlayerAvatar(): PlayerAvatarRig {
 export interface PlayerControllerCallbacks {
   onHudUpdate: (snapshot: PlayerHudSnapshot) => void;
   onInteract: (target: NearbyInteractable) => void;
-  onFootstep: (sprinting: boolean) => void;
-  onJump: () => void;
-  onLand: () => void;
+  onFootstep?: (sprinting: boolean) => void;
+  onJump?: () => void;
+  onLand?: () => void;
 }
 
 export class PlayerWalkController {
@@ -943,16 +943,16 @@ export class PlayerWalkController {
       this.state.grounded = true;
     }
 
-    // Procedural sound cues & anatomical landing crouch impulse
+    // Anatomical landing crouch impulse & optional movement hooks
     if (events.jumped) {
-      this.cb.onJump();
+      this.cb.onJump?.();
       this.landingCrouch = 0;
     }
     if (events.landed) {
-      this.cb.onLand();
+      this.cb.onLand?.();
       this.landingCrouch = 1.0;
     }
-    if (playFootstep) this.cb.onFootstep(this.state.isSprinting);
+    if (playFootstep) this.cb.onFootstep?.(this.state.isSprinting);
 
     // Animate 3D Explorer Avatar with natural damped everyday biomechanics
     this.animElapsed += safeDt;

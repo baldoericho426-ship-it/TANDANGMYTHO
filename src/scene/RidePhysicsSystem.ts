@@ -64,11 +64,14 @@ export interface RidePhysicsSnapshot {
   bakunawaUpY: number;
   bakunawaG: number;
   bakunawaPhase: BakunawaPhase;
+  bakunawaActionIntensity: number; // 0..1 live scream sync (0.05 lift/station -> 1.0 drops/loops/turns)
   towerLbl: TowerPhase;
   towerSpeedKmh: number;
   towerG: number;
+  towerActionIntensity: number; // 0..1 live scream sync (0.0 load/ascend/hold -> 1.0 free-fall -> smooth brake fade)
   sarimanokBank: number;
   sarimanokSpeedKmh: number;
+  sarimanokActionIntensity: number; // 0..1 live scream sync (0.05 climb/slow -> 1.0 drops/high-speed banks)
   diwataTurbulence: number;
   diwataBump: number;
   diwataSplashes: readonly DiwataSplashEvent[];
@@ -84,6 +87,7 @@ interface SarimanokState {
   pitch: number;
   pitchVel: number;
   lateralG: number;
+  slopeY: number;
   wingPhase: number;
   dynColliderIdx: number;
 }
@@ -150,8 +154,10 @@ export class RidePhysicsSystem {
   private bVertG = 1.0;
   private bLatG = 0.0;
   private bUpY = 1.0;
+  private bSlopeY = 0.0;
   private bAlt = 14.0;
   private bPhase: BakunawaPhase = 'FREE COAST';
+  private bActionIntensity = 0.05;
   private bStationTimer = 0;
   private bStationDone = false;
   private bCarColliderIds: number[] = [];
@@ -159,6 +165,7 @@ export class RidePhysicsSystem {
   // --- Sarimanok Glider State ---
   private sTrackLen = 120;
   private sStates: SarimanokState[] = [];
+  private sActionIntensity = 0.05;
 
   // --- Drop Tower State ---
   private readonly tYL = 4.4;
@@ -174,6 +181,7 @@ export class RidePhysicsSystem {
   private tRebound = 0;
   private tReboundVel = 0;
   private tReleasePulse = 0;
+  private tActionIntensity = 0.0;
   private tColliderIdx = -1;
 
   // --- Diwata Rapids State ---
@@ -235,11 +243,14 @@ export class RidePhysicsSystem {
     bakunawaUpY: 1,
     bakunawaG: 1,
     bakunawaPhase: 'FREE COAST',
+    bakunawaActionIntensity: 0.05,
     towerLbl: 'ASCENDING',
     towerSpeedKmh: 14,
     towerG: 1,
+    towerActionIntensity: 0,
     sarimanokBank: 0,
     sarimanokSpeedKmh: 45,
+    sarimanokActionIntensity: 0.05,
     diwataTurbulence: 0,
     diwataBump: 0,
     diwataSplashes: [],
@@ -274,6 +285,7 @@ export class RidePhysicsSystem {
         pitch: 0,
         pitchVel: 0,
         lateralG: 0,
+        slopeY: 0,
         wingPhase: i * 1.7,
         dynColliderIdx: refs.collisionWorld.allocDynamicSphere(1.55),
       });
@@ -393,11 +405,14 @@ export class RidePhysicsSystem {
     this._snapshot.bakunawaUpY = this.bUpY;
     this._snapshot.bakunawaG = this.bVertG;
     this._snapshot.bakunawaPhase = this.bPhase;
+    this._snapshot.bakunawaActionIntensity = this.bActionIntensity;
     this._snapshot.towerLbl = this.tPhase;
     this._snapshot.towerSpeedKmh = Math.abs(this.tVelY) * 3.6;
     this._snapshot.towerG = this.tVertG;
+    this._snapshot.towerActionIntensity = this.tActionIntensity;
     this._snapshot.sarimanokBank = this.sStates[0]?.roll ?? 0;
     this._snapshot.sarimanokSpeedKmh = (this.sStates[0]?.speed ?? 12) * 3.6;
+    this._snapshot.sarimanokActionIntensity = this.sActionIntensity;
     this._snapshot.diwataTurbulence = Math.max(maxTurb, d0?.turbulence ?? 0);
     this._snapshot.diwataBump = maxBump;
     this._snapshot.diwataSplashCount = this._diwataSplashCount;
@@ -430,6 +445,7 @@ export class RidePhysicsSystem {
     this._curv.subVectors(this._t1, this._t0).divideScalar(Math.max(0.01, ds));
 
     this.bUpY = this._u0.y;
+    this.bSlopeY = this._t0.y;
     this.bAlt = this._p0.y;
 
     // Reset station latch once train climbs well up the lift hill
@@ -514,6 +530,33 @@ export class RidePhysicsSystem {
     const gSmooth = Math.min(1, dt * 10);
     this.bVertG = THREE.MathUtils.lerp(this.bVertG, rawVertG, gSmooth);
     this.bLatG = THREE.MathUtils.lerp(this.bLatG, rawLatG, gSmooth);
+
+    // Live actionIntensity (0.05 on lift/station -> 1.0 during downward drops, loops, and high-speed turns)
+    let targetBakunawaAction = 0.05;
+    if (this.bPhase === 'BOARDING' || this.bPhase === 'LIFT CHAIN') {
+      targetBakunawaAction = 0.05;
+    } else if (this.bPhase === 'MAG BRAKES') {
+      targetBakunawaAction = THREE.MathUtils.lerp(
+        0.05,
+        0.45,
+        THREE.MathUtils.clamp((this.bSpeed - 4.8) / 10.0, 0, 1)
+      );
+    } else if (this.bPhase === 'INVERTED!' || this.bPhase === 'AIRTIME!') {
+      targetBakunawaAction = 1.0;
+    } else {
+      // FREE COAST: spike to 1.0 on downward plunges, high-speed valleys, and high-G banked turns
+      const dropComponent = THREE.MathUtils.clamp((-this.bSlopeY - 0.08) / 0.36, 0, 1);
+      const speedComponent = THREE.MathUtils.clamp((this.bSpeed - 11.5) / 9.5, 0, 1);
+      const turnComponent = THREE.MathUtils.clamp((Math.abs(this.bLatG) - 0.35) / 0.8, 0, 1);
+      const peak = Math.max(dropComponent, speedComponent, turnComponent);
+      targetBakunawaAction = 0.05 + peak * 0.95;
+    }
+    const bActionRate = targetBakunawaAction > this.bActionIntensity ? 12.0 : 4.2;
+    this.bActionIntensity = THREE.MathUtils.lerp(
+      this.bActionIntensity,
+      targetBakunawaAction,
+      Math.min(1, dt * bActionRate)
+    );
   }
 
   private applyBakunawaTransforms() {
@@ -616,9 +659,31 @@ export class RidePhysicsSystem {
         if (st.pitchVel < 0) st.pitchVel = -st.pitchVel * 0.25;
       }
 
+      st.slopeY = this._t0.y;
+
       // Airspeed & bank-coupled wing-beat rhythm
       const wingFreq = 2.0 + (st.speed / 12.4) * 1.15 + Math.abs(st.roll) * 1.6;
       st.wingPhase += wingFreq * dt;
+    }
+
+    // Live actionIntensity for Yellow Sarimanok Flying Coaster (0.05 slow climb -> 1.0 dives & fast banked turns)
+    const lead = this.sStates[0];
+    if (lead) {
+      const diveBoost = THREE.MathUtils.clamp((-lead.slopeY - 0.06) / 0.24, 0, 1);
+      const speedBoost = THREE.MathUtils.clamp((lead.speed - 12.4) / 2.4, 0, 1);
+      const bankBoost = THREE.MathUtils.clamp(
+        (Math.max(Math.abs(lead.roll) / 0.42, Math.abs(lead.lateralG) / 0.58) - 0.32) / 0.62,
+        0,
+        1
+      );
+      const climbSuppress = lead.slopeY > 0.14 && lead.speed < 11.6 ? 0.15 : 1.0;
+      const targetSAction = 0.05 + Math.max(diveBoost, speedBoost, bankBoost) * 0.95 * climbSuppress;
+      const sRate = targetSAction > this.sActionIntensity ? 9.5 : 3.8;
+      this.sActionIntensity = THREE.MathUtils.lerp(
+        this.sActionIntensity,
+        targetSAction,
+        Math.min(1, dt * sRate)
+      );
     }
   }
 
@@ -762,6 +827,23 @@ export class RidePhysicsSystem {
         this.tPhase = 'BOARDING';
         this.tPhaseTimer = 0;
       }
+    }
+
+    // Live Drop Tower actionIntensity:
+    // 0.0 during BOARDING / ASCENDING / SUMMIT HOLD!, instant 1.0 spike on FREE-FALL DROP! (tVelY < 0),
+    // and smooth fade back to 0.0 during MAGNETIC BRAKE at the bottom.
+    if (this.tPhase === 'FREE-FALL DROP!' && this.tVelY < 0) {
+      this.tActionIntensity = 1.0;
+    } else if (this.tPhase === 'MAGNETIC BRAKE') {
+      const brakeFrac = THREE.MathUtils.clamp(-this.tVelY / 17.5, 0, 1);
+      this.tActionIntensity = THREE.MathUtils.lerp(
+        this.tActionIntensity,
+        brakeFrac * brakeFrac,
+        Math.min(1, dt * 6.5)
+      );
+    } else {
+      this.tActionIntensity = THREE.MathUtils.lerp(this.tActionIntensity, 0, Math.min(1, dt * 8.0));
+      if (this.tActionIntensity < 0.005) this.tActionIntensity = 0;
     }
 
     this.tSpin += this.tSpinVel * dt;

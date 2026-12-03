@@ -48,8 +48,8 @@ import {
   resetManokSculptorCaches,
 } from './ManokSculptor';
 import { ParkCrowdSystem } from './ParkCrowdSystem';
+import type { SpatialAudioSample } from './ParkAmbientAudio';
 import { buildParkInfill, INFILL_EXCLUSIONS, ParkInfillRuntime } from './ParkInfillBuilder';
-import { ParkAmbientAudio } from './ParkAmbientAudio';
 import { buildParkFauna, FAUNA_EXCLUSIONS, ParkFaunaRuntime } from './ParkFaunaBuilder';
 import { RidePassengersSystem } from './RidePassengersSystem';
 import {
@@ -139,6 +139,7 @@ export interface EngineCallbacks {
   onMascotClick?: () => void;
   onPlayerHud?: (hud: PlayerHudSnapshot) => void;
   onPlayerInteract?: (target: NearbyInteractable) => void;
+  onSpatialAudioSample?: (sample: SpatialAudioSample, nowMs: number) => void;
 }
 
 export interface EngineOptions {
@@ -264,7 +265,40 @@ export class TandangMythosEngine {
   private viewH = 720;
   private frameTick = 0;
   private lightFocusPos = new THREE.Vector3();
-  private ambientAudio = new ParkAmbientAudio();
+  private lastAudioSampleMs = -Infinity;
+  private audioPrevCamX = 0;
+  private audioPrevCamY = 44;
+  private audioPrevCamZ = 86;
+  private audioHasPrevCam = false;
+  private audioCelebrationPulse = 0;
+  private audioSampleScratch: SpatialAudioSample = {
+    camX: 0,
+    camY: 44,
+    camZ: 86,
+    activePovRide: 'none',
+    hasLiveVehicles: false,
+    bakunawaX: -34,
+    bakunawaY: 8,
+    bakunawaZ: -4,
+    bakunawaAction: 0.05,
+    bakunawaLiftTension: 0,
+    sarimanokX: -24,
+    sarimanokY: 20,
+    sarimanokZ: -28,
+    sarimanokAction: 0.05,
+    towerX: 16,
+    towerY: 18,
+    towerZ: -34,
+    towerAction: 0,
+    towerSuspense: 0,
+    diwataX: 34,
+    diwataY: 4,
+    diwataZ: -14,
+    diwataAction: 0,
+    carouselSpinNorm: 1,
+    cameraSpeedNorm: 0,
+    celebrationPulse: 0,
+  };
   private pins: {
     w: THREE.Vector3;
     el: HTMLDivElement;
@@ -476,9 +510,6 @@ export class TandangMythosEngine {
         {
           onHudUpdate: (hud) => this.cb.onPlayerHud?.(hud),
           onInteract: (target) => this.cb.onPlayerInteract?.(target),
-          onFootstep: (sprinting) => this.ambientAudio.playFootstep(sprinting),
-          onJump: () => this.ambientAudio.playJumpCue(false),
-          onLand: () => this.ambientAudio.playJumpCue(true),
         }
       );
       this.setupSplinesAndPins();
@@ -5581,10 +5612,6 @@ export class TandangMythosEngine {
     }
   }
 
-  public setAudioEnabled(enabled: boolean) {
-    this.ambientAudio.setEnabled(enabled);
-  }
-
   public setWeather(state: WeatherState) {
     if (!this.initComplete) return;
     this.windWeather.setWeather(state);
@@ -5623,17 +5650,17 @@ export class TandangMythosEngine {
   public triggerMascotGreet() {
     if (!this.initComplete) return;
     this.mascot?.triggerGreet();
-    this.ambientAudio.playMascotChirp();
+    this.audioCelebrationPulse = 1.0;
   }
 
   /**
-   * Unlocks the brass turnstile gates, plays the welcome ticket chime, and optionally
-   * glides the camera smoothly through the turnstiles beneath Tarangkahan ng San Pedro.
+   * Unlocks the brass turnstile gates and optionally glides the camera smoothly
+   * through the turnstiles beneath Tarangkahan ng San Pedro.
    */
   public triggerPlayerGatePass(startGlide = false) {
     if (!this.initComplete) return;
     this.ticketBooth?.triggerPlayerGateUnlock();
-    this.ambientAudio.playTicketChime();
+    this.audioCelebrationPulse = 1.0;
     if (!startGlide) return;
 
     if (this.mode !== 'explore') {
@@ -5904,6 +5931,14 @@ export class TandangMythosEngine {
       this.gatesParking?.update(t, ambientDt, this.eco);
     }
 
+    // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments, Mascot Selfies & Solid-Body Separation
+    this.crowd.update(dt, t, this.ridePhysics.isTowerBoarding(), this.collisionWorld, {
+      onCashierPay: (kioskIdx) => this.ticketBooth?.triggerCashierPay(kioskIdx),
+      onTurnstilePass: (laneIdx) => this.ticketBooth?.triggerTurnstile(laneIdx, false),
+      onMascotSelfie: (guestX, guestZ, flashFired) =>
+        this.mascot?.notifySelfiePose(guestX, guestZ, flashFired),
+    });
+
     // Lively per-frame animation & friendly look-at tracking for Sari the young Sarimanok mascot
     if (this.mascot) {
       let focus: THREE.Vector3 | null = null;
@@ -5916,12 +5951,6 @@ export class TandangMythosEngine {
       }
       this.mascot.update(t, dt, focus);
     }
-
-    // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments & Solid-Body Separation
-    this.crowd.update(dt, t, this.ridePhysics.isTowerBoarding(), this.collisionWorld, {
-      onCashierPay: (kioskIdx) => this.ticketBooth?.triggerCashierPay(kioskIdx),
-      onTurnstilePass: (laneIdx) => this.ticketBooth?.triggerTurnstile(laneIdx, false),
-    });
 
     // Camera Modes
     if (this.mode === 'scroll') {
@@ -5999,17 +6028,78 @@ export class TandangMythosEngine {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    // Dynamic 3D Localized Ambient Audio Zones (skip completely when audio is muted)
-    if (this.ambientAudio.isEnabled()) {
-      this.ambientAudio.update(
-        this.camera,
-        t,
-        dt,
-        (x, z, r) => this.crowd.countGuestsInRadius(x, z, r),
-        this.eco,
-        rideThrills,
-        this.windWeather.getNormalizedWind()
+    // Decay mascot/turnstile celebration swell smoothly
+    if (this.audioCelebrationPulse > 0) {
+      this.audioCelebrationPulse = Math.max(0, this.audioCelebrationPulse - dt * 0.42);
+    }
+
+    // Throttled (~120ms) zero-GC camera + live 3D ride/motion action snapshot for dynamic park audio mixing
+    if (this.cb.onSpatialAudioSample && frameNow - this.lastAudioSampleMs >= 120) {
+      const sampleDt =
+        this.lastAudioSampleMs === -Infinity
+          ? 0.12
+          : Math.max(0.05, (frameNow - this.lastAudioSampleMs) * 0.001);
+      this.lastAudioSampleMs = frameNow;
+      const s = this.audioSampleScratch;
+      const cx = this.camera.position.x;
+      const cy = this.camera.position.y;
+      const cz = this.camera.position.z;
+
+      let camSpeedMps = 0;
+      if (this.audioHasPrevCam) {
+        camSpeedMps =
+          Math.hypot(cx - this.audioPrevCamX, cy - this.audioPrevCamY, cz - this.audioPrevCamZ) /
+          sampleDt;
+      }
+      this.audioPrevCamX = cx;
+      this.audioPrevCamY = cy;
+      this.audioPrevCamZ = cz;
+      this.audioHasPrevCam = true;
+
+      s.camX = cx;
+      s.camY = cy;
+      s.camZ = cz;
+      s.activePovRide = this.mode === 'pov' ? this.povRide : 'none';
+      s.bakunawaAction = phys.bakunawaActionIntensity;
+      s.bakunawaLiftTension =
+        phys.bakunawaPhase === 'LIFT CHAIN' || phys.bakunawaPhase === 'BOARDING' ? 1.0 : 0.0;
+      s.sarimanokAction = phys.sarimanokActionIntensity;
+      s.towerAction = phys.towerActionIntensity;
+      s.towerSuspense =
+        phys.towerLbl === 'SUMMIT HOLD!'
+          ? 1.0
+          : phys.towerLbl === 'ASCENDING' && this.tower.h > 24.5
+            ? THREE.MathUtils.clamp((this.tower.h - 24.5) / 8.0, 0, 0.55)
+            : 0.0;
+      s.diwataAction = THREE.MathUtils.clamp(
+        phys.diwataTurbulence * 0.65 +
+          phys.diwataBump * 0.85 +
+          (phys.diwataSplashCount > 0 ? 0.35 : 0),
+        0,
+        1
       );
+      s.carouselSpinNorm = phys.carouselSpinNorm;
+      s.cameraSpeedNorm = THREE.MathUtils.clamp((camSpeedMps - 1.2) / 12.0, 0, 1);
+      s.celebrationPulse = this.audioCelebrationPulse;
+
+      if (rideThrills) {
+        s.hasLiveVehicles = true;
+        s.bakunawaX = rideThrills.bakunawa.pos.x;
+        s.bakunawaY = rideThrills.bakunawa.pos.y;
+        s.bakunawaZ = rideThrills.bakunawa.pos.z;
+        s.sarimanokX = rideThrills.sarimanok.pos.x;
+        s.sarimanokY = rideThrills.sarimanok.pos.y;
+        s.sarimanokZ = rideThrills.sarimanok.pos.z;
+        s.towerX = rideThrills.tower.pos.x;
+        s.towerY = rideThrills.tower.pos.y;
+        s.towerZ = rideThrills.tower.pos.z;
+        s.diwataX = rideThrills.diwata.pos.x;
+        s.diwataY = rideThrills.diwata.pos.y;
+        s.diwataZ = rideThrills.diwata.pos.z;
+      } else {
+        s.hasLiveVehicles = false;
+      }
+      this.cb.onSpatialAudioSample(s, frameNow);
     }
 
     // Project 3D Landmark Pins (cached DOM writes + cached viewport dims skip forced layout queries every frame)
@@ -6089,7 +6179,6 @@ export class TandangMythosEngine {
     this.disposed = true;
     this.initComplete = false;
     this.player?.dispose();
-    this.ambientAudio.dispose();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.timerId);
     if (this.smart4kPromoteTimer) {
