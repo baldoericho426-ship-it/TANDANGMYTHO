@@ -550,8 +550,9 @@ function getFlutedLimestoneTextures(maxAniso: number): FlutedStoneTextureSet {
 function getFriezePlaqueTexture(maxAniso: number): THREE.CanvasTexture {
   if (cachedFriezePlaque) return cachedFriezePlaque;
 
-  const w = 1024;
-  const h = 192;
+  // 1536 x 144 (10.67:1) matches the curved 4.50m x 0.42m (10.71:1) South frieze arc with zero stretching
+  const w = 1536;
+  const h = 144;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -568,36 +569,36 @@ function getFriezePlaqueTexture(maxAniso: number): THREE.CanvasTexture {
   // Clean double antique-brass hairline rule
   ctx.strokeStyle = '#D5B052';
   ctx.lineWidth = 4;
-  ctx.strokeRect(14, 14, w - 28, h - 28);
+  ctx.strokeRect(12, 10, w - 24, h - 20);
   ctx.strokeStyle = 'rgba(213,176,82,0.45)';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(24, 24, w - 48, h - 48);
+  ctx.strokeRect(22, 18, w - 44, h - 36);
 
   // Subtle heritage corner rosettes
   for (const [rx, ry] of [
-    [46, h / 2],
-    [w - 46, h / 2],
+    [54, h / 2],
+    [w - 54, h / 2],
   ] as [number, number][]) {
     ctx.fillStyle = '#DFBE62';
     ctx.beginPath();
-    ctx.moveTo(rx, ry - 11);
-    ctx.lineTo(rx + 11, ry);
-    ctx.lineTo(rx, ry + 11);
-    ctx.lineTo(rx - 11, ry);
+    ctx.moveTo(rx, ry - 12);
+    ctx.lineTo(rx + 12, ry);
+    ctx.lineTo(rx, ry + 12);
+    ctx.lineTo(rx - 12, ry);
     ctx.closePath();
     ctx.fill();
   }
 
   // Engraved classical serif title
   ctx.save();
-  ctx.fillStyle = '#F3D687';
+  ctx.fillStyle = '#F7DF94';
   ctx.shadowColor = 'rgba(0,0,0,0.65)';
   ctx.shadowBlur = 4;
   ctx.shadowOffsetY = 2;
-  ctx.font = '600 58px Georgia, "Times New Roman", serif';
+  ctx.font = '700 68px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SUNRISE HUB PAVILION', w / 2, h / 2 + 2);
+  ctx.fillText('SUNRISE HUB PAVILION', w / 2, h / 2 + 2, w - 180);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1149,8 +1150,8 @@ export function buildSunriseHubPavilion(opts: SunriseHubBuildOptions): SunriseHu
   }
 
   // Curved Engraved "SUNRISE HUB PAVILION" Bronze-and-Maroon Plaque integrated cleanly into South Frieze
-  // CylinderGeometry thetaStart=0 faces +Z (South); spanning -0.44..+0.44 rad centers cleanly over South bay!
-  const plaqueArcGeo = new THREE.CylinderGeometry(5.11, 5.11, 0.42, 24, 1, true, -0.44, 0.88);
+  // CylinderGeometry thetaStart=0 faces +Z (South); radius 5.125 sits crisply proud of frieze & astragal beads
+  const plaqueArcGeo = new THREE.CylinderGeometry(5.125, 5.125, 0.42, 24, 1, true, -0.44, 0.88);
   const plaqueMesh = new THREE.Mesh(plaqueArcGeo, friezePlaqueMat);
   plaqueMesh.position.y = 5.6;
   sh.add(plaqueMesh);
@@ -1282,9 +1283,17 @@ export function buildSunriseHubPavilion(opts: SunriseHubBuildOptions): SunriseHu
       spoke.rotation.y = -ka;
       chand.add(spoke);
 
-      // Upper tier lantern
-      const ux = Math.cos(ka + Math.PI / 4) * 0.56;
-      const uz = Math.sin(ka + Math.PI / 4) * 0.56;
+      // Upper tier spoke & lantern anchored solidly to central stemRod
+      const ua = ka + Math.PI / 4;
+      const ux = Math.cos(ua) * 0.56;
+      const uz = Math.sin(ua) * 0.56;
+      const uSpoke = new THREE.Mesh(spokeGeo, antiqueBronzeMat);
+      uSpoke.scale.set(0.85, 0.5, 0.85);
+      uSpoke.position.set(ux * 0.5, -1.26, uz * 0.5);
+      uSpoke.rotation.z = Math.PI / 2;
+      uSpoke.rotation.y = -ua;
+      chand.add(uSpoke);
+
       const uShade = new THREE.Mesh(lanternShadeGeo, capizLanternMat);
       uShade.scale.setScalar(0.84);
       uShade.position.set(ux, -1.16, uz);
@@ -1366,19 +1375,20 @@ export function buildSunriseHubPavilion(opts: SunriseHubBuildOptions): SunriseHu
   sh.add(drumCornice);
 
   // -------------------------------------------------------------------------
-  // 9. Tier 7: Classical Standing-Seam Heritage Dome (y = 7.56 .. 10.24)
+  // 9. Tier 7: Single Continuous Classical Standing-Seam Heritage Dome (y = 7.56 .. 11.48)
+  //    (No stacked second cupola roof — single clean closed dome crowned directly by the Sunrise Crest)
   // -------------------------------------------------------------------------
   const domePts: THREE.Vector2[] = [];
   const domeBaseY = 7.56;
-  const domeHeight = 2.68;
+  const domeHeight = 3.92;
   const domeBaseR = 4.02;
-  const domeTopR = 1.24;
-  const domeSteps = 18;
+  const domeTopR = 0.24;
+  const domeSteps = 22;
   for (let s = 0; s <= domeSteps; s++) {
     const t = s / domeSteps;
-    // Graceful neoclassical hemispherical-ogee dome curve
-    const theta = t * (Math.PI * 0.44);
-    const r = THREE.MathUtils.lerp(domeBaseR, domeTopR, Math.pow(Math.sin(theta), 1.38));
+    // Graceful neoclassical hemispherical-ogee dome closing cleanly to the bronze finial collar
+    const theta = t * (Math.PI * 0.5);
+    const r = THREE.MathUtils.lerp(domeBaseR, domeTopR, Math.pow(Math.sin(theta), 1.42));
     const y = domeBaseY + Math.sin(t * Math.PI * 0.5) * domeHeight;
     domePts.push(new THREE.Vector2(r, y));
   }
@@ -1396,64 +1406,20 @@ export function buildSunriseHubPavilion(opts: SunriseHubBuildOptions): SunriseHu
     );
     const ribCurve = new THREE.CatmullRomCurve3(ribPts);
     const ribMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(ribCurve, 14, 0.038, 6, false),
+      new THREE.TubeGeometry(ribCurve, 16, 0.038, 6, false),
       antiqueBronzeMat
     );
     domeRibGrp.add(ribMesh);
   }
   addDetail(sh, domeRibGrp);
 
-  // -------------------------------------------------------------------------
-  // 10. Tier 8: 8-Column Neoclassical Lantern Cupola (y = 10.22 .. 12.46)
-  // -------------------------------------------------------------------------
-  const cupolaY = 10.22;
-  const cupolaPlinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.3, 1.38, 0.28, 24),
-    carvedTrimStoneMat
-  );
-  cupolaPlinth.position.y = cupolaY + 0.14;
-  sh.add(cupolaPlinth);
-
-  const cupolaCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.72, 0.72, 0.98, 20),
-    capizLanternMat
-  );
-  cupolaCore.position.y = cupolaY + 0.76;
-  sh.add(cupolaCore);
-
-  const cupColGeo = new THREE.CylinderGeometry(0.068, 0.082, 0.98, 10);
-  for (let li = 0; li < 8; li++) {
-    const la = (li / 8) * Math.PI * 2;
-    const lp = new THREE.Mesh(cupColGeo, carvedTrimStoneMat);
-    lp.position.set(Math.sin(la) * 1.04, cupolaY + 0.76, Math.cos(la) * 1.04);
-    sh.add(lp);
-  }
-
-  const cupolaCornice = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.28, 1.18, 0.22, 24),
-    carvedTrimStoneMat
-  );
-  cupolaCornice.position.y = cupolaY + 1.34;
-  sh.add(cupolaCornice);
-
-  // Smooth curved patinated-bronze mini-dome cap crowning the cupola (y = 11.67 .. 12.22)
-  const capPts: THREE.Vector2[] = [];
-  for (let s = 0; s <= 10; s++) {
-    const t = s / 10;
-    const r = Math.max(0.18, Math.cos(t * Math.PI * 0.48) * 1.16);
-    const y = cupolaY + 1.45 + Math.sin(t * Math.PI * 0.5) * 0.55;
-    capPts.push(new THREE.Vector2(r, y));
-  }
-  const cupolaCap = new THREE.Mesh(new THREE.LatheGeometry(capPts, 28), domePatinaMat);
-  sh.add(cupolaCap);
-
-  // Turned cast-bronze finial pedestal collar at the cupola apex (y = 12.18 .. 12.56)
+  // Turned cast-bronze finial pedestal collar seated directly on the single dome apex (y = 11.42 .. 12.22)
   const finialBasePts: THREE.Vector2[] = [
-    new THREE.Vector2(0.38, 12.16),
-    new THREE.Vector2(0.32, 12.26),
-    new THREE.Vector2(0.18, 12.36),
-    new THREE.Vector2(0.24, 12.46),
-    new THREE.Vector2(0.16, 12.58),
+    new THREE.Vector2(0.62, 11.38),
+    new THREE.Vector2(0.52, 11.54),
+    new THREE.Vector2(0.32, 11.72),
+    new THREE.Vector2(0.36, 11.9),
+    new THREE.Vector2(0.22, 12.16),
   ];
   const finialPedestal = new THREE.Mesh(
     new THREE.LatheGeometry(finialBasePts, 20),
@@ -1462,11 +1428,11 @@ export function buildSunriseHubPavilion(opts: SunriseHubBuildOptions): SunriseHu
   sh.add(finialPedestal);
 
   // -------------------------------------------------------------------------
-  // 11. Tier 9: Sculpted Cast-Bronze & Gilded 9-Ray Sunrise Crest Atop the Dome Cupola
+  // 10. Tier 8: Sculpted Cast-Bronze & Gilded 9-Ray Sunrise Crest Atop the Dome
   //     Clean, museum-grade 360° skyline centerpiece — zero facade clipping!
   // -------------------------------------------------------------------------
   const sunCrest = new THREE.Group();
-  sunCrest.position.set(0, 13.52, 0);
+  sunCrest.position.set(0, 13.06, 0);
 
   // Architectural cast-bronze crescent cradle anchoring the sun medallion onto the finial pedestal
   const cradleArc = new THREE.Mesh(

@@ -165,39 +165,35 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
     roughness: 0.88,
     metalness: 0.0,
   });
-  const lechonSkinM = new THREE.MeshPhysicalMaterial({
+  const lechonSkinM = new THREE.MeshStandardMaterial({
     color: 0xa83b0e,
     emissive: 0x3b1102,
     emissiveIntensity: 0.25,
-    roughness: 0.24,
-    metalness: 0.08,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.16,
+    roughness: 0.2,
+    metalness: 0.12,
   });
   const lechonMeatM = new THREE.MeshStandardMaterial({ color: 0xe6c4a4, roughness: 0.62 });
-  const inasalM = new THREE.MeshPhysicalMaterial({
+  const inasalM = new THREE.MeshStandardMaterial({
     color: 0xd95e16,
     emissive: 0x3d1403,
     emissiveIntensity: 0.22,
-    roughness: 0.3,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.25,
+    roughness: 0.25,
+    metalness: 0.08,
   });
   const pancitM = new THREE.MeshStandardMaterial({ color: 0xe29f3b, roughness: 0.44, metalness: 0.04 });
   const lumpiaM = new THREE.MeshStandardMaterial({ color: 0xc97b24, roughness: 0.36, metalness: 0.05 });
   const terracottaM = new THREE.MeshStandardMaterial({ color: 0x9c4529, roughness: 0.84, metalness: 0.04 });
-  const adoboSauceM = new THREE.MeshPhysicalMaterial({
+  const adoboSauceM = new THREE.MeshStandardMaterial({
     color: 0x3b1c0c,
-    roughness: 0.2,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.14,
+    roughness: 0.16,
+    metalness: 0.1,
   });
-  const sinigangBrothM = new THREE.MeshPhysicalMaterial({
+  const sinigangBrothM = new THREE.MeshStandardMaterial({
     color: 0xc47b2c,
     emissive: 0x3d1f05,
     emissiveIntensity: 0.24,
     roughness: 0.16,
-    clearcoat: 0.72,
+    metalness: 0.08,
   });
   const riceM = new THREE.MeshStandardMaterial({ color: 0xfaf4e8, roughness: 0.82 });
   const ubeM = new THREE.MeshStandardMaterial({
@@ -206,13 +202,12 @@ export function buildFeastHallFood(ctx: FeastHallFoodContext): FeastHallFoodRunt
     emissiveIntensity: 0.25,
     roughness: 0.56,
   });
-  const lecheFlanM = new THREE.MeshPhysicalMaterial({
+  const lecheFlanM = new THREE.MeshStandardMaterial({
     color: 0xf4b63d,
     emissive: 0x4a2903,
     emissiveIntensity: 0.2,
-    roughness: 0.22,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.15,
+    roughness: 0.18,
+    metalness: 0.08,
   });
   const shavedIceM = new THREE.MeshStandardMaterial({ color: 0xf2f7ff, roughness: 0.46 });
   const glassParfaitM = new THREE.MeshStandardMaterial({

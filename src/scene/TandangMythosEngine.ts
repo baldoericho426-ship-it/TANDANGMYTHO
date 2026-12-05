@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  applyTerrainGrassDetailShader,
   computeTerrainBiomeWeights,
   computeTerrainHeight,
   createTerrainPbrTextures,
@@ -29,15 +30,11 @@ import {
   createTextures,
   createWaterfallShader,
   createWaterShader,
-  makeCarriage,
   makeRooster,
 } from './texturesAndShaders';
 import { BakunawaEnhancementRuntime, buildBakunawaEnhancements } from './BakunawaBuilder';
+import { buildGrandCarouselPavilion, CarouselPavilionRuntime } from './CarouselBuilder';
 import {
-  buildCarouselBabyBakunawa,
-  buildCarouselIbongAdarna,
-  buildCarouselSarimanok,
-  buildCarouselTikbalang,
   CarouselMountRecord,
   resetCarouselMenagerieCaches,
 } from './CarouselMenagerieBuilder';
@@ -73,6 +70,7 @@ import {
   InstancedGlowBatch,
   markDynamicSubtree,
   markEcoDetail,
+  markLocalBatchRoot,
   optimizeStaticScene,
 } from './SceneOptimizer';
 import { CinematicLightingController, SkyMoodUniforms } from './CinematicLighting';
@@ -97,6 +95,7 @@ import {
 import { resetHumanBuilderCaches } from './RealisticHumanBuilder';
 import { DAP_AY_TABLES, ParkCollisionWorld } from './CollisionSystem';
 import { RidePhysicsSystem } from './RidePhysicsSystem';
+import { buildRideQueueStations, RideQueueStationsRuntime } from './RideQueueSystem';
 import { buildTicketBoothPlaza, TicketBoothRuntime } from './TicketBoothBuilder';
 import {
   buildSunriseHubPavilion,
@@ -132,11 +131,40 @@ import {
   SolarGeneratorRuntime,
 } from './SolarGeneratorBuilder';
 import {
+  buildSarimanokBoardingSystem,
+  buildSuspendedBoxRailTrack,
+  createSarimanokSidingData,
+  SARIMANOK_STATION_CENTER,
+  SARIMANOK_TRACK_POINTS,
+  SarimanokStationRuntime,
+  SarimanokSwitchTelemetry,
+} from './SarimanokStationBuilder';
+import {
+  buildInstagramTambayans,
+  TAMBAYAN_EXCLUSIONS,
+  TambayanRuntime,
+} from './TambayanBuilder';
+import {
   type BuildStageProgress,
   createResilientWebGLRenderer,
   type StartupProfile,
   yieldToBrowserPaint,
 } from './webglStartup';
+import {
+  computeParkStreetLampLayout,
+  PARK_PLAZA_CIRCLES,
+  PARK_SPOKES,
+  type ParkFestoonPairSpec,
+  type ParkLampSpec,
+} from './parkPathLayout';
+
+export {
+  computeParkStreetLampLayout,
+  PARK_PLAZA_CIRCLES,
+  PARK_SPOKES,
+  type ParkFestoonPairSpec,
+  type ParkLampSpec,
+};
 
 export interface EngineCallbacks {
   onReady: () => void;
@@ -268,7 +296,18 @@ export class TandangMythosEngine {
   private suburbanHorizon: SuburbanHorizonRuntime | null = null;
   private gatesParking: ParkGatesParkingRuntime | null = null;
   private solarGrid: SolarGeneratorRuntime | null = null;
+  private sarimanokStation: SarimanokStationRuntime | null = null;
+  private readonly _sarSwitchTelemetry: SarimanokSwitchTelemetry = {
+    entryPos: 0,
+    entryLock: 1,
+    entryMoving: false,
+    exitPos: 0,
+    exitLock: 1,
+    exitMoving: false,
+  };
+  private tambayans: TambayanRuntime | null = null;
   private ridePassengers: RidePassengersSystem | null = null;
+  private rideQueueStations: RideQueueStationsRuntime | null = null;
   private collisionWorld!: ParkCollisionWorld;
   private ridePhysics!: RidePhysicsSystem;
   private windWeather!: WindWeatherController;
@@ -365,6 +404,14 @@ export class TandangMythosEngine {
   private feastHallFood: FeastHallFoodRuntime | null = null;
   private sarimanok!: {
     curve: THREE.CatmullRomCurve3;
+    sidingCurve?: THREE.CatmullRomCurve3;
+    divergeU?: number;
+    divergeEndU?: number;
+    mergeStartU?: number;
+    mergeU?: number;
+    sidingStartU?: number;
+    sidingEndU?: number;
+    bayUs?: readonly [number, number, number, number];
     list: {
       mt: THREE.Group;
       sw: THREE.Group;
@@ -397,6 +444,7 @@ export class TandangMythosEngine {
     tt: THREE.Group;
     riders: CarouselMountRecord[];
   };
+  private carouselPavilion: CarouselPavilionRuntime | null = null;
 
   private fpsN = 0;
   private fpsT = performance.now();
@@ -532,6 +580,32 @@ export class TandangMythosEngine {
         {
           onHudUpdate: (hud) => this.cb.onPlayerHud?.(hud),
           onInteract: (target) => this.cb.onPlayerInteract?.(target),
+          isScanGateOpen: (laneIdx) => this.ticketBooth?.isLaneOpen(laneIdx) ?? false,
+          getRideCycleInfo: (rideId) => this.ridePhysics.getRideCycleInfo(rideId),
+          sampleRideSeatPose: (rideId, out) => this.ridePhysics.sampleRideSeatPose(rideId, out),
+          onRideQueueWave: (rideId, playerStillQueued) => {
+            this.crowd.advanceRideQueueByRideId(rideId, playerStillQueued);
+          },
+          onRideActivityChange: (activity, rideId) => {
+            this.crowd.setPlayerQueuedRide(activity === 'queued' ? rideId : null);
+            if (activity === 'boarding' && rideId) {
+              // Pick the physically nearest stopped seat to the loading platform so the player never clips across the ride!
+              const pos = this.player?.getPosition(this._v0);
+              const localSeatIdx = this.ridePhysics.selectNearestWalkSeat(
+                rideId,
+                pos?.x ?? 0,
+                pos?.z ?? 0
+              );
+              const riderIdx =
+                this.ridePassengers?.getRiderIdxForWalkSeat(rideId, localSeatIdx) ?? null;
+              this.ridePassengers?.setWalkRider(rideId, riderIdx);
+            } else if (activity === 'walking' || activity === 'queued') {
+              this.ridePassengers?.setWalkRider(null, null);
+            }
+            if (activity === 'boarding' || activity === 'riding') {
+              this.audioCelebrationPulse = Math.max(this.audioCelebrationPulse, 0.8);
+            }
+          },
         }
       );
       this.setupSplinesAndPins();
@@ -837,24 +911,7 @@ export class TandangMythosEngine {
     });
 
     // Register Hub-and-Spoke pathway geometry first so the 256x256 terrain blends dirt verges smoothly along walkways
-    this.spokes = [
-      [0, 14, 0, 49.5, 7.0], // Main Entrance Avenue (Central Plaza -> Entrance Arch Court -> Takilya Ticket Plaza)
-      [0, -13.5, 0, -18.6, 5.4], // North Sunrise Hub Spoke
-      [6.8, -12.6, 13.8, -28.6, 3.6], // Drop Tower Spoke -> Boarding Arch
-      [12.6, -6.4, 23.0, -9.9, 3.6], // Diwata Rapids Spoke -> Timber Dock Arch
-      [12.0, 5.2, 19.6, 10.0, 4.2], // Grand Carousel Spoke -> Entry Arch
-      [9.5, 10.5, 22.4, 34.8, 3.5], // Southeast Spoke -> Klinika Forecourt
-      [-9.5, 10.5, -22.4, 34.8, 3.5], // Southwest Spoke -> Agimat Forecourt
-      [-13.6, -3.2, -25.8, -4.4, 3.6], // West Spoke -> Bakunawa Boarding Station
-      [-9.8, -10.6, -19.2, -20.8, 3.5], // Northwest Spoke -> Sarimanok Sky-Station
-      [-23.2, 35.6, -20.4, 50.6, 3.2], // South Exit Walkway through South Exit Gate
-      [13.9, 2.76, 16.0, 3.18, 2.2], // Central Plaza Restroom Spur
-      [-18.2, -3.65, -18.2, 0.8, 2.4], // Left Wing Restroom Spur
-      [32.6, 18.05, 35.4, 19.75, 2.4], // Right Wing Restroom Spur
-      [4.2, 36.2, 22.6, 35.6, 2.8], // Southeast Cross-Connector -> Klinika Forecourt
-      [-4.2, 36.2, -22.6, 35.6, 2.8], // Southwest Cross-Connector -> Agimat Forecourt
-      [-16.2, 15.5, -12.15, 15.5, 2.6], // Lakeside Boardwalk Pier Branch -> Southwest Spoke
-    ];
+    this.spokes = PARK_SPOKES.map((s) => [...s] as [number, number, number, number, number]);
 
     // Smooth Simplex/Perlin fBM Terrain with Procedural PBR Albedo, Bump & Roughness Maps
     // 160x160 (128x128 in lite mode) cuts startup vertex math & GPU triangle load by ~61-75% vs 256x256 while preserving smooth terrain relief
@@ -867,11 +924,12 @@ export class TandangMythosEngine {
     }
     geo.computeVertexNormals();
 
-    // Smooth per-vertex biome splat tinting blending lush grass, earthy dirt paths, weathered asphalt & hillside rock
+    // Smooth per-vertex biome splat tinting blending rich 3-tone tropical grass, earthy dirt paths, weathered asphalt & hillside rock
     const norm = geo.attributes.normal;
     const colors = new Float32Array(pos.count * 3);
-    const cGrassRich = new THREE.Color(0x2a5428);
-    const cGrassSun = new THREE.Color(0x3f6e33);
+    const cGrassDeep = new THREE.Color(0x244c22);
+    const cGrassCarabao = new THREE.Color(0x36662c);
+    const cGrassSun = new THREE.Color(0x4d7a34);
     const cDirt = new THREE.Color(0x6e5942);
     const cAsphalt = new THREE.Color(0x343942);
     const cRock = new THREE.Color(0x4c524b);
@@ -886,9 +944,15 @@ export class TandangMythosEngine {
       const slope = 1 - ny;
       const w = computeTerrainBiomeWeights(vx, vz, vy, slope, this.spokes);
 
-      // Organic sunlit meadow variation across grass zones
+      // Multi-scale organic sunlit meadow variation across grass zones (matched to 3D grass blade palette)
       const patch = 0.5 + 0.5 * fbm2D(vx * 0.042 + 2.1, vz * 0.042 - 1.4, 3, 0.5, 2.0);
-      cGrassVar.copy(cGrassRich).lerp(cGrassSun, patch);
+      const micro = 0.5 + 0.5 * fbm2D(vx * 0.12 - 3.7, vz * 0.12 + 4.3, 2, 0.5, 2.0);
+      if (patch < 0.5) {
+        cGrassVar.copy(cGrassDeep).lerp(cGrassCarabao, patch * 2.0);
+      } else {
+        cGrassVar.copy(cGrassCarabao).lerp(cGrassSun, (patch - 0.5) * 2.0);
+      }
+      cGrassVar.multiplyScalar(0.92 + micro * 0.16);
 
       cMix.setRGB(
         cGrassVar.r * w.grass + cDirt.r * w.dirt + cAsphalt.r * w.asphalt + cRock.r * w.rock,
@@ -905,15 +969,18 @@ export class TandangMythosEngine {
     const terMat = this.regBump(
       new THREE.MeshStandardMaterial({
         map: terrainPbr.map,
+        normalMap: terrainPbr.normalMap,
+        normalScale: new THREE.Vector2(1.45, 1.45),
         bumpMap: terrainPbr.bumpMap,
         roughnessMap: terrainPbr.roughnessMap,
         vertexColors: true,
         color: 0xffffff,
-        roughness: 0.94,
-        metalness: 0.02,
+        roughness: 0.96,
+        metalness: 0.0,
       }),
-      0.11
+      0.14
     );
+    applyTerrainGrassDetailShader(terMat);
     const ter = new THREE.Mesh(geo, terMat);
     ter.receiveShadow = true;
     this.scene.add(ter);
@@ -976,7 +1043,7 @@ export class TandangMythosEngine {
     this.scene.add(court);
 
     const cPl = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 9.5, 0.14, 26), pM);
-    cPl.position.set(26, 0.054, 14);
+    cPl.position.set(41, 0.054, 18);
     cPl.receiveShadow = true;
     this.scene.add(cPl);
 
@@ -1001,14 +1068,9 @@ export class TandangMythosEngine {
 
     // Spokes already populated above for terrain biome verge blending
 
-    const plazaCircles: [number, number, number][] = [
-      [0, 0, 14.55], // Central Sunrise Plaza
-      [0, 44, 9.25], // Entrance Arch Court
-      [26, 14, 9.05], // Grand Carousel Plaza
-      [-23.2, 35.6, 4.75], // Agimat Forecourt
-      [23.2, 35.6, 4.75], // Klinika Forecourt
-      [-16.2, 15.5, 2.0], // Lakeside Boardwalk Pier landing
-    ];
+    const plazaCircles: [number, number, number][] = PARK_PLAZA_CIRCLES.map(
+      (c) => [...c] as [number, number, number]
+    );
 
     const ptDistToSeg = (
       px: number,
@@ -1154,7 +1216,7 @@ export class TandangMythosEngine {
 
     addClippedPlazaRingCurb(0, 0, 14.4, 15.0, 0.16, 72);
     addClippedPlazaRingCurb(0, 44, 9.25, 9.65, 0.145, 56, (_px, pz) => pz > 48.25);
-    addClippedPlazaRingCurb(26, 14, 9.05, 9.45, 0.145, 56);
+    addClippedPlazaRingCurb(41, 18, 9.05, 9.45, 0.145, 56);
     addClippedPlazaRingCurb(-23.2, 35.6, 4.72, 5.05, 0.145, 44);
     addClippedPlazaRingCurb(23.2, 35.6, 4.72, 5.05, 0.145, 44);
     addClippedPlazaRingCurb(-16.2, 15.5, 1.92, 2.2, 0.14, 28, (px, pz) => px < -16.8 && Math.abs(pz - 15.5) < 1.35);
@@ -1617,19 +1679,20 @@ export class TandangMythosEngine {
     const aMat = new THREE.MeshStandardMaterial({
       map: aTex,
       emissiveMap: aTex,
-      emissive: 0xffe29e,
-      emissiveIntensity: 0.82,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.62,
+      roughness: 0.45,
     });
-    for (const z of [0.8, -0.8]) {
+    for (const z of [0.83, -0.83]) {
       const pl = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.1), aMat);
       pl.position.set(0, 8.45, z);
       if (z < 0) pl.rotation.y = Math.PI;
       arch.add(pl);
       const topBar = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.11, 0.12), gdM);
-      topBar.position.set(0, 9.54, z * 0.96);
+      topBar.position.set(0, 9.54, z * 0.98);
       arch.add(topBar);
       const botBar = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.11, 0.12), gdM);
-      botBar.position.set(0, 7.36, z * 0.96);
+      botBar.position.set(0, 7.36, z * 0.98);
       arch.add(botBar);
     }
 
@@ -1846,7 +1909,7 @@ export class TandangMythosEngine {
       r.castShadow = true;
       r.receiveShadow = true;
       g.add(r);
-      const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.45, w * 0.28), 0.14, 0.2), gdM);
+      const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.44), gdM);
       ridgeCap.position.y = 3.7 + roofH;
       g.add(ridgeCap);
       addRoofFinial(g, 0, 3.72 + roofH - 0.02, 0, isCompact ? 0.72 : 0.92);
@@ -1890,20 +1953,35 @@ export class TandangMythosEngine {
       }
       this.addDetail(g, shopDetail);
 
-      const signBack = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.96, 0.12), timberM);
-      signBack.position.set(0, 3.68, d * 0.5 + 0.12);
+      // Signboard mounted cleanly below the front eaves soffit on twin timber hanger brackets (zero roof clipping)
+      const signFaceW = Math.min(w * 0.82, 4.4);
+      const signFaceH = 0.56;
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(signFaceW + 0.18, signFaceH + 0.08, 0.1), timberM);
+      signBack.position.set(0, 3.26, d * 0.5 + 0.56);
       g.add(signBack);
-      const t = this.tex.sign(label, badge === 'wc' ? '#1B4332' : '#6B1426', '#FFD275', badge);
+      for (const sx of [-signFaceW * 0.36, signFaceW * 0.36]) {
+        const sHanger = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.14), timberM);
+        sHanger.position.set(sx, 3.56, d * 0.5 + 0.52);
+        g.add(sHanger);
+      }
+      const t = this.tex.sign(
+        label,
+        badge === 'wc' ? '#1B4332' : '#6B1426',
+        '#FFD275',
+        badge,
+        signFaceW / signFaceH
+      );
       const s = new THREE.Mesh(
-        new THREE.PlaneGeometry(w * 0.78, 0.84),
+        new THREE.PlaneGeometry(signFaceW, signFaceH),
         new THREE.MeshStandardMaterial({
           map: t,
           emissiveMap: t,
-          emissive: 0xffe29e,
-          emissiveIntensity: 0.78,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.68,
+          roughness: 0.45,
         })
       );
-      s.position.set(0, 3.68, d * 0.5 + 0.19);
+      s.position.set(0, 3.26, d * 0.5 + 0.62);
       g.add(s);
 
       this.glow(g, 0, 2.2, d * 0.5 + 1.0, badge === 'wc' ? 3.2 : 5.8, this.gGold, badge === 'wc');
@@ -1917,7 +1995,7 @@ export class TandangMythosEngine {
       [
         [17.2, 3.4, -1.77], // Central Plaza WC facing west-southwest onto Central Plaza spur
         [-18.2, 2.2, Math.PI], // Left Wing WC facing north onto Bakunawa spoke spur
-        [36.6, 20.5, -2.12], // Right Wing WC facing northwest onto Carousel Plaza spur
+        [51.6, 24.5, -2.12], // Right Wing WC facing northwest onto expanded Carousel Plaza spur
       ] as [number, number, number][]
     ).forEach(([x, z, ry]) => mkShop(x, z, ry, 'RESTROOMS', 'wc', 3.6, 2.8));
 
@@ -1952,15 +2030,14 @@ export class TandangMythosEngine {
     exCanopy.position.y = 4.45 + 0.36;
     ex.add(exCanopy);
     addRoofFinial(ex, 0, 5.15, 0, 0.68);
-    addRoofFinial(ex, -2.1, 4.46, 0, 0.56);
-    addRoofFinial(ex, 2.1, 4.46, 0, 0.56);
 
-    const exT = this.tex.sign('SOUTH EXIT GATE', '#2D0711', '#FFD275');
+    const exT = this.tex.sign('SOUTH EXIT GATE', '#2D0711', '#FFD275', null, 4.0 / 0.72);
     const exSignMat = new THREE.MeshStandardMaterial({
       map: exT,
       emissiveMap: exT,
-      emissive: 0xffd980,
-      emissiveIntensity: 0.8,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.7,
+      roughness: 0.44,
     });
     for (const sz of [0.39, -0.39]) {
       const exS = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 0.72), exSignMat);
@@ -2036,22 +2113,23 @@ export class TandangMythosEngine {
     };
 
     const mkSignPlate = (label: string, bg: string, fg: string, w: number, h: number) => {
-      const tx = this.tex.sign(label, bg, fg);
+      const tx = this.tex.sign(label, bg, fg, null, w / h);
       return new THREE.Mesh(
         new THREE.PlaneGeometry(w, h),
         new THREE.MeshStandardMaterial({
           map: tx,
           emissiveMap: tx,
-          emissive: 0xffe4a0,
-          emissiveIntensity: 0.85,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.72,
+          roughness: 0.44,
         })
       );
     };
 
-    // 5A. Bakunawa Coaster Boarding Station Pavilion (West Spoke Terminus)
+    // 5A. Bakunawa Coaster Boarding Station Pavilion (Expanded West Spoke Terminus)
     const bakSt = new THREE.Group();
-    bakSt.position.set(-28.4, 0, -4.65);
-    bakSt.rotation.y = 1.473;
+    bakSt.position.set(-37.9, 0, -3.15);
+    bakSt.rotation.y = 1.573;
     const bakPad = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.3, 5.6), plinthM);
     bakPad.position.y = 0.15;
     bakPad.receiveShadow = true;
@@ -2081,17 +2159,20 @@ export class TandangMythosEngine {
         bal.position.set(sx, 0.78, bp);
         bakSt.add(bal);
       }
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), obM);
-      orb.position.set(sx, 4.32, 2.35);
+      const orbArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.38), gdM);
+      orbArm.position.set(sx, 3.52, 2.52);
+      bakSt.add(orbArm);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), obM);
+      orb.position.set(sx, 3.52, 2.72);
       bakSt.add(orb);
-      this.glow(bakSt, sx, 4.32, 2.35, 3.2, this.gFire, true);
+      this.glow(bakSt, sx, 3.52, 2.72, 3.2, this.gFire, true);
     }
     addArchBrackets(bakSt, 2.3, 3.52, 2.35);
     const bakBeam = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.74, 0.58), marM);
     bakBeam.position.set(0, 3.85, 2.35);
     bakSt.add(bakBeam);
-    const bakSign = mkSignPlate('BAKUNAWA STATION', '#450914', '#FFD275', 4.3, 0.68);
-    bakSign.position.set(0, 3.85, 2.66);
+    const bakSign = mkSignPlate('BAKUNAWA STATION', '#450914', '#FFD275', 4.3, 0.62);
+    bakSign.position.set(0, 3.78, 2.66);
     bakSt.add(bakSign);
     addEavesBrackets(bakSt, 4.9, 4.9, 4.02, 4, 4);
     const bakFascia = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.14, 6.2), gdM);
@@ -2103,7 +2184,7 @@ export class TandangMythosEngine {
     bakRoof.castShadow = true;
     bakSt.add(bakRoof);
     addRoofFinial(bakSt, 0, 6.38, 0.08, 0.92);
-    // Interior loading steps rising gently toward coaster track
+    // Interior loading steps rising gently toward coaster track with sloped stringers & grounded stanchions
     for (let st = 0; st < 6; st++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.34, 0.62), deckM);
       step.position.set(0, 0.34 + st * 0.34, 0.8 - st * 0.6);
@@ -2113,19 +2194,38 @@ export class TandangMythosEngine {
     bakDeck.position.set(0, 2.38, -2.9);
     bakSt.add(bakDeck);
     for (const sx of [-1.85, 1.85]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 3.8), gdM);
-      rail.position.set(sx, 1.85, -0.8);
-      rail.rotation.x = 0.52;
+      for (const sz of [-2.2, -3.55]) {
+        const dCol = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 2.28, 6), stM);
+        dCol.position.set(sx, 1.14, sz);
+        bakSt.add(dCol);
+      }
+    }
+    const bakSlope = Math.atan2(1.7, 3.0);
+    for (const sx of [-1.52, 1.52]) {
+      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 3.65), timberM);
+      stringer.position.set(sx, 1.12, -0.7);
+      stringer.rotation.x = bakSlope;
+      bakSt.add(stringer);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 3.7), gdM);
+      rail.position.set(sx, 2.08, -0.7);
+      rail.rotation.x = bakSlope;
       bakSt.add(rail);
+      for (const stIdx of [0, 2, 4, 5]) {
+        const sy = 0.51 + stIdx * 0.34;
+        const sz = 0.8 - stIdx * 0.6;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.84, 0.08), timberM);
+        post.position.set(sx, sy + 0.4, sz);
+        bakSt.add(post);
+      }
     }
     addStationTrussAndStanchions(bakSt, 2.3, 3.68, 2.35, true);
     this.glow(bakSt, 0, 2.8, 1.8, 6.2, this.gFire);
     this.scene.add(bakSt);
 
-    // 5B. Lipad ng Sarimanok Sky-Station Pavilion & Boarding Stairway (NW Spoke Terminus)
+    // 5B. Lipad ng Sarimanok Sky-Station Pavilion & Boarding Stairway (Expanded NW Spoke Terminus)
     const sarSt = new THREE.Group();
-    sarSt.position.set(-21.1, 0, -22.85);
-    sarSt.rotation.y = 0.745;
+    sarSt.position.set(-29.1, 0, -27.35);
+    sarSt.rotation.y = 0.856;
     const sarPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.0, 5.6), plinthM);
     sarPlinth.position.y = 0.22;
     sarPlinth.receiveShadow = true;
@@ -2139,6 +2239,8 @@ export class TandangMythosEngine {
       eStep.position.set(0, 0.16 + st * 0.26, 3.1 - st * 0.52);
       sarSt.add(eStep);
     }
+    const sarCos = Math.cos(0.856);
+    const sarSin = Math.sin(0.856);
     for (const sx of [-2.2, 2.2]) {
       for (const sz of [-2.1, 2.3]) {
         const cBase = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.4, 0.66), stM);
@@ -2151,6 +2253,9 @@ export class TandangMythosEngine {
         const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.3, 0.18, 10), gdM);
         ring.position.set(sx, 4.48, sz);
         sarSt.add(ring);
+        const wx = -29.1 + sx * sarCos + sz * sarSin;
+        const wz = -27.35 - sx * sarSin + sz * sarCos;
+        this.collisionWorld.addCylinder(wx, wz, 0.38, 0, 4.6, true);
       }
       // Side balustrades along elevated plinth
       const sTop = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 4.2), timberM);
@@ -2161,17 +2266,20 @@ export class TandangMythosEngine {
         bal.position.set(sx, 1.16, bp);
         sarSt.add(bal);
       }
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), cyanOrbM);
-      orb.position.set(sx, 4.82, 2.3);
+      const orbArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.36), gdM);
+      orbArm.position.set(sx, 3.98, 2.48);
+      sarSt.add(orbArm);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), cyanOrbM);
+      orb.position.set(sx, 3.98, 2.66);
       sarSt.add(orb);
-      this.glow(sarSt, sx, 4.82, 2.3, 3.0, this.gCyan, true);
+      this.glow(sarSt, sx, 3.98, 2.66, 3.0, this.gCyan, true);
     }
     addArchBrackets(sarSt, 2.2, 3.98, 2.3);
     const sarBeam = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.74, 0.54), marM);
     sarBeam.position.set(0, 4.32, 2.3);
     sarSt.add(sarBeam);
-    const sarSign = mkSignPlate('SARIMANOK STATION', '#2D0711', '#FFD275', 4.2, 0.66);
-    sarSign.position.set(0, 4.32, 2.59);
+    const sarSign = mkSignPlate('SARIMANOK STATION', '#2D0711', '#FFD275', 4.2, 0.6);
+    sarSign.position.set(0, 4.24, 2.59);
     sarSt.add(sarSign);
     addEavesBrackets(sarSt, 4.7, 4.7, 4.48, 3, 3);
     const sarFascia = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.14, 6.0), gdM);
@@ -2183,35 +2291,20 @@ export class TandangMythosEngine {
     sarRoof.castShadow = true;
     sarSt.add(sarRoof);
     addRoofFinial(sarSt, 0, 6.66, 0.1, 0.9);
-    // Ascending sky-stairs up to elevated boarding platform beneath monorail
-    for (let st = 0; st < 8; st++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 0.56), deckM);
-      step.position.set(0, 0.9 + st * 0.42, 0.7 - st * 0.52);
-      sarSt.add(step);
-    }
-    const sarDeck = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.28, 2.2), deckM);
-    sarDeck.position.set(0, 4.25, -3.7);
-    sarSt.add(sarDeck);
-    for (const sx of [-1.75, 1.75]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 4.3, 6), stM);
-      post.position.set(sx, 2.15, -4.4);
-      sarSt.add(post);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 4.8), gdM);
-      rail.position.set(sx, 3.15, -1.2);
-      rail.rotation.x = 0.68;
-      sarSt.add(rail);
-    }
+    // Ground entry queue archway transitions straight onto the Two-Level Sarimanok Boarding House stairs & Sky-Lift Elevator
     addStationTrussAndStanchions(sarSt, 2.2, 4.14, 2.3, true);
     this.glow(sarSt, 0, 3.4, 1.8, 5.8, this.gGold);
     this.scene.add(sarSt);
 
-    // 5C. Tore ng Gintong Susi Illuminated Boarding Arch (Drop Tower Base)
+    // 5C. Tore ng Gintong Susi Illuminated Boarding Arch (Expanded Drop Tower Base)
     const twArch = new THREE.Group();
-    twArch.position.set(13.9, 0, -29.1);
-    twArch.rotation.y = -0.406;
+    twArch.position.set(20.14, 0, -33.92);
+    twArch.rotation.y = -0.559;
     const twThresh = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.24, 2.4), plinthM);
     twThresh.position.set(0, 0.12, -0.5);
     twArch.add(twThresh);
+    const twCos = Math.cos(-0.559);
+    const twSin = Math.sin(-0.559);
     for (const sx of [-1.95, 1.95]) {
       const foot = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.44, 0.96), plinthM);
       foot.position.set(sx, 0.22, 0);
@@ -2226,10 +2319,14 @@ export class TandangMythosEngine {
       const band = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.22, 0.8), gdM);
       band.position.set(sx, 4.08, 0);
       twArch.add(band);
+      const orbBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.1, 8), gdM);
+      orbBase.position.set(sx, 4.59, 0);
+      twArch.add(orbBase);
       const orb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), obM);
-      orb.position.set(sx, 4.46, 0);
+      orb.position.set(sx, 4.82, 0);
       twArch.add(orb);
-      this.glow(twArch, sx, 4.46, 0, 3.2, this.gGold, true);
+      this.glow(twArch, sx, 4.82, 0, 3.2, this.gGold, true);
+      this.collisionWorld.addCylinder(20.14 + sx * twCos, -33.92 - sx * twSin, 0.46, 0, 4.6, true);
     }
     addArchBrackets(twArch, 1.95, 3.68, 0);
     const twBeam = new THREE.Mesh(new THREE.BoxGeometry(4.75, 0.78, 0.68), marM);
@@ -2241,6 +2338,10 @@ export class TandangMythosEngine {
     const twSign = mkSignPlate('GINTONG SUSI', '#2D0711', '#FFD275', 3.7, 0.64);
     twSign.position.set(0, 4.05, 0.36);
     twArch.add(twSign);
+    const twSignBack = mkSignPlate('GINTONG SUSI', '#2D0711', '#FFD275', 3.7, 0.64);
+    twSignBack.position.set(0, 4.05, -0.36);
+    twSignBack.rotation.y = Math.PI;
+    twArch.add(twSignBack);
     // Miniature Golden Key Crest grounded with brass brackets atop the Drop Tower boarding arch
     const miniBow = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.07, 6, 12), gdM);
     miniBow.position.set(-0.95, 4.92, 0);
@@ -2261,10 +2362,12 @@ export class TandangMythosEngine {
     this.glow(twArch, 0, 4.78, 0.25, 4.6, this.gGold);
     this.scene.add(twArch);
 
-    // 5D. Agos ng Diwata Timber Raft Boarding Dock & Lantern Arch (NE Spoke Terminus)
+    // 5D. Agos ng Diwata Timber Raft Boarding Dock & Lantern Arch (Expanded NE Spoke Terminus)
     const diwDock = new THREE.Group();
-    diwDock.position.set(23.2, 0, -10.0);
+    diwDock.position.set(26.4, 0, -16.0);
     diwDock.rotation.y = -1.246;
+    const diwCos = Math.cos(-1.246);
+    const diwSin = Math.sin(-1.246);
     for (const sx of [-1.9, 1.9]) {
       const pFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.42, 8), plinthM);
       pFoot.position.set(sx, 0.21, 0);
@@ -2276,10 +2379,14 @@ export class TandangMythosEngine {
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.16, 8), gdM);
       collar.position.set(sx, 3.88, 0);
       diwDock.add(collar);
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 6), cyanOrbM);
-      orb.position.set(sx, 4.26, 0);
+      const orbArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.38), gdM);
+      orbArm.position.set(sx, 3.55, 0.19);
+      diwDock.add(orbArm);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 6), cyanOrbM);
+      orb.position.set(sx, 3.55, 0.38);
       diwDock.add(orb);
-      this.glow(diwDock, sx, 4.26, 0, 3.6, this.gCyan, true);
+      this.glow(diwDock, sx, 3.55, 0.38, 3.6, this.gCyan, true);
+      this.collisionWorld.addCylinder(26.4 + sx * diwCos, -16.0 - sx * diwSin, 0.36, 0, 4.2, true);
     }
     addArchBrackets(diwDock, 1.9, 3.5, 0);
     const diwBeam = new THREE.Mesh(new THREE.BoxGeometry(4.55, 0.72, 0.54), marM);
@@ -2293,10 +2400,11 @@ export class TandangMythosEngine {
     const diwSign = mkSignPlate('DIWATA RAPIDS', '#0D3540', '#C2FCFF', 3.7, 0.62);
     diwSign.position.set(0, 3.85, 0.29);
     diwDock.add(diwSign);
-    // Compact sloped timber gangway rising smoothly onto a flush riverside raft boarding quay (zero river overhang!)
-    const gangway = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.24, 1.65), deckM);
-    gangway.position.set(0, 0.94, -0.78);
-    gangway.rotation.x = 0.72;
+    // Compact sloped timber gangway anchored flush from cobblestone (0.06, 0.32) up to dock quay (1.74, -1.30)
+    const gangwaySlope = Math.atan2(1.68, 1.62);
+    const gangway = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.22, 2.34), deckM);
+    gangway.position.set(0, 0.9, -0.49);
+    gangway.rotation.x = gangwaySlope;
     diwDock.add(gangway);
     const dockPlat = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.26, 1.16), deckM);
     dockPlat.position.set(0, 1.72, -1.86);
@@ -2319,9 +2427,12 @@ export class TandangMythosEngine {
       diwDock.add(rafter);
     }
 
-    // Classic red-and-ivory river safety life-ring buoy + coiled hemp mooring rope on the boarding deck
+    // Classic red-and-ivory river safety life-ring buoy mounted directly on right pergola post
+    const buoyPeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.08), timberM);
+    buoyPeg.position.set(2.09, 2.48, -2.28);
+    diwDock.add(buoyPeg);
     const buoyGrp = new THREE.Group();
-    buoyGrp.position.set(2.08, 2.45, -1.88);
+    buoyGrp.position.set(2.18, 2.48, -2.28);
     buoyGrp.rotation.y = Math.PI / 2;
     const buoyRing = new THREE.Mesh(
       new THREE.TorusGeometry(0.28, 0.085, 7, 14),
@@ -2352,23 +2463,27 @@ export class TandangMythosEngine {
         piling.position.set(sx, 0.9, sz);
         diwDock.add(piling);
       }
-      // Tall dock pergola front corner post + hanging warm amber dock lantern
+      // Tall dock pergola front corner post + hanging warm amber dock lantern anchored to overhead beam
       const dPost = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.25, 7), timberM);
       dPost.position.set(sx, 2.82, -2.28);
       diwDock.add(dPost);
+      const dLanternRod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), gdM);
+      dLanternRod.position.set(sx * 0.92, 3.76, -2.28);
+      diwDock.add(dLanternRod);
       const dLantern = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.34, 7), obM);
       dLantern.position.set(sx * 0.92, 3.55, -2.28);
       diwDock.add(dLantern);
       this.glow(diwDock, sx * 0.92, 3.55, -2.28, 2.8, this.gGold, true);
 
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.72), gdM);
-      rail.position.set(sx * 0.85, 1.72, -0.78);
-      rail.rotation.x = 0.72;
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 2.34), gdM);
+      rail.position.set(sx * 0.8, 1.78, -0.49);
+      rail.rotation.x = gangwaySlope;
       diwDock.add(rail);
-      for (const gz of [-0.36, -0.85, -1.32]) {
-        const rPost = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), timberM);
-        const gy = 0.52 + (-gz - 0.36) * 0.72;
-        rPost.position.set(sx * 0.85, gy + 0.42, gz);
+      for (const u of [0.12, 0.5, 0.88]) {
+        const gz = 0.32 - 1.62 * u;
+        const gy = 0.06 + 1.68 * u;
+        const rPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 0.09), timberM);
+        rPost.position.set(sx * 0.8, gy + 0.44, gz);
         diwDock.add(rPost);
       }
     }
@@ -2376,10 +2491,12 @@ export class TandangMythosEngine {
     this.glow(diwDock, 0, 2.55, -1.95, 4.8, this.gCyan);
     this.scene.add(diwDock);
 
-    // 5E. Grand Carousel Entry Arch (Carousel Spoke Terminus)
+    // 5E. Grand Carousel Entry Arch (Expanded Carousel Spoke Terminus)
     const carArch = new THREE.Group();
-    carArch.position.set(19.2, 0, 9.73);
+    carArch.position.set(34.2, 0, 13.73);
     carArch.rotation.y = -2.132;
+    const carCos = Math.cos(-2.132);
+    const carSin = Math.sin(-2.132);
     for (const sx of [-2.05, 2.05]) {
       const cFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.42, 8), plinthM);
       cFoot.position.set(sx, 0.21, 0);
@@ -2394,10 +2511,14 @@ export class TandangMythosEngine {
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.18, 10), gdM);
       collar.position.set(sx, 3.92, 0);
       carArch.add(collar);
+      const orbBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.1, 8), gdM);
+      orbBase.position.set(sx, 4.44, 0);
+      carArch.add(orbBase);
       const orb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), obM);
-      orb.position.set(sx, 4.3, 0);
+      orb.position.set(sx, 4.66, 0);
       carArch.add(orb);
-      this.glow(carArch, sx, 4.3, 0, 3.0, this.gGold, true);
+      this.glow(carArch, sx, 4.66, 0, 3.0, this.gGold, true);
+      this.collisionWorld.addCylinder(34.2 + sx * carCos, 13.73 - sx * carSin, 0.42, 0, 4.4, true);
     }
     addArchBrackets(carArch, 2.05, 3.55, 0);
     const carBeam = new THREE.Mesh(new THREE.BoxGeometry(4.85, 0.74, 0.58), marM);
@@ -2413,6 +2534,10 @@ export class TandangMythosEngine {
     const carSign = mkSignPlate('GRAND CAROUSEL', '#6B1426', '#FFD275', 3.9, 0.64);
     carSign.position.set(0, 3.92, 0.31);
     carArch.add(carSign);
+    const carSignBack = mkSignPlate('GRAND CAROUSEL', '#6B1426', '#FFD275', 3.9, 0.64);
+    carSignBack.position.set(0, 3.92, -0.31);
+    carSignBack.rotation.y = Math.PI;
+    carArch.add(carSignBack);
     addStationTrussAndStanchions(carArch, 2.05, 3.72, 0, false);
     this.scene.add(carArch);
   }
@@ -2449,7 +2574,9 @@ export class TandangMythosEngine {
     const bg = new THREE.Group();
     const uStart = 0.85;
     const uEnd = 0.931;
-    // Wide flowing waypoints with big thrilling drops & a dead-level pullout BEFORE the Bakunawa Dragon Mouth
+    // Wide flowing waypoints shifted deeper into the open West Wing (-9.5, +1.5) for generous separation
+    const BAKUNAWA_DX = -9.5;
+    const BAKUNAWA_DZ = 1.5;
     const bPts = (
       [
         [-47.6, 4.4, -8.8], // 0: Level station straight (+Z)
@@ -2480,7 +2607,7 @@ export class TandangMythosEngine {
         [-41.0, 4.2, -15.6], // 25: Level Volcanic Exit Portal
         [-45.8, 4.5, -13.2], // 26: Wide banked magnetic brake turn
       ] as [number, number, number][]
-    ).map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    ).map(([x, y, z]) => new THREE.Vector3(x + BAKUNAWA_DX, y, z + BAKUNAWA_DZ));
 
     const bCurve = buildSmoothCatmullRomTrack(bPts, 220);
     const bN = 520;
@@ -2571,9 +2698,21 @@ export class TandangMythosEngine {
       // Skip inverted / near-vertical loop walls and cavern interior
       if (bF.ups[i].y < 0.38 || Math.abs(bF.tans[i].y) > 0.72) continue;
       if (u >= uStart - 0.015 && u <= uEnd + 0.015) continue;
-      // Keep Bakunawa Boarding Station & West Spoke walkway completely clear of piers
-      if (p.x > -32.4 && p.x < -24.4 && p.z > -8.4 && p.z < -1.0) continue;
-      if (p.x > -25.8 && p.x < -17.5 && p.z > -6.6 && p.z < -1.6) continue;
+      // Keep expanded Bakunawa Boarding Station & West Spoke walkway completely clear of piers
+      if (
+        p.x > -32.4 + BAKUNAWA_DX &&
+        p.x < -24.4 + BAKUNAWA_DX &&
+        p.z > -8.4 + BAKUNAWA_DZ &&
+        p.z < -1.0 + BAKUNAWA_DZ
+      )
+        continue;
+      if (
+        p.x > -25.8 + BAKUNAWA_DX &&
+        p.x < -17.5 + BAKUNAWA_DX &&
+        p.z > -6.6 + BAKUNAWA_DZ &&
+        p.z < -1.6 + BAKUNAWA_DZ
+      )
+        continue;
       // Never allow a vertical support column to pierce through a lower track section
       let piercesLowerTrack = false;
       for (let j = 0; j < bN; j += 2) {
@@ -2650,14 +2789,14 @@ export class TandangMythosEngine {
 
     (
       [
-        [-40.5, 16.6, 8.0],
-        [-27.5, 15.7, 2.2],
-        [-19.3, 14.6, -5.2],
+        [-40.5 + BAKUNAWA_DX, 16.6, 8.0 + BAKUNAWA_DZ],
+        [-27.5 + BAKUNAWA_DX, 15.7, 2.2 + BAKUNAWA_DZ],
+        [-19.3 + BAKUNAWA_DX, 14.6, -5.2 + BAKUNAWA_DZ],
       ] as [number, number, number][]
     ).forEach(([x, y, z]) => this.glow(bg, x, y, z, 11, this.gFire, true));
 
     const bl = new THREE.PointLight(0xff6b24, 18.5, 42, 0.55);
-    bl.position.set(-34, 10, -4);
+    bl.position.set(-34 + BAKUNAWA_DX, 10, -4 + BAKUNAWA_DZ);
     bg.add(bl);
 
     // Sculpted Bakunawa Giant Crimson Dragon Head & Volcanic Basalt Cave Tunnel
@@ -3565,69 +3704,16 @@ export class TandangMythosEngine {
     this.scene.add(bg);
     this.bakunawa = { f: bF, cars: bCars, p: 0.195, kmh: 62 };
 
-    /* --- RIDE 1: LIPAD NG SARIMANOK (Top-Left Wing — Mythical Suspended Sky-Glider) --- */
+    /* --- RIDE 1: LIPAD NG SARIMANOK (Top-Left Wing — Feasible Suspended Sky-Coaster) --- */
     const sg = new THREE.Group();
-    // Elevated sky-arc flight track soaring cleanly ABOVE the Bakunawa Dragon's North Horn
-    // (horn tips peak at Y~14.5m near X=-38.5, Z=-21.2; lowest banked Sarimanok wingtip clears >3.4m above!)
+    // Physically feasible station-dip (y=6.45m) -> 22.8m chain-lift hill -> gravity course -> magnetic brake run
     const sCurve = new THREE.CatmullRomCurve3(
-      (
-        [
-          [-40.5, 22.4, -25.2],
-          [-43.2, 23.4, -33.2],
-          [-33.0, 22.6, -40.0],
-          [-19.0, 21.0, -39.5],
-          [-6.5, 18.2, -34.2],
-          [-5.5, 16.4, -27.2],
-          [-15.2, 17.2, -24.0],
-          [-28.2, 20.6, -23.8],
-        ] as [number, number, number][]
-      ).map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      SARIMANOK_TRACK_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
       true,
-      'catmullrom',
-      0.5
+      'centripetal'
     );
 
-    // Rich Maranao Sarimanok PBR Palette (Hammered Gold, Royal Maroon, Iridescent Cyan, Emerald & Magenta)
-    const sRailM = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: rideGold,
-        bumpMap: rideGoldBump,
-        color: 0xf4dc94,
-        emissive: 0xc2952c,
-        emissiveIntensity: 0.62,
-        metalness: 0.78,
-        roughness: 0.24,
-      }),
-      0.035
-    );
-    const sSpineM = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: rideStucco,
-        bumpMap: rideStuccoBump,
-        color: 0x5d1122,
-        metalness: 0.42,
-        roughness: 0.44,
-      }),
-      0.04
-    );
-    const sTowerStone = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.ashlarStone(),
-        bumpMap: this.tex.ashlarStoneBump(),
-        color: 0xf2e4c8,
-        roughness: 0.66,
-      }),
-      0.055
-    );
-    const sTowerPlinth = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.adobePlinth(),
-        bumpMap: this.tex.adobePlinthBump(),
-        color: 0xffffff,
-        roughness: 0.8,
-      }),
-      0.085
-    );
+    // Rich Maranao Sarimanok PBR Palette (Iridescent Cyan, Emerald, Magenta, Crimson & Leather accents)
     const sCy = new THREE.MeshStandardMaterial({
       color: 0x8efbff,
       emissive: 0x2df3ff,
@@ -3674,133 +3760,211 @@ export class TandangMythosEngine {
       emissiveIntensity: 1.9,
     });
 
-    // 1A. Twin-Rail Ornamental Sky-Monorail Spine + Glowing Underside Track Beacons
-    sg.add(new THREE.Mesh(new THREE.TubeGeometry(sCurve, 150, 0.28, 8, true), sRailM));
-    const upperTrackPts: THREE.Vector3[] = [];
-    const trackSegs = 64;
-    for (let i = 0; i < trackSegs; i++) {
-      const p = sCurve.getPointAt(i / trackSegs);
-      upperTrackPts.push(new THREE.Vector3(p.x, p.y + 0.42, p.z));
-    }
-    const upperTrackCurve = new THREE.CatmullRomCurve3(upperTrackPts, true, 'catmullrom', 0.5);
-    sg.add(new THREE.Mesh(new THREE.TubeGeometry(upperTrackCurve, 140, 0.14, 6, true), sSpineM));
-
-    // Structural truss struts & glowing cyan rail beacons linking the twin monorail tubes
-    const strutCount = 48;
-    const strutI = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.42, 0.22), cG, strutCount);
-    const beaconI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 6, 6), sCy, strutCount);
-    for (let i = 0; i < strutCount; i++) {
-      const u = i / strutCount;
-      const p = sCurve.getPointAt(u);
-      const tDir = sCurve.getTangentAt(u).normalize();
-      const yaw = Math.atan2(tDir.x, tDir.z);
-      this._d.position.set(p.x, p.y + 0.21, p.z);
-      this._d.rotation.set(0, yaw, 0);
-      this._d.scale.set(1, 1, 1);
-      this._d.updateMatrix();
-      strutI.setMatrixAt(i, this._d.matrix);
-
-      this._d.position.set(p.x, p.y + 0.54, p.z);
-      this._d.updateMatrix();
-      beaconI.setMatrixAt(i, this._d.matrix);
-    }
-    [strutI, beaconI].forEach((m) => {
-      m.instanceMatrix.needsUpdate = true;
-      m.computeBoundingSphere();
-      sg.add(m);
+    // 1A. Real Structural Box-Girder + Twin Machined Running-Rail Sky-Monorail Spine
+    const sMachinedRailM = new THREE.MeshStandardMaterial({
+      color: 0xebd9a2,
+      metalness: 0.9,
+      roughness: 0.2,
+    });
+    const sDarkSteelM = new THREE.MeshStandardMaterial({
+      color: 0x202630,
+      metalness: 0.82,
+      roughness: 0.32,
+    });
+    const sStructSteelM = new THREE.MeshStandardMaterial({
+      color: 0x4b1a26,
+      metalness: 0.68,
+      roughness: 0.36,
+    });
+    const sBusbarM = new THREE.MeshStandardMaterial({
+      color: 0xd47238,
+      metalness: 0.88,
+      roughness: 0.22,
+    });
+    const sConcreteM = this.regBump(
+      new THREE.MeshStandardMaterial({
+        map: this.tex.adobePlinth(),
+        bumpMap: this.tex.adobePlinthBump(),
+        color: 0x9e9c96,
+        roughness: 0.88,
+        metalness: 0.04,
+      }),
+      0.07
+    );
+    const sWheelTireM = new THREE.MeshStandardMaterial({
+      color: 0x1c1f26,
+      metalness: 0.08,
+      roughness: 0.86,
+    });
+    const sChromeM = new THREE.MeshStandardMaterial({
+      color: 0xe2eaf4,
+      metalness: 0.94,
+      roughness: 0.14,
     });
 
-    // 1B. 12 Sculpted Heritage Support Towers placed 3.85m INWARD from track with Overhead Tensioned Cantilevers
-    // Guarantees >0.40m open air clearance even for maximum-banked Sarimanok wings (wing sweep <= 3.12m)
+    const sSidingData = createSarimanokSidingData(sCurve);
+    // Build the fixed Main Oval in 2 clean open sub-arcs stopping flush at the 2 physical 4.4m Switch Bays!
+    // (Zero overlapping tracks — the ONLY track spanning each switch bay is the live moving Switch Beam!)
+    for (const range of [
+      [sSidingData.divergeEndU, sSidingData.mergeStartU] as const,
+      [sSidingData.mergeU, sSidingData.divergeU] as const,
+    ]) {
+      const ovalSeg = buildSuspendedBoxRailTrack(sCurve, {
+        closed: true,
+        spineMat: sStructSteelM,
+        railMat: sMachinedRailM,
+        yokeMat: sDarkSteelM,
+        busbarMat: sBusbarM,
+        beaconMat: sCy,
+        flangeMat: cG,
+        yokeSpacingM: 1.15,
+        railGaugeHalf: 0.32,
+        subRange: range,
+      });
+      sg.add(ovalSeg);
+    }
+
+    // 1B. Structural Steel Coaster Support Columns placed 3.65m INWARD around the high oval
+    // (Skip columns inside the two moving 4.4m switch bays — those bays are supported by twin-tower Switch Gantry Portals!)
+    const isInArc = (u: number, a: number, b: number) => (a <= b ? u >= a && u <= b : u >= a || u <= b);
     const towerCount = 12;
     const sTrackDetail = new THREE.Group();
+    const [stX0, , stZ0] = SARIMANOK_STATION_CENTER;
     for (let i = 0; i < towerCount; i++) {
       const u = i / towerCount;
+      if (
+        isInArc(u, (sSidingData.divergeU - 0.018 + 1) % 1, (sSidingData.divergeEndU + 0.018) % 1) ||
+        isInArc(u, (sSidingData.mergeStartU - 0.018 + 1) % 1, (sSidingData.mergeU + 0.018) % 1)
+      ) {
+        continue;
+      }
       const p = sCurve.getPointAt(u);
       const rawT = sCurve.getTangentAt(u).normalize();
       const rightV = new THREE.Vector3().crossVectors(this._upRef, rawT).normalize();
-      // Point INWARD toward the spacious loop center so outward-banked chariots swing AWAY from the shafts
+      // Point INWARD toward the spacious oval center so outward-banked chariots swing AWAY from the shafts
       const inDir = rightV.clone().negate();
-      const sideOff = 3.85;
+      const sideOff = 3.65;
       const tx = p.x + inDir.x * sideOff;
       const tz = p.z + inDir.z * sideOff;
       const gy = this.groundY(tx, tz);
-      // Tower capital sits cleanly ABOVE the twin monorail spine so overhead cantilever never enters wing sweep
-      const h = Math.max(3.2, p.y + 0.96 - gy);
+      // Overhead steel cantilever sits cleanly ABOVE the box-girder spine (rail + 0.98m)
+      const h = Math.max(3.6, p.y + 0.98 - gy);
       const yaw = Math.atan2(inDir.x, inDir.z);
 
       const tGrp = new THREE.Group();
       tGrp.position.set(tx, gy, tz);
       tGrp.rotation.y = yaw;
 
-      // Grounded octagonal adobe footing & hammered-gold base collar
-      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.86, 0.95, 8), sTowerPlinth);
-      plinth.position.y = 0.45;
+      // Grounded poured concrete octagonal pier + bolted dark-steel baseplate + 4 anchor bolt bosses
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.88, 0.85, 8), sConcreteM);
+      plinth.position.y = 0.425;
+      plinth.receiveShadow = true;
       tGrp.add(plinth);
-      const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, 0.24, 8), cG);
-      baseCollar.position.y = 1.02;
-      tGrp.add(baseCollar);
+      const basePlate = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 1.16), sDarkSteelM);
+      basePlate.position.y = 0.88;
+      tGrp.add(basePlate);
+      for (const bx of [-0.42, 0.42]) {
+        for (const bz of [-0.42, 0.42]) {
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 6), cG);
+          bolt.position.set(bx, 0.96, bz);
+          tGrp.add(bolt);
+        }
+      }
 
-      // Tapered ashlar stone tower shaft (register solid cylinder so Explore camera respects it too)
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, h - 0.85, 8), sTowerStone);
-      shaft.position.y = 0.95 + (h - 0.85) * 0.5;
+      // Heavy tubular structural steel coaster column with bolted flange splice rings every ~3.6m
+      const colH = h - 0.82;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, colH, 10), sStructSteelM);
+      shaft.position.y = 0.9 + colH * 0.5;
       shaft.castShadow = true;
       tGrp.add(shaft);
       this.collisionWorld.addCylinder(tx, tz, 0.65, gy, gy + h + 1.8, true);
 
-      const midBand = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.58, 8), sSpineM);
-      midBand.position.y = h * 0.46;
-      tGrp.add(midBand);
-      const midGold = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.14, 8), cG);
-      midGold.position.y = h * 0.46 + 0.32;
+      const splices = Math.floor(colH / 3.6);
+      for (let sp = 1; sp <= splices; sp++) {
+        const sy = 0.9 + sp * 3.6;
+        if (sy < h - 2.3) {
+          const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.14, 10), sDarkSteelM);
+          flange.position.y = sy;
+          tGrp.add(flange);
+        }
+      }
+
+      // Heritage gilded decorative collar band halfway up the steel column
+      const midGold = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.16, 10), cG);
+      midGold.position.y = h * 0.48;
       tGrp.add(midGold);
 
-      // Upper gilded crown capital & elevated overhead cantilever girder reaching ABOVE the monorail spine
-      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.34, 0.36, 8), cG);
+      // Gusseted steel column crown head & heavy overhead box-girder cantilever arm reaching over the track
+      const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.42, 0.78), sDarkSteelM);
       topCap.position.y = h;
       tGrp.add(topCap);
 
-      const cArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, sideOff + 0.52), sSpineM);
-      cArm.position.set(0, h + 0.1, -sideOff * 0.5);
+      const cArm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, sideOff + 0.62), sStructSteelM);
+      cArm.position.set(0, h + 0.04, -sideOff * 0.5);
+      cArm.castShadow = true;
       tGrp.add(cArm);
-      const cGold = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.11, sideOff + 0.58), cG);
-      cGold.position.set(0, h + 0.28, -sideOff * 0.5);
-      tGrp.add(cGold);
+      const cTopFlange = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, sideOff + 0.68), sDarkSteelM);
+      cTopFlange.position.set(0, h + 0.24, -sideOff * 0.5);
+      tGrp.add(cTopFlange);
 
-      // Vertical suspension clamp dropping strictly from overhead girder down onto the upper rail spine (above bogie)
-      const trackClamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.58, 0.32), cG);
-      trackClamp.position.set(0, h - 0.26, -sideOff);
+      // Heavy diagonal steel compression knee-brace transferring cantilever bending cleanly into the column
+      // Reaches 1.95m inward from the column (leaves 1.70m clear air gap to track centerline -> zero wing clash!)
+      const braceDrop = 2.35;
+      const braceReach = 1.95;
+      const braceLen = Math.hypot(braceDrop, braceReach);
+      const kneeBrace = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, braceLen), sDarkSteelM);
+      kneeBrace.position.set(0, h - braceDrop * 0.5 - 0.06, -braceReach * 0.5);
+      kneeBrace.rotation.x = Math.atan2(braceDrop, braceReach);
+      tGrp.add(kneeBrace);
+
+      // Bolted steel saddle clamp dropping from the cantilever tip onto the top of the box-girder spine
+      const trackClamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.6), sDarkSteelM);
+      trackClamp.position.set(0, h - 0.28, -sideOff);
       tGrp.add(trackClamp);
+      const clampBoltPlate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.09, 0.68), cG);
+      clampBoltPlate.position.set(0, h - 0.48, -sideOff);
+      tGrp.add(clampBoltPlate);
 
-      // Upper mast & angled tension tie-strut ABOVE the girder (keeps underside wing envelope 100% unobstructed)
-      const topMast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.85, 8), cG);
+      // Upper steel tension mast & inclined tension tie-rod ABOVE the cantilever arm
+      const topMast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 1.85, 8), sDarkSteelM);
       topMast.position.set(0, h + 1.05, 0);
       tGrp.add(topMast);
-      const tieLen = Math.hypot(sideOff * 0.72, 1.45);
-      const tieStrut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, tieLen), cG);
-      tieStrut.position.set(0, h + 0.96, -sideOff * 0.36);
-      tieStrut.rotation.x = -Math.atan2(1.45, sideOff * 0.72);
+      const tieLen = Math.hypot(sideOff * 0.78, 1.48);
+      const tieStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, tieLen, 6), cG);
+      tieStrut.position.set(0, h + 0.96, -sideOff * 0.39);
+      tieStrut.rotation.x = Math.PI / 2 - Math.atan2(1.48, sideOff * 0.78);
       tGrp.add(tieStrut);
 
-      // Ornamental spire finial & glowing warm lantern crown atop the upper mast
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 6), cG);
-      spire.position.set(0, h + 2.38, 0);
+      // Ornamental gilded spire finial & glowing warm twilight lantern atop the mast
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.85, 6), cG);
+      spire.position.set(0, h + 2.36, 0);
       tGrp.add(spire);
-      const tLantern = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), sOrbM);
-      tLantern.position.set(0, h + 1.92, 0);
+      const tLantern = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 6), sOrbM);
+      tLantern.position.set(0, h + 1.9, 0);
       tGrp.add(tLantern);
 
       sg.add(tGrp);
       if (i % 2 === 0) {
-        this.glow(sg, tx, gy + h + 1.92, tz, 3.6, this.gGold, true);
+        this.glow(sg, tx, gy + h + 1.9, tz, 3.6, this.gGold, true);
       }
     }
 
-    // 1C. 3 Illuminated Aerial Sarimanok Celestial Sky-Gate Portals (widened to 4.02m inner radius for generous wing clearance)
+    // 1C. 3 Illuminated Aerial Sarimanok Celestial Sky-Gate Portals along the soaring North & East oval glide
+    let sStationU = 0.068;
+    let bestSD = Infinity;
+    for (let k = 0; k < 180; k++) {
+      const u = k / 180;
+      const pt = sCurve.getPointAt(u);
+      const d = Math.hypot(pt.x - stX0, pt.z - stZ0);
+      if (d < bestSD) {
+        bestSD = d;
+        sStationU = u;
+      }
+    }
     const gateSpecs: { u: number; accent: THREE.Material; glowMat: THREE.SpriteMaterial }[] = [
-      { u: 0.16, accent: sCy, glowMat: this.gCyan },
-      { u: 0.48, accent: sMag, glowMat: this.gPurp },
-      { u: 0.78, accent: sEm, glowMat: this.gEmer },
+      { u: (sStationU + 0.28) % 1, accent: sCy, glowMat: this.gCyan },
+      { u: (sStationU + 0.5) % 1, accent: sMag, glowMat: this.gPurp },
+      { u: (sStationU + 0.72) % 1, accent: sEm, glowMat: this.gEmer },
     ];
     for (const gs of gateSpecs) {
       const p = sCurve.getPointAt(gs.u);
@@ -3861,33 +4025,69 @@ export class TandangMythosEngine {
       const gMat = glowMats[i];
       const mt = new THREE.Group();
 
-      // Overhead Track Bogie Carriage riding flush on the golden monorail
-      const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 1.38), sSpineM);
-      bogie.position.y = 0.06;
-      mt.add(bogie);
-      const bogieTrim = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 1.48), cG);
-      bogieTrim.position.y = 0.28;
+      // Real 3-Axis Articulated Suspended Coaster Wheel Bogie wrapping around the twin running rails (+/- 0.32m)
+      const bogieMain = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 1.44), sDarkSteelM);
+      bogieMain.position.y = -0.18;
+      mt.add(bogieMain);
+      const bogieTrim = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.08, 1.5), cG);
+      bogieTrim.position.y = -0.28;
       mt.add(bogieTrim);
-      for (const sx of [-0.36, 0.36]) {
-        for (const sz of [-0.42, 0.42]) {
-          const whl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 8), cG);
-          whl.rotation.z = Math.PI / 2;
-          whl.position.set(sx, 0.04, sz);
-          mt.add(whl);
+
+      // Left & Right C-clamp wheel carrier cheek frames wrapping UP around both machined running rails
+      for (const sx of [-0.44, 0.44]) {
+        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 1.32), sStructSteelM);
+        cheek.position.set(sx, 0.0, 0);
+        mt.add(cheek);
+        for (const sz of [-0.46, 0.46]) {
+          // 4 Main Polyurethane Road Wheels rolling on TOP of the twin running rails (y = +0.16)
+          const roadWhl = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.09, 10), sWheelTireM);
+          roadWhl.rotation.z = Math.PI / 2;
+          roadWhl.position.set(sx * 0.74, 0.16, sz);
+          mt.add(roadWhl);
+          const roadHub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.11, 8), cG);
+          roadHub.rotation.z = Math.PI / 2;
+          roadHub.position.set(sx * 0.74, 0.16, sz);
+          mt.add(roadHub);
+
+          // 4 Lower Up-Stop Wheels locked UNDERNEATH the twin running rails (prevents derailment!)
+          const upStopWhl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.08, 8), sWheelTireM);
+          upStopWhl.rotation.z = Math.PI / 2;
+          upStopWhl.position.set(sx * 0.74, -0.14, sz);
+          mt.add(upStopWhl);
+
+          // 4 Horizontal Side-Friction Guide Wheels hugging the outer edge of each rail
+          const guideWhl = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.07, 8), sWheelTireM);
+          guideWhl.position.set(sx * 0.92, 0.0, sz);
+          mt.add(guideWhl);
         }
       }
-      const gimbal = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), cG);
-      gimbal.position.y = -0.18;
+
+      // Forged Steel Pendulum Pivot Trunnion & Twin Hydraulic Sway-Damper Shock Absorbers
+      const gimbal = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.34, 10), sDarkSteelM);
+      gimbal.rotation.x = Math.PI / 2;
+      gimbal.position.y = -0.34;
       mt.add(gimbal);
 
       const sw = new THREE.Group();
-      sw.position.y = -0.18;
+      sw.position.y = -0.34;
       mt.add(sw);
 
-      // Swept-back Twin Gilded Suspension Yoke (mounted behind the cockpit so POV view is 100% unobstructed)
+      // Twin angled hydraulic sway-damper pistons bracing the swinging yoke (real Arrow/Vekoma suspended physics!)
+      for (const sx of [-1, 1]) {
+        const damperBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.36, 8), sStructSteelM);
+        damperBody.position.set(sx * 0.24, -0.18, -0.08);
+        damperBody.rotation.z = sx * 0.55;
+        sw.add(damperBody);
+        const damperRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.38, 6), sChromeM);
+        damperRod.position.set(sx * 0.14, -0.28, -0.08);
+        damperRod.rotation.z = sx * 0.55;
+        sw.add(damperRod);
+      }
+
+      // Swept-back Twin Forged Suspension Yoke Arms (mounted behind the cockpit so POV view is 100% unobstructed)
       for (const sx of [-0.18, 0.18]) {
-        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 1.56, 7), cG);
-        strut.position.set(sx, -0.74, -0.26);
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 1.44, 7), cG);
+        strut.position.set(sx, -0.68, -0.26);
         strut.rotation.x = -0.24;
         sw.add(strut);
       }
@@ -3954,7 +4154,32 @@ export class TandangMythosEngine {
       sCarriages.push({ mt, sw, lWing, rWing, tail, off: i * 0.25 });
     }
     this.scene.add(sg);
-    this.sarimanok = { curve: sCurve, list: sCarriages, p: 0.08 };
+    this.sarimanok = {
+      curve: sCurve,
+      sidingCurve: sSidingData.sidingCurve,
+      divergeU: sSidingData.divergeU,
+      divergeEndU: sSidingData.divergeEndU,
+      mergeStartU: sSidingData.mergeStartU,
+      mergeU: sSidingData.mergeU,
+      sidingStartU: sSidingData.sidingStartU,
+      sidingEndU: sSidingData.sidingEndU,
+      bayUs: sSidingData.bayUs,
+      list: sCarriages,
+      p: 0.08,
+    };
+    this.sarimanokStation = buildSarimanokBoardingSystem({
+      scene: this.scene,
+      curve: sCurve,
+      sidingData: sSidingData,
+      collisionWorld: this.collisionWorld,
+      tex: this.tex,
+      groundY: (x, z) => this.groundY(x, z),
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gCyan: this.gCyan,
+      gEmer: this.gEmer,
+      regBump: (mat, base) => this.regBump(mat, base),
+    });
 
     /* --- RIDE 3: TORE NG GINTONG SUSI (Top-Right Wing — 38m Tubular Steel Gyro-Drop Tower) --- */
     const bGd = this.regBump(
@@ -4018,252 +4243,23 @@ export class TandangMythosEngine {
       p: 0.1,
     };
 
-    /* --- RIDE 5: KARWAHE NG KAMBAL NA TANDANG (Lower-Right Wing) --- */
-    const cg = new THREE.Group();
-    cg.position.set(26, 0, 14);
-    const bM = new THREE.MeshBasicMaterial({ color: 0xfff4c8 });
-    const st1Mat = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.ashlarStone(),
-        bumpMap: this.tex.ashlarStoneBump(),
-        color: 0xf4e6ca,
-        roughness: 0.68,
-      }),
-      0.055
-    );
-    const st1 = new THREE.Mesh(new THREE.CylinderGeometry(7.3, 7.6, 0.4, 28), st1Mat);
-    st1.position.y = 0.2;
-    cg.add(st1);
-
-    const st2 = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.0, 0.36, 28), sMar);
-    st2.position.y = 0.56;
-    cg.add(st2);
-
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 5.4, 14), cG);
-    col.position.y = 3.4;
-    cg.add(col);
-
-    const fas = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 0.92, 24, 1, true), sMar);
-    fas.position.y = 6.2;
-    cg.add(fas);
-
-    const fTop = new THREE.Mesh(new THREE.TorusGeometry(6.85, 0.15, 6, 28), bGd);
-    fTop.rotation.x = Math.PI / 2;
-    fTop.position.y = 6.64;
-    cg.add(fTop);
-
-    const canMat = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.stripes(),
-        bumpMap: this.tex.stripesBump(),
-        roughness: 0.46,
-      }),
-      0.055
-    );
-    const can = new THREE.Mesh(new THREE.ConeGeometry(7.2, 3.7, 28), canMat);
-    can.position.y = 8.48;
-    can.castShadow = true;
-    cg.add(can);
-
-    const spi = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.7, 8), bGd);
-    spi.position.y = 11.15;
-    cg.add(spi);
-
-    // Ornate scalloped valance arches, gilded crest shields, fluted mirror core ribs & perimeter railing (Eco LOD)
-    const carDetail = new THREE.Group();
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const vx = Math.cos(a) * 6.84;
-      const vz = Math.sin(a) * 6.84;
-      const archVal = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.065, 5, 10, Math.PI), bGd);
-      archVal.position.set(vx, 5.76, vz);
-      archVal.rotation.y = -a + Math.PI / 2;
-      carDetail.add(archVal);
-
-      if (i % 2 === 0) {
-        const shield = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), bGd);
-        shield.scale.set(1, 1.25, 0.35);
-        shield.position.set(Math.cos(a) * 6.9, 6.22, Math.sin(a) * 6.9);
-        shield.rotation.y = -a + Math.PI / 2;
-        carDetail.add(shield);
-      }
-    }
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 5.2, 6), bGd);
-      rib.position.set(Math.cos(a) * 1.66, 3.35, Math.sin(a) * 1.66);
-      carDetail.add(rib);
-    }
-    // Perimeter deck brass stanchion posts & rail segments leaving wide open boarding gap toward entry arch
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2;
-      // Leave generous boarding entry opening facing the Carousel Entry Arch (angle ~ -2.55 rad)
-      const diff = Math.abs(Math.atan2(Math.sin(a + 2.55), Math.cos(a + 2.55)));
-      if (diff < 0.42) continue;
-      const px = Math.cos(a) * 6.72;
-      const pz = Math.sin(a) * 6.72;
-      const pPost = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.92, 6), bGd);
-      pPost.position.set(px, 1.18, pz);
-      carDetail.add(pPost);
-      const pKnob = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 6), bGd);
-      pKnob.position.set(px, 1.68, pz);
-      carDetail.add(pKnob);
-    }
-    this.addDetail(cg, carDetail);
-
-    this.glow(cg, 0, 11.0, 0, 5.0);
-    this.glow(cg, 0, 3.8, 0, 11.0);
-
-    const cl = new THREE.PointLight(0xffbe58, 22.5, 26, 0.55);
-    cl.position.set(0, 4.6, 0);
-    cg.add(cl);
-
-    // Double-lit Rim Bulbs & Draped Fairy Swags
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.13, 5, 5), bM);
-      b1.position.set(Math.cos(a) * 6.95, 6.45, Math.sin(a) * 6.95);
-      cg.add(b1);
-      const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 5, 5), bM);
-      b2.position.set(
-        Math.cos(a) * 6.92,
-        5.65 - Math.abs(Math.sin(a * 4)) * 0.45,
-        Math.sin(a) * 6.92
-      );
-      cg.add(b2);
-    }
-
-    const tt = new THREE.Group();
-    tt.position.y = 0.74;
-    const deckWoodM = this.regBump(
-      new THREE.MeshStandardMaterial({
-        map: this.tex.narraWood(),
-        bumpMap: this.tex.narraWoodBump(),
-        color: 0xa63046,
-        roughness: 0.54,
-      }),
-      0.045
-    );
-    tt.add(new THREE.Mesh(new THREE.CylinderGeometry(6.35, 6.35, 0.14, 24), deckWoodM));
-    const riders: CarouselMountRecord[] = [];
-    const menagerieSlots: {
-      creatureId: CarouselMountRecord['creatureId'];
-      kind: CarouselMountRecord['kind'];
-      build: () => THREE.Group;
-      saddleX: number;
-      saddleY: number;
-      saddleZ: number;
-      riderScale: number;
-    }[] = [
-      {
-        // Slot 0 (0°): Kambal na Tandang #1 — Lead Hero & Ride POV mount
-        creatureId: 'tandang',
-        kind: 'creature',
-        build: () => makeRooster(0.76, true),
-        saddleX: -0.08,
-        saddleY: 2.04,
-        saddleZ: 0,
-        riderScale: 0.92 / 0.76,
+    /* --- RIDE 5: KARWAHE NG KAMBAL NA TANDANG — Bespoke Capiz-Parol & Clockwork Sunburst Pavilion --- */
+    this.carouselPavilion = buildGrandCarouselPavilion({
+      maxAniso: this.maxAniso,
+      ashlarMap: this.tex.ashlarStone(),
+      ashlarBump: this.tex.ashlarStoneBump(),
+      narraMap: this.tex.narraWood(),
+      narraBump: this.tex.narraWoodBump(),
+      addGlow: (parent, gx, gy, gz, size) => {
+        this.glow(parent, gx, gy, gz, size);
       },
-      {
-        // Slot 1 (45°): Noble Tikbalang Steed
-        creatureId: 'tikbalang',
-        kind: 'creature',
-        build: () => buildCarouselTikbalang(),
-        saddleX: -0.08,
-        saddleY: 1.54,
-        saddleZ: 0,
-        riderScale: 0.92,
-      },
-      {
-        // Slot 2 (90°): Royal Kalesa Carriage #1 (2-seat family & senior bench)
-        creatureId: 'carriage',
-        kind: 'carriage',
-        build: () => makeCarriage(),
-        saddleX: 0,
-        saddleY: 0.78,
-        saddleZ: -0.14,
-        riderScale: 0.9,
-      },
-      {
-        // Slot 3 (135°): Carved Baby Bakunawa Dragon
-        creatureId: 'bakunawa',
-        kind: 'creature',
-        build: () => buildCarouselBabyBakunawa(),
-        saddleX: -0.06,
-        saddleY: 1.5,
-        saddleZ: 0,
-        riderScale: 0.92,
-      },
-      {
-        // Slot 4 (180°): Kambal na Tandang #2 — Mirror Twin
-        creatureId: 'tandang',
-        kind: 'creature',
-        build: () => makeRooster(0.76, true),
-        saddleX: -0.08,
-        saddleY: 2.04,
-        saddleZ: 0,
-        riderScale: 0.92 / 0.76,
-      },
-      {
-        // Slot 5 (225°): Jeweled Sarimanok Bird
-        creatureId: 'sarimanok',
-        kind: 'creature',
-        build: () => buildCarouselSarimanok(),
-        saddleX: -0.08,
-        saddleY: 1.54,
-        saddleZ: 0,
-        riderScale: 0.92,
-      },
-      {
-        // Slot 6 (270°): Royal Kalesa Carriage #2 (2-seat family & senior bench)
-        creatureId: 'carriage',
-        kind: 'carriage',
-        build: () => makeCarriage(),
-        saddleX: 0,
-        saddleY: 0.78,
-        saddleZ: -0.14,
-        riderScale: 0.9,
-      },
-      {
-        // Slot 7 (315°): Radiant Ibong Adarna Bird
-        creatureId: 'adarna',
-        kind: 'creature',
-        build: () => buildCarouselIbongAdarna(),
-        saddleX: -0.08,
-        saddleY: 1.52,
-        saddleZ: 0,
-        riderScale: 0.92,
-      },
-    ];
-
-    for (let i = 0; i < menagerieSlots.length; i++) {
-      const slot = menagerieSlots[i];
-      const a = (i / menagerieSlots.length) * Math.PI * 2;
-      const rx = Math.cos(a) * 4.6;
-      const rz = Math.sin(a) * 4.6;
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5.1, 6), bGd);
-      p.position.set(rx, 2.55, rz);
-      tt.add(p);
-      const obj = slot.build();
-      obj.rotation.y = slot.kind === 'creature' ? -a + Math.PI / 2 : -a;
-      obj.position.set(rx, 0.72, rz);
-      tt.add(obj);
-      riders.push({
-        m: obj,
-        by: 0.72,
-        ph: i * (Math.PI / 2),
-        kind: slot.kind,
-        creatureId: slot.creatureId,
-        saddleX: slot.saddleX,
-        saddleY: slot.saddleY,
-        saddleZ: slot.saddleZ,
-        riderScale: slot.riderScale,
-      });
-    }
-    cg.add(tt);
-    this.scene.add(cg);
-    this.carousel = { tt, riders };
+      addDetail: (parent, obj) => this.addDetail(parent, obj),
+    });
+    this.scene.add(this.carouselPavilion.group);
+    this.carousel = {
+      tt: this.carouselPavilion.tt,
+      riders: this.carouselPavilion.riders,
+    };
 
     // Animated Seated Passengers across all 5 rides with speed-triggered thrill reactions & comic shouts
     this.ridePassengers = new RidePassengersSystem({
@@ -4285,119 +4281,16 @@ export class TandangMythosEngine {
       carousel: this.carousel,
       collisionWorld: this.collisionWorld,
     });
+
+    // Grounded 3D Queue Entry Signposts, live boarding beacons & glowing entry mats across all 5 rides
+    this.rideQueueStations = buildRideQueueStations(this.maxAniso);
+    this.scene.add(this.rideQueueStations.group);
   }
 
   private buildLightsFoliageGuests() {
     // 1. Sculpted Heritage Street Lamps (Plaza Rim, Main Avenue, Pathway Anchors & Ride Queues)
-    const lamps: { x: number; z: number; isQueue: boolean; halo: boolean }[] = [];
-    const pairs: {
-      a: THREE.Vector3;
-      b: THREE.Vector3;
-      capizCount: number;
-      sag: number;
-      fairy: boolean;
-    }[] = [];
-
-    // Central Plaza heritage crown (omits i = 4 at (0, 14.9) so the Main Entrance Avenue into Dap-ay Feast Hall stays open)
-    const plazaRing: (THREE.Vector3 | null)[] = [];
-    for (let i = 0; i < 16; i++) {
-      if (i === 4) {
-        plazaRing.push(null);
-        continue;
-      }
-      const a = (i / 16) * Math.PI * 2;
-      const lx = Math.cos(a) * 14.9;
-      const lz = Math.sin(a) * 14.9;
-      plazaRing.push(new THREE.Vector3(lx, 0, lz));
-      lamps.push({ x: lx, z: lz, isQueue: false, halo: true });
-    }
-    for (let i = 0; i < 16; i++) {
-      const a = plazaRing[i];
-      const b = plazaRing[(i + 1) % 16];
-      if (!a || !b) continue;
-      pairs.push({
-        a,
-        b,
-        capizCount: 1,
-        sag: 0.62,
-        fairy: true,
-      });
-    }
-
-    // Main Entrance Avenue flanking heritage lamps & 5 overhead Capiz festoon arches
-    for (let z = 18; z <= 38; z += 5) {
-      lamps.push({ x: -4.4, z, isQueue: false, halo: true });
-      lamps.push({ x: 4.4, z, isQueue: false, halo: true });
-      pairs.push({
-        a: new THREE.Vector3(-4.4, 0, z),
-        b: new THREE.Vector3(4.4, 0, z),
-        capizCount: 3,
-        sag: 0.58,
-        fairy: true,
-      });
-    }
-
-    // Helper: place symmetric curb-aligned lamp pairs + overhead Capiz festoon spans along any spoke
-    const addSpokeLampSpans = (
-      x1: number,
-      z1: number,
-      x2: number,
-      z2: number,
-      halfOffset: number,
-      us: number[],
-      isQueue: boolean,
-      capizPerSpan: number
-    ) => {
-      const dx = x2 - x1;
-      const dz = z2 - z1;
-      const len = Math.hypot(dx, dz) || 1;
-      const nx = -dz / len;
-      const nz = dx / len;
-      for (const u of us) {
-        const cx = x1 + dx * u;
-        const cz = z1 + dz * u;
-        const lx = cx + nx * halfOffset;
-        const lz = cz + nz * halfOffset;
-        const rx = cx - nx * halfOffset;
-        const rz = cz - nz * halfOffset;
-        lamps.push({ x: lx, z: lz, isQueue, halo: isQueue });
-        lamps.push({ x: rx, z: rz, isQueue, halo: isQueue });
-        if (capizPerSpan > 0) {
-          pairs.push({
-            a: new THREE.Vector3(lx, 0, lz),
-            b: new THREE.Vector3(rx, 0, rz),
-            capizCount: capizPerSpan,
-            sag: 0.42,
-            fairy: isQueue,
-          });
-        }
-      }
-    };
-
-    // Warm-hued Heritage Street Lamps flanking all 4 Active Ride Queues (clear of stanchions & arches)
-    // A. Grand Carousel Queue ([13.9, 6.4] -> [18.2, 9.1])
-    addSpokeLampSpans(13.4, 6.08, 18.4, 9.22, 2.55, [0.22, 0.78], true, 2);
-    // B. Tore ng Gintong Susi Drop Tower Queue ([11.35, -23.0] -> [13.45, -27.8])
-    addSpokeLampSpans(10.8, -21.75, 13.5, -27.95, 2.35, [0.22, 0.8], true, 2);
-    // C. Tilaok Laban sa Bakunawa Coaster Queue ([-20.05, -3.83] -> [-24.8, -4.3])
-    addSpokeLampSpans(-19.7, -3.8, -25.1, -4.33, 2.35, [0.18, 0.8], true, 2);
-    // D. Agos ng Diwata Rapids Queue ([18.8, -8.52] -> [21.8, -9.53])
-    addSpokeLampSpans(18.1, -8.28, 22.1, -9.63, 2.35, [0.2, 0.82], true, 2);
-
-    // Pathway Capiz Lantern Arches along Major Walkways
-    // North Sunrise Hub Spoke (grand 3-lantern welcome span before Sunrise Hub)
-    addSpokeLampSpans(0, -13.5, 0, -18.6, 3.2, [0.42], false, 3);
-    // Southwest Spoke -> Tindahan ng Agimat Forecourt
-    addSpokeLampSpans(-9.5, 10.5, -22.4, 34.8, 2.35, [0.28, 0.56, 0.82], false, 2);
-    // Southeast Spoke -> Klinika & Info Hub Forecourt
-    addSpokeLampSpans(9.5, 10.5, 22.4, 34.8, 2.35, [0.28, 0.56, 0.82], false, 2);
-    // Northwest Spoke -> Lipad ng Sarimanok Sky-Station
-    addSpokeLampSpans(-9.8, -10.6, -19.2, -20.8, 2.3, [0.35, 0.72], false, 2);
-    // South Cross-Connectors (Agimat <-> Entrance Ave <-> Klinika)
-    addSpokeLampSpans(-4.2, 36.2, -22.6, 35.6, 2.0, [0.34, 0.7], false, 2);
-    addSpokeLampSpans(4.2, 36.2, 22.6, 35.6, 2.0, [0.34, 0.7], false, 2);
-    // South Exit Walkway (framing South Exit Gate)
-    addSpokeLampSpans(-23.2, 35.6, -20.4, 50.6, 2.2, [0.76], false, 2);
+    //    Automatically keeps every cobblestone spoke, plaza, and pier junction 100% clear of blocking posts.
+    const { lamps, pairs } = computeParkStreetLampLayout(this.spokes, PARK_PLAZA_CIRCLES);
 
     // Build merged heritage street-lamp post geometry (plinth + bronze shaft + collar + pagoda cap)
     const lpBase = new THREE.CylinderGeometry(0.2, 0.27, 0.52, 6);
@@ -4444,6 +4337,7 @@ export class TandangMythosEngine {
       this._d.updateMatrix();
       poleI.setMatrixAt(i, this._d.matrix);
       bulbI.setMatrixAt(i, this._d.matrix);
+      this.collisionWorld.addCylinder(p.x, p.z, 0.24, 0, 4.4, true);
       // Queue street lamps glow warm honey-amber for cozy nighttime legibility
       bulbColor.setHex(p.isQueue ? 0xffcb66 : 0xfff1c9);
       bulbI.setColorAt(i, bulbColor);
@@ -4672,26 +4566,27 @@ export class TandangMythosEngine {
 
     const clear = (x: number, z: number) => {
       if (
-        Math.hypot(x, z) < 18 ||
+        Math.hypot(x, z) < 20 ||
         (Math.abs(x) < 12.2 && z > 13 && z < 69) ||
-        (Math.abs(x) < 10.5 && z < -11 && z > -30) ||
-        Math.hypot(x + 36, z - 18) < 15 ||
+        (Math.abs(x) < 11.5 && z < -11 && z > -32) ||
+        Math.hypot(x + 36, z - 18) < 15.5 ||
         Math.hypot(x + 28, z - 33) < 8.5 ||
         Math.hypot(x - 28, z - 33) < 8.5 ||
         Math.hypot(x + 23.2, z - 35.6) < 7.2 ||
         Math.hypot(x - 23.2, z - 35.6) < 7.2 ||
         Math.hypot(x + 22, z - 42) < 6.0 ||
-        (x > -52 && x < -18 && z > -25 && z < 10) ||
-        Math.hypot(x + 28.4, z + 4.65) < 7.0 ||
-        Math.hypot(x + 21.1, z + 22.85) < 7.2 ||
-        Math.hypot(x - 16, z + 34) < 9.5 ||
-        Math.hypot(x - 13.9, z + 29.1) < 6.0 ||
-        (x > 21 && x < 55 && z > -28 && z < 11) ||
-        Math.hypot(x - 24.5, z + 10.5) < 6.5 ||
-        Math.hypot(x - 26, z - 14) < 11.2 ||
+        (x > -62 && x < -26 && z > -24 && z < 13) || // Expanded Bakunawa footprint
+        Math.hypot(x + 37.9, z + 3.15) < 7.5 || // Bakunawa station
+        Math.hypot(x + 29.1, z + 27.35) < 8.5 || // Expanded Sarimanok station
+        (x > -55 && x < -11 && z > -47 && z < -25) || // Expanded Sarimanok flight corridor
+        Math.hypot(x - 23, z + 38.5) < 10.5 || // Expanded Drop Tower
+        Math.hypot(x - 20.14, z + 33.92) < 6.5 || // Drop Tower boarding arch
+        (x > 32 && x < 65 && z > -36 && z < 4) || // Expanded Diwata Rapids canyon
+        Math.hypot(x - 34.2, z + 18.0) < 7.5 || // Diwata boarding dock
+        Math.hypot(x - 41, z - 18) < 12.5 || // Expanded Grand Carousel Pavilion
         Math.hypot(x - 17.2, z - 3.4) < 5.2 ||
         Math.hypot(x + 18.2, z - 2.2) < 5.2 ||
-        Math.hypot(x - 36.6, z - 20.5) < 5.5
+        Math.hypot(x - 51.6, z - 24.5) < 6.0 // Expanded Right Wing WC
       ) {
         return false;
       }
@@ -4720,10 +4615,17 @@ export class TandangMythosEngine {
           return false;
         }
       }
+      // Keep Instagrammable Tambayan lounges completely free of overlapping forest trees
+      for (let tb = 0; tb < TAMBAYAN_EXCLUSIONS.length; tb++) {
+        const [tx, tz, tr] = TAMBAYAN_EXCLUSIONS[tb];
+        if (Math.hypot(x - tx, z - tz) < tr + 1.5) {
+          return false;
+        }
+      }
       // Keep every cobblestone spoke, queue lane & restroom spur clear of obstructing trees
       for (let s = 0; s < this.spokes.length; s++) {
         const [x1, z1, x2, z2, w] = this.spokes[s];
-        if (distToSegment(x, z, x1, z1, x2, z2) < w * 0.5 + 2.6) {
+        if (distToSegment(x, z, x1, z1, x2, z2) < w * 0.5 + 3.2) {
           return false;
         }
       }
@@ -4734,13 +4636,36 @@ export class TandangMythosEngine {
       return true;
     };
 
+    // Keep the park interior wide-open and spacious: chop down ~90% of interior trees inside the walls
+    // (leaving only a handful of wall-hugging corner shade accents) while keeping the lush outer Laguna forest!
     const trees: { x: number; y: number; z: number; s: number }[] = [];
-    for (let i = 0; i < 1800 && trees.length < 270; i++) {
+    let interiorAccentCount = 0;
+    const MAX_INTERIOR_ACCENT_TREES = 12;
+
+    for (let i = 0; i < 2400 && trees.length < 210; i++) {
       const a = (i * 2.39996) % (Math.PI * 2);
-      const d = 22 + Math.pow((i % 97) / 97, 0.72) * 102;
-      const x = Math.cos(a) * d * 1.15;
+      const d = 28 + Math.pow((i % 97) / 97, 0.72) * 102;
+      const x = Math.cos(a) * d * 1.16;
       const z = Math.sin(a) * d * 0.96;
       if ((z > 52 && Math.abs(x) < 26) || !clear(x, z)) continue;
+
+      const insideWalls = x > -66.5 && x < 67.5 && z > -49.5 && z < 52.5;
+      if (insideWalls) {
+        // Inside the security walls, ONLY allow sparse wall-hugging shade trees near the outer wall margins
+        const nearWallEdge = Math.abs(x) > 56.5 || z < -42.5 || (z > 43.5 && Math.abs(x) > 30);
+        if (!nearWallEdge || interiorAccentCount >= MAX_INTERIOR_ACCENT_TREES) continue;
+        // Maintain generous 11m spacing between interior accent trees so sightlines stay wide open
+        let tooClose = false;
+        for (let k = 0; k < trees.length; k++) {
+          if (Math.hypot(x - trees[k].x, z - trees[k].z) < 11.0) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+        interiorAccentCount++;
+      }
+
       trees.push({ x, y: this.groundY(x, z), z, s: 0.95 + (i % 7) * 0.18 });
     }
 
@@ -4782,16 +4707,16 @@ export class TandangMythosEngine {
     const perimSprigMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: foliageTex.leafSprigMap,
-      alphaTest: 0.42,
+      alphaTest: 0.36,
       side: THREE.DoubleSide,
       vertexColors: true,
-      roughness: 0.74,
+      roughness: 0.76,
     });
     applyTreeWindShader(perimSprigMat, this.windWeather.uniforms, {
       baseY: 0,
-      heightSpan: 6.0,
-      swayAmp: 0.41,
-      flutterAmp: 0.135,
+      heightSpan: 6.8,
+      swayAmp: 0.42,
+      flutterAmp: 0.14,
       tag: 'perim-tree-sprig',
     });
 
@@ -4812,18 +4737,21 @@ export class TandangMythosEngine {
       const trI = new THREE.InstancedMesh(geoSet.trunkGeo, perimTrunkMat, list.length);
       const caI = new THREE.InstancedMesh(geoSet.canopyGeo, perimCanopyMat, list.length);
       const spI = new THREE.InstancedMesh(geoSet.sprigGeo, perimSprigMat, list.length);
-      trI.castShadow = false;
+      trI.castShadow = true;
       trI.receiveShadow = true;
       caI.castShadow = true;
       caI.receiveShadow = true;
+      spI.castShadow = true;
+      spI.receiveShadow = true;
       const col = new THREE.Color();
 
       list.forEach((t, i) => {
         const idx = i + seedOffset;
         const leanX = (((idx * 37) % 11) - 5) * 0.011;
         const leanZ = (((idx * 53) % 11) - 5) * 0.011;
-        const widthScale = t.s * (0.9 + ((idx * 17) % 5) * 0.06);
-        const heightScale = t.s * (0.92 + ((idx * 29) % 5) * 0.05);
+        // Taller, airier natural tree silhouette (slender trunk + graceful reach instead of squat puff)
+        const widthScale = t.s * (0.86 + ((idx * 17) % 5) * 0.055);
+        const heightScale = t.s * (1.02 + ((idx * 29) % 5) * 0.06);
 
         this._d.rotation.set(leanX, idx * 1.13, leanZ);
         this._d.position.set(t.x, t.y, t.z);
@@ -4833,12 +4761,12 @@ export class TandangMythosEngine {
         caI.setMatrixAt(i, this._d.matrix);
         spI.setMatrixAt(i, this._d.matrix);
 
-        const v = 0.78 + (idx % 6) * 0.075;
-        const warmOlive = (idx % 4 === 0 ? 0.05 : 0) + hueShift;
+        const v = 0.80 + (idx % 6) * 0.072;
+        const warmOlive = (idx % 4 === 0 ? 0.065 : idx % 3 === 0 ? 0.03 : -0.015) + hueShift;
         col.setRGB(
-          (0.16 + warmOlive) * v,
-          (0.42 + warmOlive * 0.45) * v,
-          (0.2 - warmOlive * 0.25) * v
+          (0.17 + warmOlive) * v,
+          (0.45 + warmOlive * 0.42) * v,
+          (0.18 - warmOlive * 0.28) * v
         );
         caI.setColorAt(i, col);
         spI.setColorAt(i, col);
@@ -4910,6 +4838,7 @@ export class TandangMythosEngine {
       scene: this.scene,
       spokes: this.spokes,
       collisionWorld: this.collisionWorld,
+      groundY: (x, z) => this.groundY(x, z),
       glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
       gGold: this.gGold,
       gEmer: this.gEmer,
@@ -4931,22 +4860,45 @@ export class TandangMythosEngine {
       gEmer: this.gEmer,
       maxAniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
     });
+
+    // 6 Themed Filipino-Mythology Instagrammable Tambayans filling the wide-open park lawns
+    this.tambayans = buildInstagramTambayans({
+      scene: this.scene,
+      collisionWorld: this.collisionWorld,
+      tex: this.tex,
+      groundY: (x, z) => this.groundY(x, z),
+      glow: (parent, x, y, z, s, mat, opt) => this.glow(parent, x, y, z, s, mat, opt),
+      gGold: this.gGold,
+      gCyan: this.gCyan,
+      gEmer: this.gEmer,
+      gPurp: this.gPurp,
+      gFire: this.gFire,
+      uTimes: this.uTimes,
+      regBump: (mat, base) => this.regBump(mat, base),
+    });
   }
 
   private markDynamicObjects() {
     // Tag every animated, Eco-toggled, or runtime-updated subtree so static scene batching preserves 100% of behavior
-    this.bakunawa.cars.forEach((c) => markDynamicSubtree(c));
-    this.sarimanok.list.forEach((it) => markDynamicSubtree(it.mt));
-    markDynamicSubtree(this.tower.gond);
-    markDynamicSubtree(this.tower.innerCarriage);
-    markDynamicSubtree(this.tower.catchCar);
+    // and Pass 3 locally merges multi-part rigid ride assemblies into minimal draw calls
+    this.bakunawa.cars.forEach((c) => markLocalBatchRoot(c));
+    this.sarimanok.list.forEach((it) => {
+      markLocalBatchRoot(it.mt);
+      markLocalBatchRoot(it.sw);
+      markLocalBatchRoot(it.lWing);
+      markLocalBatchRoot(it.rWing);
+      markLocalBatchRoot(it.tail);
+    });
+    markLocalBatchRoot(this.tower.gond);
+    markLocalBatchRoot(this.tower.innerCarriage);
+    markLocalBatchRoot(this.tower.catchCar);
     this.tower.cables.forEach((c) => markDynamicSubtree(c));
     this.tower.sheaves.forEach((s) => markDynamicSubtree(s));
     this.tower.beacons.forEach((b) => markDynamicSubtree(b));
-    this.diwata.list.forEach((it) => markDynamicSubtree(it.m));
+    this.diwata.list.forEach((it) => markLocalBatchRoot(it.m));
     this.diwataRuntime?.markDynamic();
-    markDynamicSubtree(this.carousel.tt);
-    markDynamicSubtree(this.sunriseSolarRing);
+    markLocalBatchRoot(this.carousel.tt);
+    markLocalBatchRoot(this.sunriseSolarRing);
     markDynamicSubtree(this.mascot?.group);
     this.eyes.forEach((e) => markDynamicSubtree(e));
     this.mist.forEach((m) => markDynamicSubtree(m.m));
@@ -4962,6 +4914,8 @@ export class TandangMythosEngine {
     this.suburbanHorizon?.markDynamic();
     this.gatesParking?.markDynamic();
     this.solarGrid?.markDynamic();
+    this.sarimanokStation?.markDynamic();
+    this.tambayans?.markDynamic();
   }
 
   private setupSplinesAndPins() {
@@ -5175,6 +5129,10 @@ export class TandangMythosEngine {
 
   public triggerPlayerInteract() {
     this.player?.triggerInteract();
+  }
+
+  public leavePlayerRideOrQueue() {
+    this.player?.leaveRideOrQueue();
   }
 
   public setPlayerTouchInput(x: number, y: number, sprint: boolean) {
@@ -5530,6 +5488,12 @@ export class TandangMythosEngine {
     this.audioCelebrationPulse = 1.0;
   }
 
+  public triggerTurnstileLane(laneIndex: number) {
+    if (!this.initComplete) return;
+    this.ticketBooth?.triggerTurnstile(laneIndex, true);
+    this.audioCelebrationPulse = Math.max(this.audioCelebrationPulse, 0.78);
+  }
+
   /**
    * Unlocks the brass turnstile gates and optionally glides the camera smoothly
    * through the turnstiles beneath Tarangkahan ng San Pedro.
@@ -5776,8 +5740,24 @@ export class TandangMythosEngine {
       ws.sp.scale.set(s, s, 1);
     }
 
+    // Hold any ride safely stopped at 0 km/h while the Walk Mode player is climbing aboard
+    const boardingControl =
+      this.mode === 'walk' && this.player?.isActive()
+        ? this.player.getBoardingControl()
+        : { holdRide: null, waitingFrontRide: null };
+    this.ridePhysics.setBoardingControl(boardingControl.holdRide, boardingControl.waitingFrontRide);
+
     // Unified Sub-Stepped Ride Physics (Gravity, Inertia, Pendulums, Buoyancy & Solid Collisions)
     const phys = this.ridePhysics.update(dt, t, this.windWeather.getNormalizedWind());
+
+    // Bespoke Capiz-Parol & Clockwork Carousel mechanical gear, astrolabe, rocker & Kulintang organ sync
+    this.carouselPavilion?.update(
+      t,
+      phys.carouselAngle,
+      phys.carouselCamPhase,
+      phys.carouselSpinNorm,
+      phys.carouselStopped
+    );
 
     // Agos ng Diwata Rapids: waterfalls, boulders, foam collars, lilies, fireflies & dynamic splash/mist particles
     if (this.diwataRuntime) {
@@ -5797,27 +5777,54 @@ export class TandangMythosEngine {
         phys
       ) ?? null;
 
-    // Full-rate 60Hz updates for Twin Entrance Fountains, droplets, steam, sculptures, buntings & fireflies
+    // Full-rate 60Hz updates for Twin Entrance Fountains, droplets, steam, sculptures, buntings, fireflies & pass-scanner turnstiles
     this.infill?.update(t, dt, this.eco);
+    let walkPlayerPos: THREE.Vector3 | null = null;
+    if (this.mode === 'walk' && this.player?.isActive()) {
+      walkPlayerPos = this.player.getPosition(this._v0);
+    }
+    this.ticketBooth?.update(t, dt, walkPlayerPos);
+
+    // Sarimanok Separate Railway Switch Boarding Siding: synchronized 1:1 swing-beam switches, shot-bolt locks & 4-bay gates
+    const swTel = this._sarSwitchTelemetry;
+    swTel.entryPos = phys.sarimanokEntrySwitchPos;
+    swTel.entryLock = phys.sarimanokEntryLockPos;
+    swTel.entryMoving = phys.sarimanokEntryMoving;
+    swTel.exitPos = phys.sarimanokExitSwitchPos;
+    swTel.exitLock = phys.sarimanokExitLockPos;
+    swTel.exitMoving = phys.sarimanokExitMoving;
+    this.sarimanokStation?.update(t, dt, phys.sarimanokStopped, swTel);
 
     // Staggered 30Hz ambient park life updates in Eco/High, or full 60Hz in Ultra 4K
     if (evenFrame || this.frameTick <= 2) {
       this.fauna?.update(t, ambientDt, this.eco, this.collisionWorld);
     }
     if (oddFrame || this.frameTick <= 2) {
-      this.ticketBooth?.update(t, ambientDt);
       this.suburbanHorizon?.update(t, ambientDt, this.eco);
       this.gatesParking?.update(t, ambientDt, this.eco);
       this.solarGrid?.update(t, ambientDt, this.eco);
+      this.tambayans?.update(t, ambientDt, this.eco);
     }
 
-    // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments, Mascot Selfies & Solid-Body Separation
-    this.crowd.update(dt, t, this.ridePhysics.isTowerBoarding(), this.collisionWorld, {
-      onCashierPay: (kioskIdx) => this.ticketBooth?.triggerCashierPay(kioskIdx),
-      onTurnstilePass: (laneIdx) => this.ticketBooth?.triggerTurnstile(laneIdx, false),
-      onMascotSelfie: (guestX, guestZ, flashFired) =>
-        this.mascot?.notifySelfiePose(guestX, guestZ, flashFired),
-    });
+    // Articulated Park Guests, Autonomous Interactions, Ticket Window Payments, Mascot Selfies & Live Ride Boarding Handoffs
+    const allRideBoardingFlags = this.ridePhysics.getAllBoardingFlags();
+    this.crowd.update(
+      dt,
+      t,
+      allRideBoardingFlags,
+      this.collisionWorld,
+      {
+        onCashierPay: (kioskIdx) => this.ticketBooth?.triggerCashierPay(kioskIdx),
+        onTurnstilePass: (laneIdx) => this.ticketBooth?.triggerTurnstile(laneIdx, false),
+        onMascotSelfie: (guestX, guestZ, flashFired) =>
+          this.mascot?.notifySelfiePose(guestX, guestZ, flashFired),
+      },
+      this.ridePassengers ?? undefined
+    );
+
+    // Live boarding beacons & entry mats at all 5 ride queues
+    const activeWalkRide = this.mode === 'walk' ? this.player?.getActiveRideActivity() : null;
+    this.rideQueueStations?.update(t, activeWalkRide?.rideId ?? null, allRideBoardingFlags);
 
     // Lively per-frame animation & friendly look-at tracking for Sari the young Sarimanok mascot
     if (this.mascot) {
@@ -5939,7 +5946,11 @@ export class TandangMythosEngine {
       s.camX = cx;
       s.camY = cy;
       s.camZ = cz;
-      s.activePovRide = this.mode === 'pov' ? this.povRide : 'none';
+      const walkRidingId =
+        this.mode === 'walk' && activeWalkRide?.activity === 'riding' && activeWalkRide.rideId
+          ? activeWalkRide.rideId
+          : null;
+      s.activePovRide = this.mode === 'pov' ? this.povRide : (walkRidingId ?? 'none');
       s.bakunawaAction = phys.bakunawaActionIntensity;
       s.bakunawaLiftTension =
         phys.bakunawaPhase === 'LIFT CHAIN' || phys.bakunawaPhase === 'BOARDING' ? 1.0 : 0.0;
@@ -6096,6 +6107,7 @@ export class TandangMythosEngine {
             if (std.map) std.map.dispose();
             if (std.emissiveMap) std.emissiveMap.dispose();
             if (std.bumpMap) std.bumpMap.dispose();
+            if (std.normalMap) std.normalMap.dispose();
             if (std.roughnessMap) std.roughnessMap.dispose();
             m.dispose();
           });

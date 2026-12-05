@@ -5,7 +5,7 @@ import {
   VehicleDesignKind,
   buildBakedStaticVehicleGroup,
 } from './RealisticVehicleBuilder';
-import { markDynamicSubtree } from './SceneOptimizer';
+import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
 import { applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
 import {
@@ -42,6 +42,7 @@ export interface ParkGatesParkingOptions {
   scene: THREE.Scene;
   spokes: [number, number, number, number, number][];
   collisionWorld: ParkCollisionWorld;
+  groundY?: (x: number, z: number) => number;
   glow: (
     parent: THREE.Object3D,
     x: number,
@@ -167,9 +168,13 @@ function makeOfficialSignTexture(
   bgTop: string,
   bgBot: string,
   accent: string,
-  maxAniso: number
+  maxAniso: number,
+  aspect = 5.0
 ): THREE.CanvasTexture {
-  return makeCanvasTex(768, 160, maxAniso, (ctx, w, h) => {
+  const clampedAspect = Math.max(3.0, Math.min(11.0, aspect));
+  const ch = 192;
+  const cw = Math.round(ch * clampedAspect);
+  return makeCanvasTex(cw, ch, maxAniso, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, bgTop);
     g.addColorStop(1, bgBot);
@@ -180,38 +185,224 @@ function makeOfficialSignTexture(
     ctx.lineWidth = 8;
     ctx.strokeRect(8, 8, w - 16, h - 16);
 
-    ctx.fillStyle = '#fff6de';
-    ctx.font = 'bold 48px sans-serif';
+    const availW = w - 84;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, w * 0.5, 58, w - 64);
 
+    let titleSize = 62;
+    while (titleSize > 34) {
+      ctx.font = `bold ${titleSize}px sans-serif`;
+      if (ctx.measureText(title).width <= availW) break;
+      titleSize -= 2;
+    }
+    ctx.fillStyle = '#fff6de';
+    ctx.fillText(title, w * 0.5, h * 0.36, availW);
+
+    let subSize = 32;
+    while (subSize > 20) {
+      ctx.font = `600 ${subSize}px sans-serif`;
+      if (ctx.measureText(subtitle).width <= availW) break;
+      subSize -= 2;
+    }
     ctx.fillStyle = accent;
-    ctx.font = '600 26px sans-serif';
-    ctx.fillText(subtitle, w * 0.5, 116, w - 64);
+    ctx.fillText(subtitle, w * 0.5, h * 0.72, availW);
+  });
+}
+
+export interface WayfindingDirectoryEntry {
+  label: string;
+  target?: [number, number];
+}
+
+export interface WayfindingDirectoryTotemSpec {
+  x: number;
+  z: number;
+  yaw: number;
+  entries: WayfindingDirectoryEntry[];
+}
+
+export const WAYFINDING_TOTEM_SPECS: WayfindingDirectoryTotemSpec[] = [
+  {
+    x: 8.1,
+    z: 61.8,
+    yaw: 0.35,
+    entries: [
+      { label: 'TICKETS & ARCH', target: [0, 55.2] },
+      { label: 'LOT A (CARS)', target: [-34.75, 69.0] },
+      { label: 'LOT B (BUSES)', target: [38.0, 69.0] },
+      { label: 'SLEX PARKWAY', target: [0, 82.8] },
+      { label: 'SECURITY GATE' },
+    ],
+  },
+  {
+    x: -5.4,
+    z: 16.4,
+    yaw: -0.45,
+    entries: [
+      { label: 'BAKUNAWA RIDE', target: [-43.5, -2.5] },
+      { label: 'SARIMANOK SKY', target: [-32, -32.5] },
+      { label: 'SUNRISE HUB', target: [0, -24] },
+      { label: 'GRAND CAROUSEL', target: [41, 18] },
+      { label: 'EXIT & PARKING', target: [0, 55.2] },
+    ],
+  },
+  {
+    x: 14.0,
+    z: 25.2,
+    yaw: -0.55,
+    entries: [
+      { label: 'GRAND CAROUSEL', target: [41, 18] },
+      { label: 'CENTRAL PLAZA', target: [0, 0] },
+      { label: 'KLINIKA & INFO', target: [28, 33] },
+      { label: 'RESTROOMS', target: [51.6, 24.5] },
+      { label: 'GARDEN LOOP' },
+    ],
+  },
+  {
+    x: -15.4,
+    z: 27.4,
+    yaw: 0.55,
+    entries: [
+      { label: 'LAKESIDE PIER', target: [-22, 16] },
+      { label: 'CENTRAL PLAZA', target: [0, 0] },
+      { label: 'TINDAHAN AGIMAT', target: [-28, 33] },
+      { label: 'SOUTH EXIT GATE', target: [-22, 42] },
+      { label: 'LAKESIDE LOOP' },
+    ],
+  },
+];
+
+export interface SecurityPerimeterSpanSpec {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  /** Outward side sign (+1 or -1 along span right-normal) for the 45° anti-climb overhang */
+  outwardSign: 1 | -1;
+  /** True for outer 360° ring spans; false for interior airlock/flank wing walls */
+  isOuterRing: boolean;
+}
+
+/**
+ * Complete 360° fortified anti-climb park perimeter + interior entrance airlock walls.
+ * Every span connects seamlessly endpoint-to-endpoint into solid masonry buildings or
+ * guarded gates so zero trespassers can bypass Main Security, Ticket Turnstiles, or South Exit.
+ */
+export const PARK_SECURITY_PERIMETER_SPANS: readonly SecurityPerimeterSpanSpec[] = [
+  // ---- Main Security Checkpoint Wing Walls (sealing both piers straight into Twin Guardhouses) ----
+  { id: 'sec-west-wing', x1: -8.85, z1: 65.2, x2: -5.8, z2: 65.2, outwardSign: -1, isOuterRing: true },
+  { id: 'sec-east-wing', x1: 5.8, z1: 65.2, x2: 8.85, z2: 65.2, outwardSign: -1, isOuterRing: true },
+
+  // ---- Outer 360° Continuous Park Perimeter Fortress Wall ----
+  { id: 'sw-plaza-wing', x1: -11.55, z1: 65.2, x2: -18.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'exit-east-corridor', x1: -18.2, z1: 51.5, x2: -19.6, z2: 42.0, outwardSign: 1, isOuterRing: true },
+  { id: 'exit-west-corridor', x1: -24.4, z1: 42.0, x2: -23.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'south-west-outer', x1: -23.2, z1: 51.5, x2: -65.0, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'west-perimeter', x1: -65.0, z1: 51.5, x2: -65.0, z2: -48.0, outwardSign: 1, isOuterRing: true },
+  { id: 'north-perimeter', x1: -65.0, z1: -48.0, x2: 66.0, z2: -48.0, outwardSign: 1, isOuterRing: true },
+  { id: 'east-perimeter', x1: 66.0, z1: -48.0, x2: 66.0, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'south-east-outer', x1: 66.0, z1: 51.5, x2: 18.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'se-plaza-wing', x1: 18.2, z1: 51.5, x2: 11.55, z2: 65.2, outwardSign: 1, isOuterRing: true },
+
+  // ---- Inner Ticket Airlock Flank Walls (sealing both outer sides of the Twin Ticket Kiosks!) ----
+  { id: 'ticket-west-flank', x1: -17.1, z1: 54.0, x2: -7.05, z2: 54.0, outwardSign: -1, isOuterRing: false },
+  { id: 'ticket-east-flank', x1: 7.05, z1: 54.0, x2: 17.1, z2: 54.0, outwardSign: -1, isOuterRing: false },
+];
+
+/** Exact walk-through metal detector checkpoint dimensions (standard 0.84m airport arch opening). */
+export const METAL_DETECTOR_SPEC = {
+  z: 65.2,
+  laneCentersX: [-3.0, -1.0, 1.0, 3.0] as const,
+  panelOffsetX: 0.48, // realistic airport arch: panels at dx ± 0.48m -> exact 0.84m clear interior gap
+  panelWidth: 0.12,
+  panelDepth: 0.68,
+  panelHeight: 2.38,
+  mullionXs: [-2.0, 0.0, 2.0] as const,
+  mullionVisualWidth: 0.16,
+  mullionColliderWidth: 0.22,
+  mullionDepth: 0.56,
+  xrayColliderCenterX: 4.58, // spans ±[3.46, 5.70], flush with outer detector panel (±3.48) & stone pier (±5.80)
+  xrayColliderWidth: 2.24,
+  xrayColliderDepth: 2.35,
+};
+
+/**
+ * Computes the exact 8-way compass arrow (`↑ ↗ → ↘ ↓ ↙ ← ↖`) from the perspective of a
+ * guest standing in front of either face of a directory totem at `(signX, signZ, yaw)`.
+ */
+export function computeDirectoryArrow(
+  signX: number,
+  signZ: number,
+  yaw: number,
+  isBackFace: boolean,
+  targetX: number,
+  targetZ: number
+): string {
+  const s = isBackFace ? -1 : 1;
+  const fwdX = -Math.sin(yaw) * s;
+  const fwdZ = -Math.cos(yaw) * s;
+  const rgtX = Math.cos(yaw) * s;
+  const rgtZ = -Math.sin(yaw) * s;
+
+  const dx = targetX - signX;
+  const dz = targetZ - signZ;
+  const fProj = dx * fwdX + dz * fwdZ;
+  const rProj = dx * rgtX + dz * rgtZ;
+  const bearing = Math.atan2(rProj, fProj);
+  const sector = Math.round(bearing / (Math.PI / 4));
+  const arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  return arrows[((sector % 8) + 8) % 8];
+}
+
+export function buildDirectoryLines(
+  spec: WayfindingDirectoryTotemSpec,
+  isBackFace: boolean
+): string[] {
+  return spec.entries.map((entry) => {
+    if (!entry.target) return `★ ${entry.label}`;
+    const arrow = computeDirectoryArrow(
+      spec.x,
+      spec.z,
+      spec.yaw,
+      isBackFace,
+      entry.target[0],
+      entry.target[1]
+    );
+    return `${arrow} ${entry.label}`;
   });
 }
 
 function makeWayfindingBoardTexture(lines: string[], maxAniso: number): THREE.CanvasTexture {
-  return makeCanvasTex(256, 256, maxAniso, (ctx, w, h) => {
+  return makeCanvasTex(512, 512, maxAniso, (ctx, w, h) => {
     ctx.fillStyle = '#2a0b14';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = '#d8b454';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.lineWidth = 14;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+    ctx.strokeStyle = 'rgba(245, 212, 122, 0.4)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(26, 26, w - 52, h - 52);
 
     ctx.fillStyle = '#f5d47a';
-    ctx.font = 'bold 20px sans-serif';
+    ctx.font = 'bold 38px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PARK DIRECTORY', w * 0.5, 36);
-    ctx.fillRect(28, 48, w - 56, 2);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PARK DIRECTORY', w * 0.5, 72, w - 76);
+    ctx.fillRect(52, 102, w - 104, 4);
 
     ctx.textAlign = 'left';
-    ctx.font = '600 17px sans-serif';
+    const availW = w - 92;
     lines.forEach((ln, idx) => {
-      const y = 78 + idx * 34;
+      const y = 160 + idx * 66;
+      let fontSize = 31;
+      while (fontSize > 22) {
+        ctx.font = `700 ${fontSize}px sans-serif`;
+        if (ctx.measureText(ln).width <= availW) break;
+        fontSize -= 2;
+      }
       ctx.fillStyle = idx % 2 === 0 ? '#fff5dd' : '#ffd784';
-      ctx.fillText(ln, 24, y);
+      ctx.fillText(ln, 46, y, availW);
     });
   });
 }
@@ -423,16 +614,22 @@ function makeCrosswalkTexturePair(
 }
 
 function makePedXingSignTexture(maxAniso: number): THREE.CanvasTexture {
-  return makeCanvasTex(192, 192, maxAniso, (ctx, w, h) => {
+  return makeCanvasTex(256, 256, maxAniso, (ctx, w, h) => {
     // High-visibility fluorescent safety yellow diamond sign face
     ctx.fillStyle = '#f6cc24';
     ctx.fillRect(0, 0, w, h);
 
     ctx.strokeStyle = '#181a1f';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.lineWidth = 12;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
 
-    // Classic stylized walking pedestrian pictogram centered on diamond
+    // Counter-rotate pictogram by -45 deg so when the square mesh rotates +45 deg into a diamond, the walker stands upright!
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.5);
+    ctx.rotate(-Math.PI / 4);
+    ctx.scale(1.05, 1.05);
+    ctx.translate(-96, -96);
+
     ctx.fillStyle = '#14171c';
     ctx.strokeStyle = '#14171c';
     ctx.lineCap = 'round';
@@ -473,6 +670,7 @@ function makePedXingSignTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.fillRect(74, 158, 22, 9);
     ctx.fillRect(106, 158, 22, 9);
     ctx.fillRect(138, 158, 14, 9);
+    ctx.restore();
   });
 }
 
@@ -698,6 +896,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     scene,
     spokes,
     collisionWorld,
+    groundY = () => 0,
     glow,
     gGold,
     gEmer,
@@ -864,20 +1063,53 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     w: number;
     d: number;
     yaw: number;
-    beacons: boolean;
+    beaconPosts?: [number, number][];
   }
 
   // Real-Life High-Visibility Municipal Pedestrian Crosswalks — ONLY where pedestrians cross active vehicle lanes!
-  // (Zero street zebra crossings inside the car-free cobblestone theme park!)
+  // Beacon poles stand cleanly on the outer landscaped curb verge (never blocking sidewalks, driveways, or toll piers).
   const crosswalkSpecs: CrosswalkSpec[] = [
     // Main Parkway Drop-Off Crossing right south of the Main Security Plaza curb (linking West & East Parkway sidewalks)
-    { x: 0, z: 71.2, y: 0.146, w: 11.4, d: 2.8, yaw: 0, beacons: true },
+    {
+      x: 0,
+      z: 71.2,
+      y: 0.146,
+      w: 11.4,
+      d: 2.8,
+      yaw: 0,
+      beaconPosts: [
+        [-7.65, 71.2],
+        [7.65, 71.2],
+      ],
+    },
     // Lot A & Lot B Driveway Crossings aligned flush with the Parkway North/South pedestrian sidewalks (x = ±6.6)
-    { x: -6.8, z: 78.2, y: 0.156, w: 7.4, d: 2.4, yaw: Math.PI / 2, beacons: true },
-    { x: 6.8, z: 78.2, y: 0.156, w: 7.4, d: 2.4, yaw: Math.PI / 2, beacons: true },
+    {
+      x: -6.8,
+      z: 78.2,
+      y: 0.156,
+      w: 7.4,
+      d: 2.4,
+      yaw: Math.PI / 2,
+      beaconPosts: [
+        [-8.25, 73.95],
+        [-8.25, 82.45],
+      ],
+    },
+    {
+      x: 6.8,
+      z: 78.2,
+      y: 0.156,
+      w: 7.4,
+      d: 2.4,
+      yaw: Math.PI / 2,
+      beaconPosts: [
+        [8.25, 73.95],
+        [8.25, 82.45],
+      ],
+    },
     // Lot A & Lot B Internal Parking-Aisle Pedestrian Crossings stepping onto the raised Entrance Security walkways
-    { x: -22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2, beacons: false },
-    { x: 22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2, beacons: false },
+    { x: -22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2 },
+    { x: 22.0, z: 67.6, y: 0.156, w: 3.4, d: 2.2, yaw: Math.PI / 2 },
   ];
 
   // Exact plaza curb boundaries so red-carpet runners meet every plaza rim cleanly with zero jagged gaps.
@@ -885,7 +1117,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   // flows continuously from Central Sunrise Plaza straight under the Grand Welcome Arch to Takilya Ticket Plaza!
   const runnerPlazaStops: [number, number, number][] = [
     [0, 0, 14.62], // Central Sunrise Plaza rim
-    [26, 14, 9.28], // Grand Carousel Circular Plaza rim
+    [41, 18, 9.28], // Grand Carousel Circular Plaza rim
     [-23.2, 35.6, 4.88], // Tindahan ng Agimat Forecourt rim
     [23.2, 35.6, 4.88], // Klinika & Info Forecourt rim
   ];
@@ -896,7 +1128,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const studPlazaZones: [number, number, number][] = [
     [0, 0, 15.1],
     [0, 44, 9.8],
-    [26, 14, 9.6],
+    [41, 18, 9.6],
     [-23.2, 35.6, 5.2],
     [23.2, 35.6, 5.2],
     [-16.2, 15.5, 2.25],
@@ -1203,42 +1435,50 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     cwPlane.receiveShadow = true;
     cwGroup.add(cwPlane);
 
-    if (cw.beacons) {
-      // Twin official illuminated PED XING diamond signposts + pulsing amber crossing beacons on flanking curbs
-      const postX = cw.w * 0.5 + 0.55;
-      for (const side of [-1, 1]) {
+    if (cw.beaconPosts) {
+      // Twin official illuminated PED XING diamond signposts + pulsing amber crossing beacons on outer landscaped curb verges
+      for (const [bx, bz] of cw.beaconPosts) {
+        const postGrp = new THREE.Group();
+        postGrp.position.set(bx, 0, bz);
+        postGrp.rotation.y = cw.yaw;
+
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 2.55, 7), steelMat);
-        post.position.set(side * postX, 1.32, 0);
-        cwGroup.add(post);
+        post.position.set(0, 1.32, 0);
+        postGrp.add(post);
 
         const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.16, 8), ironMat);
-        base.position.set(side * postX, 0.16, 0);
-        cwGroup.add(base);
+        base.position.set(0, 0.16, 0);
+        postGrp.add(base);
 
-        // Fluorescent yellow diamond PED XING double-sided sign board
+        // Fluorescent yellow diamond PED XING double-sided sign board (housing thicker than r=0.06 pole so steel post never pokes through!)
         const signHolder = new THREE.Group();
-        signHolder.position.set(side * postX, 2.05, 0);
-        const signBacking = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.04), ironMat);
+        signHolder.position.set(0, 2.05, 0);
+        const signBacking = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.14), ironMat);
         signBacking.rotation.z = Math.PI / 4;
         signHolder.add(signBacking);
-        for (const sz of [0.024, -0.024]) {
+        for (const sz of [0.076, -0.076]) {
+          const facePivot = new THREE.Group();
+          facePivot.position.z = sz;
+          if (sz < 0) facePivot.rotation.y = Math.PI;
           const face = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), pedSignMat);
           face.rotation.z = Math.PI / 4;
-          face.position.z = sz;
-          if (sz < 0) face.rotation.y = Math.PI;
-          signHolder.add(face);
+          facePivot.add(face);
+          signHolder.add(facePivot);
         }
-        cwGroup.add(signHolder);
+        postGrp.add(signHolder);
 
         // Pulsing amber LED beacon globe at pole crown
         const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.12, 8), ironMat);
-        cap.position.set(side * postX, 2.58, 0);
-        cwGroup.add(cap);
+        cap.position.set(0, 2.58, 0);
+        postGrp.add(cap);
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 8), amberBeaconMat);
-        bulb.position.set(side * postX, 2.7, 0);
-        cwGroup.add(bulb);
-        const bGlow = glow(cwGroup, side * postX, 2.7, 0, 1.85, gGold, false);
+        bulb.position.set(0, 2.7, 0);
+        postGrp.add(bulb);
+        const bGlow = glow(postGrp, 0, 2.7, 0, 1.85, gGold, false);
         crosswalkBeaconGlows.push(bGlow);
+
+        root.add(postGrp);
+        collisionWorld.addCylinder(bx, bz, 0.22, 0, 2.7, true);
       }
     }
 
@@ -1246,33 +1486,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   }
 
   // 1C. Illuminated Bahay-na-Bato Wayfinding Directory Totems on Landscaped Shoulders (100% clear of all cobblestone spokes!)
-  const wayfindingSpecs: { x: number; z: number; yaw: number; lines: string[] }[] = [
-    {
-      x: 8.1,
-      z: 61.8,
-      yaw: 0.35,
-      lines: ['↑ TICKETS & ARCH', '← LOT A (CARS)', '→ LOT B (BUSES)', '↓ SLEX PARKWAY', '★ SECURITY GATE'],
-    },
-    {
-      x: -5.4,
-      z: 16.4,
-      yaw: -0.45,
-      lines: ['← BAKUNAWA RIDE', '↖ SARIMANOK SKY', '↑ SUNRISE HUB', '→ CAROUSEL & RAPIDS', '↓ EXIT & PARKING'],
-    },
-    {
-      x: 14.0,
-      z: 25.2,
-      yaw: 2.3,
-      lines: ['↑ GRAND CAROUSEL', '↖ CENTRAL PLAZA', '↓ KLINIKA & INFO', '→ RESTROOMS', '★ GARDEN LOOP'],
-    },
-    {
-      x: -15.4,
-      z: 27.4,
-      yaw: -2.2,
-      lines: ['↑ LAKESIDE PIER', '↗ CENTRAL PLAZA', '↓ TINDAHAN AGIMAT', '↓ SOUTH EXIT GATE', '★ LAKESIDE LOOP'],
-    },
-  ];
-  for (const wf of wayfindingSpecs) {
+  for (const wf of WAYFINDING_TOTEM_SPECS) {
     const grp = new THREE.Group();
     grp.position.set(wf.x, 0.05, wf.z);
     grp.rotation.y = wf.yaw;
@@ -1280,36 +1494,44 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.48, 0.56), stoneDarkMat);
     base.position.y = 0.24;
     grp.add(base);
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.55, 0.18), timberMat);
-    post.position.y = 1.5;
+    // Lower support post terminates cleanly into the underside of the sign frame (y = 0.48..1.28)
+    // and a short upper neck connects the frame top (y = 2.42) up into the pagoda hip roof (y = 2.52),
+    // so NO timber stem ever runs through or divides the text!
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.82, 0.18), timberMat);
+    post.position.y = 0.87;
     grp.add(post);
+    const roofNeck = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.2), timberMat);
+    roofNeck.position.y = 2.48;
+    grp.add(roofNeck);
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.18, 0.16), maroonMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.18, 0.2), maroonMat);
     frame.position.y = 1.85;
     grp.add(frame);
 
-    const dirTex = makeWayfindingBoardTexture(wf.lines, maxAniso);
-    const dirMat = new THREE.MeshStandardMaterial({
-      map: dirTex,
-      emissive: 0xffffff,
-      emissiveMap: dirTex,
-      emissiveIntensity: 0.65,
-      roughness: 0.38,
-    });
-    for (const sz of [0.088, -0.088]) {
+    const dirFrontTex = makeWayfindingBoardTexture(buildDirectoryLines(wf, false), maxAniso);
+    const dirBackTex = makeWayfindingBoardTexture(buildDirectoryLines(wf, true), maxAniso);
+    for (const sz of [0.108, -0.108]) {
+      const texFace = sz > 0 ? dirFrontTex : dirBackTex;
+      const dirMat = new THREE.MeshStandardMaterial({
+        map: texFace,
+        emissive: 0xffffff,
+        emissiveMap: texFace,
+        emissiveIntensity: 0.62,
+        roughness: 0.42,
+      });
       const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 1.04), dirMat);
       panel.position.set(0, 1.85, sz);
       if (sz < 0) panel.rotation.y = Math.PI;
       grp.add(panel);
     }
 
-    // Small pagoda hip cap with gold finial
+    // Small pagoda hip cap with gold finial seated cleanly above roofNeck
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.42, 4), maroonRoofMat);
     cap.rotation.y = Math.PI / 4;
-    cap.position.y = 2.66;
+    cap.position.y = 2.68;
     grp.add(cap);
     const fin = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldMat);
-    fin.position.y = 2.94;
+    fin.position.y = 2.96;
     grp.add(fin);
 
     glow(grp, 0, 2.0, 0.2, 2.2, gGold, true);
@@ -1379,69 +1601,265 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   secTrim.position.set(0, 4.92, 0);
   mainSec.add(secTrim);
 
-  const secSignTex = makeOfficialSignTexture(
+  const secSignFrontTex = makeOfficialSignTexture(
     'SECURITY CHECKPOINT',
     'BAG INSPECTION  ·  WELCOME TO TANDANG MYTHOS',
     '#4d0d1d',
     '#24060d',
     '#e8c362',
-    maxAniso
+    maxAniso,
+    10.6 / 0.86
   );
-  const secSignMat = new THREE.MeshStandardMaterial({
-    map: secSignTex,
-    emissive: 0xffffff,
-    emissiveMap: secSignTex,
-    emissiveIntensity: 0.72,
-    roughness: 0.35,
-  });
+  const secSignBackTex = makeOfficialSignTexture(
+    'SECURITY CHECKPOINT',
+    'THANK YOU FOR VISITING  ·  SAFE TRAVELS',
+    '#4d0d1d',
+    '#24060d',
+    '#e8c362',
+    maxAniso,
+    10.6 / 0.86
+  );
   for (const sz of [0.56, -0.56]) {
-    const sPlane = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 0.94), secSignMat);
-    sPlane.position.set(0, 4.42, sz);
+    const faceTex = sz > 0 ? secSignFrontTex : secSignBackTex;
+    const secSignMat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      emissive: 0xffffff,
+      emissiveMap: faceTex,
+      emissiveIntensity: 0.68,
+      roughness: 0.42,
+    });
+    const sPlane = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 0.86), secSignMat);
+    sPlane.position.set(0, 4.38, sz);
     if (sz < 0) sPlane.rotation.y = Math.PI;
     mainSec.add(sPlane);
   }
   glow(mainSec, 0, 4.4, 0.9, 6.2, gGold, true);
 
-  // 4 Walk-Through Metal Detector Archways + Stainless Bag Inspection Tables
-  const detectorXs = [-3.0, -1.0, 1.0, 3.0];
+  // 4 Walk-Through Metal Detector Archways + Seamless Security Dividers + Dual X-Ray Baggage Scanner Tunnels
+  const securityGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd4ecff,
+    transparent: true,
+    opacity: 0.36,
+    roughness: 0.08,
+    metalness: 0.14,
+    clearcoat: 1.0,
+    depthWrite: false,
+  });
+  const conveyorBeltMat = new THREE.MeshStandardMaterial({
+    color: 0x16191f,
+    roughness: 0.88,
+    metalness: 0.08,
+  });
+  const xrayHoodMat = new THREE.MeshStandardMaterial({
+    color: 0x1b2d48,
+    roughness: 0.42,
+    metalness: 0.56,
+  });
+  const cctvRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a3c });
+  const cctvBodyMat = new THREE.MeshStandardMaterial({
+    color: 0xe6ebf2,
+    roughness: 0.36,
+    metalness: 0.42,
+  });
+
+  // Procedural X-Ray Baggage Inspection Screen Texture (cyan security scan silhouette + OK badge)
+  const xrayScreenTex = makeCanvasTex(256, 160, maxAniso, (ctx, w, h) => {
+    ctx.fillStyle = '#071826';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    // Scan grid
+    ctx.strokeStyle = 'rgba(34,211,238,0.18)';
+    ctx.lineWidth = 1;
+    for (let gx = 24; gx < w; gx += 24) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 8);
+      ctx.lineTo(gx, h - 8);
+      ctx.stroke();
+    }
+    // False-color X-ray backpack silhouette
+    ctx.fillStyle = 'rgba(255,158,64,0.78)';
+    ctx.fillRect(62, 46, 132, 74);
+    ctx.fillStyle = 'rgba(56,189,248,0.88)';
+    ctx.fillRect(80, 60, 42, 46);
+    ctx.fillStyle = 'rgba(52,211,153,0.9)';
+    ctx.fillRect(136, 58, 38, 48);
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText('X-RAY CLEAR', 16, 26);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('LANE ACTIVE', 16, h - 14);
+  });
+  const xrayScreenMat = new THREE.MeshStandardMaterial({
+    map: xrayScreenTex,
+    emissive: 0xffffff,
+    emissiveMap: xrayScreenTex,
+    emissiveIntensity: 0.88,
+    roughness: 0.25,
+  });
+
+  const detectorXs = METAL_DETECTOR_SPEC.laneCentersX;
   const detectorLeds: THREE.Mesh[] = [];
   for (const dx of detectorXs) {
-    for (const side of [-0.48, 0.48]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.22, 0.62), steelMat);
+    for (const side of [-METAL_DETECTOR_SPEC.panelOffsetX, METAL_DETECTOR_SPEC.panelOffsetX]) {
+      const panel = new THREE.Mesh(
+        new THREE.BoxGeometry(METAL_DETECTOR_SPEC.panelWidth, 2.24, METAL_DETECTOR_SPEC.panelDepth),
+        steelMat
+      );
       panel.position.set(dx + side, 1.18, 0);
+      panel.castShadow = true;
       mainSec.add(panel);
-      // Slim solid archway side pillar (leaves clean open walkthrough center at dx)
-      collisionWorld.addBox(dx + side, 1.18, 65.2, 0.12, 2.36, 0.62, true);
+      // Exact slim archway side pillar (leaves generous 1.40m unobstructed walkthrough center at dx)
+      collisionWorld.addBox(
+        dx + side,
+        1.18,
+        METAL_DETECTOR_SPEC.z,
+        METAL_DETECTOR_SPEC.panelWidth,
+        METAL_DETECTOR_SPEC.panelHeight,
+        METAL_DETECTOR_SPEC.panelDepth,
+        true
+      );
     }
-    const topBox = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.66), ironMat);
-    topBox.position.set(dx, 2.38, 0);
+    const topBox = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.26, 0.72), ironMat);
+    topBox.position.set(dx, 2.4, 0);
     mainSec.add(topBox);
 
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.69), detectorGreenMat);
-    led.position.set(dx, 2.38, 0);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.75), detectorGreenMat);
+    led.position.set(dx, 2.4, 0);
     mainSec.add(led);
-    glow(mainSec, dx, 2.48, 0, 1.35, gEmer, true);
+    glow(mainSec, dx, 2.5, 0, 1.35, gEmer, true);
     detectorLeds.push(led);
+  }
+  // Seal hairline seams between adjacent metal detector arches with solid brushed steel mullions
+  for (const mx of METAL_DETECTOR_SPEC.mullionXs) {
+    const seamMullion = new THREE.Mesh(
+      new THREE.BoxGeometry(METAL_DETECTOR_SPEC.mullionVisualWidth, 2.32, 0.44),
+      ironMat
+    );
+    seamMullion.position.set(mx, 1.22, 0);
+    mainSec.add(seamMullion);
+    collisionWorld.addBox(
+      mx,
+      1.22,
+      METAL_DETECTOR_SPEC.z,
+      METAL_DETECTOR_SPEC.mullionColliderWidth,
+      2.4,
+      METAL_DETECTOR_SPEC.mullionDepth,
+      true
+    );
   }
   glow(mainSec, -2.2, 4.75, 0, 4.0, gWht, true);
   glow(mainSec, 2.2, 4.75, 0, 4.0, gWht, true);
 
-  // Flanking Stainless-Steel Bag Inspection Tables
-  for (const bx of [-4.45, 4.45]) {
-    const tblTop = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 1.65), steelMat);
-    tblTop.position.set(bx, 0.92, 0.35);
-    mainSec.add(tblTop);
-    for (const lx of [-0.48, 0.48]) {
-      for (const lz of [-0.68, 0.68]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.85, 6), ironMat);
-        leg.position.set(bx + lx, 0.46, 0.35 + lz);
-        mainSec.add(leg);
-      }
+  // Flanking Airport-Grade X-Ray Baggage Scanner Tunnels (x = ±4.55) sealing piers (±5.8) to outer detectors (±3.48)
+  for (const side of [-1, 1]) {
+    const bx = side * 4.55;
+    const xrayGrp = new THREE.Group();
+    xrayGrp.position.set(bx, 0.12, 0.1);
+
+    // Heavy steel chassis & dark rubber roller conveyor deck
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.84, 2.2), steelMat);
+    chassis.position.y = 0.42;
+    chassis.castShadow = true;
+    xrayGrp.add(chassis);
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.07, 2.32), conveyorBeltMat);
+    belt.position.y = 0.87;
+    xrayGrp.add(belt);
+    // Steel stainless drop-tray aprons on arrival (+Z) & pickup (-Z) ends
+    for (const tz of [-1.24, 1.24]) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 0.36), steelMat);
+      tray.position.set(0, 0.86, tz);
+      xrayGrp.add(tray);
     }
-    collisionWorld.addBox(bx, 0.55, 65.55, 1.2, 1.1, 1.7, true);
+    // Lead-lined radiation tunnel hood + gold warning band + vinyl lead curtains
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.88, 1.18), xrayHoodMat);
+    hood.position.y = 1.28;
+    hood.castShadow = true;
+    xrayGrp.add(hood);
+    const hoodTrim = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 1.22), yellowStripeMat);
+    hoodTrim.position.y = 1.72;
+    xrayGrp.add(hoodTrim);
+    for (const cz of [-0.6, 0.6]) {
+      const curtain = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.72, 0.04), conveyorBeltMat);
+      curtain.position.set(0, 1.24, cz);
+      xrayGrp.add(curtain);
+    }
+    // Articulated glowing cyan X-Ray Monitor Display facing the checkpoint guard + Red E-Stop button
+    const monArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 6), ironMat);
+    monArm.position.set(-side * 0.44, 1.92, 0.2);
+    xrayGrp.add(monArm);
+    const monCase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.08), ironMat);
+    monCase.position.set(-side * 0.44, 2.16, 0.24);
+    monCase.rotation.y = side * 0.38;
+    xrayGrp.add(monCase);
+    const monScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), xrayScreenMat);
+    monScreen.position.set(-side * 0.44 + Math.sin(side * 0.38) * 0.046, 2.16, 0.24 + Math.cos(side * 0.38) * 0.046);
+    monScreen.rotation.y = side * 0.38;
+    xrayGrp.add(monScreen);
+
+    const eStop = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 8), safetyRedMat);
+    eStop.position.set(-side * 0.56, 0.9, 0.85);
+    xrayGrp.add(eStop);
+    const scanLamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), detectorGreenMat);
+    scanLamp.position.set(0, 1.82, 0);
+    xrayGrp.add(scanLamp);
+
+    // Tempered security glass barrier panels sealing the narrow flanks between pier (±5.8), X-ray (±4.55), and outer metal detector (±3.48)
+    for (const fx of [-0.94, 0.94]) {
+      const fPanel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.85, 0.08), securityGlassMat);
+      fPanel.position.set(fx, 1.05, -0.1);
+      xrayGrp.add(fPanel);
+      const fTop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.12), ironMat);
+      fTop.position.set(fx, 1.98, -0.1);
+      xrayGrp.add(fTop);
+    }
+
+    mainSec.add(xrayGrp);
+    // Solid collision volume sealing flush from stone pier (±5.80) right up to outer detector panel (±3.48)
+    collisionWorld.addBox(
+      side * METAL_DETECTOR_SPEC.xrayColliderCenterX,
+      1.15,
+      65.25,
+      METAL_DETECTOR_SPEC.xrayColliderWidth,
+      2.3,
+      METAL_DETECTOR_SPEC.xrayColliderDepth,
+      true
+    );
   }
 
-  // Main Brick & Reflective-Glass Security Guardhouse Booth (with recessed windows, doorway & pitched overhanging hip roof)
+  // Stainless steel approach channeling guardrails guiding arriving guests cleanly into the 4 screening lanes
+  for (const side of [-1, 1]) {
+    const railX = side * 5.25;
+    for (const rz of [1.25, 2.15]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.05, 8), steelMat);
+      post.position.set(railX, 0.62, rz);
+      mainSec.add(post);
+    }
+    for (const ry of [0.55, 1.06]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.1), steelMat);
+      bar.position.set(railX, ry, 1.7);
+      mainSec.add(bar);
+    }
+  }
+
+  // 4 Overhead Pan-Tilt CCTV Dome Cameras mounted under Main Security Canopy eaves
+  for (const cx of [-4.4, -1.5, 1.5, 4.4]) {
+    const camStem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.24, 8), ironMat);
+    camStem.position.set(cx, 4.78, 1.22);
+    mainSec.add(camStem);
+    const camDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.115, 10, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+      ironMat
+    );
+    camDome.position.set(cx, 4.68, 1.22);
+    mainSec.add(camDome);
+    const recLed = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 5), cctvRedMat);
+    recLed.position.set(cx + 0.055, 4.66, 1.31);
+    mainSec.add(recLed);
+  }
+
+  // Main Brick & Reflective-Glass Security Guardhouse Booth (with recessed windows, doorway, CCTV camera & pitched hip roof)
   const buildSentryBooth = (bx: number, bz: number, yaw: number, label: string) => {
     const b = new THREE.Group();
     b.position.set(bx, 0.06, bz);
@@ -1462,7 +1880,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     sillBand.position.y = 1.24;
     b.add(sillBand);
 
-    // Recessed reflective glass observation enclosure set back behind timber posts & mullions
+    // Recessed reflective bullet-resistant observation enclosure set back behind corner piers & mullions
     const glass = new THREE.Mesh(new THREE.BoxGeometry(2.28, 1.22, 2.08), boothGlassMat);
     glass.position.y = 1.88;
     b.add(glass);
@@ -1509,100 +1927,332 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     roof.receiveShadow = true;
     b.add(roof);
 
-    const bTex = makeOfficialSignTexture(label, 'TANDANG MYTHOS', '#142648', '#0a1428', '#ffd778', maxAniso);
-    const bSign = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 0.48, 0.12),
-      new THREE.MeshStandardMaterial({
-        map: bTex,
-        emissive: 0xffffff,
-        emissiveMap: bTex,
-        emissiveIntensity: 0.72,
-        roughness: 0.35,
-      })
+    // Roof crown security lantern beacon + exterior eave CCTV camera
+    const roofBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 8), amberBeaconMat);
+    roofBeacon.position.set(0, 3.84, 0);
+    b.add(roofBeacon);
+    const eaveCam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.28), cctvBodyMat);
+    eaveCam.position.set(1.15, 2.44, 1.48);
+    eaveCam.rotation.x = 0.28;
+    b.add(eaveCam);
+    const eaveLed = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 5), cctvRedMat);
+    eaveLed.position.set(1.15, 2.42, 1.63);
+    b.add(eaveLed);
+
+    const bTex = makeOfficialSignTexture(
+      label,
+      '24/7 PARK SECURITY',
+      '#142648',
+      '#0a1428',
+      '#ffd778',
+      maxAniso,
+      2.2 / 0.4
     );
-    bSign.position.set(0, 2.74, 1.56);
+    const bSignMat = new THREE.MeshStandardMaterial({
+      map: bTex,
+      emissive: 0xffffff,
+      emissiveMap: bTex,
+      emissiveIntensity: 0.68,
+      roughness: 0.42,
+    });
+    const bSign = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.4, 0.12), [
+      timberMat,
+      timberMat,
+      timberMat,
+      timberMat,
+      bSignMat,
+      timberMat,
+    ]);
+    bSign.position.set(0, 2.25, 1.52);
     b.add(bSign);
 
     glow(b, 0, 2.2, 0.4, 3.6, gGold, true);
     root.add(b);
-    collisionWorld.addBox(bx, 1.6, bz, 2.7, 3.2, 2.5, true);
+    collisionWorld.addBox(bx, 1.85, bz, 2.85, 3.7, 2.65, true);
   };
 
-  buildSentryBooth(-10.2, 65.2, 0.25, 'SECURITY POST');
+  // Twin Mirror-Symmetric Main Security Guardhouses sealing BOTH wings of the Checkpoint!
+  buildSentryBooth(-10.2, 65.2, 0.2, 'SECURITY POST W');
+  buildSentryBooth(10.2, 65.2, -0.2, 'SECURITY POST E');
   root.add(mainSec);
 
-  // 2B. Ornamental Wrought-Iron & Dressed-Stone Official Park Perimeter Security Fence
-  const addFenceSpan = (x1: number, z1: number, x2: number, z2: number) => {
+  // 2B. Complete 360° Fortified Anti-Climb Bahay-na-Bato Security Perimeter Wall
+  //     (Deep-skirted masonry base + dense spear-tipped wrought-iron palisade + outward 45° deterrent overhang + CCTV towers)
+  const picketMatrices: THREE.Matrix4[] = [];
+  const spearMatrices: THREE.Matrix4[] = [];
+  const pierMatrices: THREE.Matrix4[] = [];
+  const capMatrices: THREE.Matrix4[] = [];
+  const overhangBracketMatrices: THREE.Matrix4[] = [];
+  const wireStrandsVerts: number[] = [];
+
+  const pushM = (arr: THREE.Matrix4[], x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(rx, ry, rz);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    arr.push(dummy.matrix.clone());
+  };
+
+  const buildFortifiedPerimeterBay = (
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    outwardSign: 1 | -1
+  ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
-    if (len < 1.5) return;
+    if (len < 0.8) return;
     const yaw = Math.atan2(dx, dz);
+    const ux = dx / len;
+    const uz = dz / len;
+    // Right-hand perpendicular in XZ plane: (cos(yaw), -sin(yaw)) = (uz, -ux)
+    const nx = uz * outwardSign;
+    const nz = -ux * outwardSign;
+    const cx = (x1 + x2) * 0.5;
+    const cz = (z1 + z2) * 0.5;
+    const baseY = Math.max(groundY(x1, z1), groundY(cx, cz), groundY(x2, z2));
+
     const fGrp = new THREE.Group();
-    fGrp.position.set((x1 + x2) * 0.5, 0, (z1 + z2) * 0.5);
+    fGrp.position.set(cx, baseY, cz);
     fGrp.rotation.y = yaw;
 
-    // Stone dwarf plinth wall
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, len), stoneMat);
-    wall.position.y = 0.32;
+    // Deep-skirted solid dressed-stone security masonry wall (reaches -1.1m underground so terrain slopes never leave crawl gaps!)
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.52, 2.02, len + 0.16), stoneMat);
+    wall.position.y = -0.09; // spans [-1.10, +0.92]
+    wall.receiveShadow = true;
     fGrp.add(wall);
+    const wallCap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, len + 0.2), stoneDarkMat);
+    wallCap.position.y = 0.96;
+    fGrp.add(wallCap);
 
-    // Top & bottom wrought-iron horizontal rails
-    for (const ry of [0.88, 2.38]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), ironMat);
+    // Triple horizontal heavy wrought-iron security rails (y = 1.15, 2.15, 2.98)
+    for (const ry of [1.15, 2.15, 2.98]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, len + 0.08), ironMat);
       rail.position.y = ry;
       fGrp.add(rail);
     }
 
-    // Periodic stone intermediate columns & wrought-iron vertical pickets
-    const picketCount = Math.floor(len / 0.55);
-    const picketGeo = new THREE.BoxGeometry(0.045, 1.88, 0.045);
-    const picketInst = new THREE.InstancedMesh(picketGeo, ironMat, Math.max(1, picketCount));
-    for (let k = 0; k < picketCount; k++) {
-      const pz = -len * 0.5 + (k + 0.5) * (len / picketCount);
-      dummy.position.set(0, 1.58, pz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      picketInst.setMatrixAt(k, dummy.matrix);
-    }
-    picketInst.instanceMatrix.needsUpdate = true;
-    picketInst.computeBoundingSphere();
-    fGrp.add(picketInst);
-
-    const pierSteps = Math.max(2, Math.round(len / 6.5));
-    for (let p = 0; p <= pierSteps; p++) {
-      const pz = -len * 0.5 + (p / pierSteps) * len;
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.7, 0.62), stoneMat);
-      col.position.set(0, 1.35, pz);
-      fGrp.add(col);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 0.76), goldMat);
-      cap.position.set(0, 2.75, pz);
-      fGrp.add(cap);
-    }
-
     root.add(fGrp);
-    collisionWorld.addOrientedBox((x1 + x2) * 0.5, 1.3, (z1 + z2) * 0.5, 0.56, 2.6, len, yaw, true);
+
+    // Dense wrought-iron vertical pickets + forged gold spearhead tips (batched into global InstancedMeshes!)
+    const picketCount = Math.max(3, Math.floor(len / 0.42));
+    for (let k = 0; k < picketCount; k++) {
+      const t = (k + 0.5) / picketCount;
+      const px = x1 + dx * t;
+      const pz = z1 + dz * t;
+      pushM(picketMatrices, px, baseY + 2.02, pz, 0, yaw, 0);
+      pushM(spearMatrices, px, baseY + 3.16, pz, 0, yaw, 0);
+    }
+
+    // Dressed-stone structural piers + outward-angled 45° anti-climb deterrent arm brackets
+    const pierSteps = Math.max(1, Math.round(len / 8.5));
+    for (let p = 0; p <= pierSteps; p++) {
+      const t = p / pierSteps;
+      const px = x1 + dx * t;
+      const pz = z1 + dz * t;
+      pushM(pierMatrices, px, baseY + 1.18, pz, 0, yaw, 0);
+      pushM(capMatrices, px, baseY + 3.44, pz, 0, yaw, 0);
+      // Outward-leaning 45° galvanized steel deterrent arm mounted atop pier (leans outward away from park)
+      const armOffset = 0.24;
+      pushM(
+        overhangBracketMatrices,
+        px + nx * armOffset,
+        baseY + 3.24,
+        pz + nz * armOffset,
+        0,
+        yaw,
+        -outwardSign * 0.72
+      );
+    }
+
+    // 3 taut parallel deterrent security wire strands stretched along the outward-angled anti-climb arms
+    for (const [dOut, dUp] of [
+      [0.14, 3.16],
+      [0.3, 3.32],
+      [0.46, 3.48],
+    ]) {
+      wireStrandsVerts.push(
+        x1 + nx * dOut,
+        baseY + dUp,
+        z1 + nz * dOut,
+        x2 + nx * dOut,
+        baseY + dUp,
+        z2 + nz * dOut
+      );
+    }
+
+    // Impenetrable 3.85m-tall solid security collider (zero climbing, jumping, or squeezing through!)
+    collisionWorld.addOrientedBox(cx, baseY + 1.9, cz, 0.72, 3.85, len + 0.22, yaw, true);
   };
 
-  // Official front security perimeter fence flanking the Entrance, Ticket Plaza & South Exit
-  addFenceSpan(-12.2, 64.5, -18.2, 54.0); // West Ticket Plaza -> South Exit Walkway edge
-  addFenceSpan(-23.2, 51.2, -38.5, 49.5); // West of South Exit Gate
-  addFenceSpan(10.8, 64.5, 18.2, 53.5);   // East Ticket Plaza wing
-  addFenceSpan(18.2, 53.5, 42.0, 51.5);   // East Perimeter fronting Lot B
-
-  // 2C. South Exit Gate Security Upgrade (x = -22, z = 42 -> official booth & one-way exit gate)
-  buildSentryBooth(-25.4, 42.8, 0.45, 'EXIT SECURITY');
-
-  // Official one-way wrought-iron swing gate leaves flanking South Exit
-  for (const side of [-1, 1]) {
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.65, 0.08), ironMat);
-    leaf.position.set(-22 + side * 1.65, 0.92, 42.4);
-    leaf.rotation.y = side * 0.48; // Angled welcomingly open for one-way exit
-    root.add(leaf);
+  for (const span of PARK_SECURITY_PERIMETER_SPANS) {
+    const totalLen = Math.hypot(span.x2 - span.x1, span.z2 - span.z1);
+    const subBays = Math.max(1, Math.ceil(totalLen / 12.0));
+    for (let b = 0; b < subBays; b++) {
+      const t0 = b / subBays;
+      const t1 = (b + 1) / subBays;
+      buildFortifiedPerimeterBay(
+        span.x1 + (span.x2 - span.x1) * t0,
+        span.z1 + (span.z2 - span.z1) * t0,
+        span.x1 + (span.x2 - span.x1) * t1,
+        span.z1 + (span.z2 - span.z1) * t1,
+        span.outwardSign
+      );
+    }
   }
 
-  // 2D. Parkway Vehicle Entrance Security Gatehouse & Animated Boom Barriers (x = 0, z = 82.8)
+  // Commit batched 360° perimeter InstancedMeshes (5 draw calls total for the entire ~500m fortified wall!)
+  const applyInst = (geo: THREE.BufferGeometry, mat: THREE.Material, matsList: THREE.Matrix4[]) => {
+    if (matsList.length === 0) {
+      geo.dispose();
+      return;
+    }
+    const inst = new THREE.InstancedMesh(geo, mat, matsList.length);
+    for (let i = 0; i < matsList.length; i++) inst.setMatrixAt(i, matsList[i]);
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    root.add(inst);
+  };
+  applyInst(new THREE.BoxGeometry(0.055, 2.18, 0.055), ironMat, picketMatrices);
+  applyInst(new THREE.ConeGeometry(0.052, 0.2, 4), goldMat, spearMatrices);
+  applyInst(new THREE.BoxGeometry(0.72, 4.44, 0.72), stoneMat, pierMatrices);
+  applyInst(new THREE.BoxGeometry(0.88, 0.18, 0.88), goldMat, capMatrices);
+  applyInst(new THREE.BoxGeometry(0.07, 0.68, 0.07), steelMat, overhangBracketMatrices);
+
+  if (wireStrandsVerts.length > 0) {
+    const wireGeo = new THREE.BufferGeometry();
+    wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireStrandsVerts, 3));
+    root.add(
+      new THREE.LineSegments(
+        wireGeo,
+        new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.78 })
+      )
+    );
+  }
+
+  // 9 Perimeter CCTV Surveillance & Floodlight Security Towers at outer corners & entrance flanks
+  const cctvTowerCoords: [number, number, number][] = [
+    [-65.0, 51.5, Math.PI * 0.25],
+    [66.0, 51.5, -Math.PI * 0.25],
+    [-65.0, -48.0, Math.PI * 0.75],
+    [66.0, -48.0, -Math.PI * 0.75],
+    [0.0, -48.0, Math.PI],
+    [-65.0, 2.0, Math.PI * 0.5],
+    [66.0, 2.0, -Math.PI * 0.5],
+    [-18.2, 51.5, 0.25],
+    [18.2, 51.5, -0.25],
+  ];
+  for (const [tx, tz, tYaw] of cctvTowerCoords) {
+    const ty = groundY(tx, tz);
+    const tower = new THREE.Group();
+    tower.position.set(tx, ty, tz);
+    tower.rotation.y = tYaw;
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 5.4, 8), ironMat);
+    mast.position.y = 2.7;
+    tower.add(mast);
+    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.14), steelMat);
+    crossBar.position.y = 5.3;
+    tower.add(crossBar);
+    // Twin security floodlight heads
+    for (const fx of [-0.42, 0.42]) {
+      const fHead = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.16, 0.22),
+        new THREE.MeshBasicMaterial({ color: 0xffe8b5 })
+      );
+      fHead.position.set(fx, 5.2, 0.08);
+      fHead.rotation.x = 0.35;
+      tower.add(fHead);
+    }
+    // High-definition pan-tilt CCTV camera dome + active red recording LED
+    const camBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.34), cctvBodyMat);
+    camBox.position.set(0, 5.5, 0.14);
+    camBox.rotation.x = 0.24;
+    tower.add(camBox);
+    const recDot = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), cctvRedMat);
+    recDot.position.set(0, 5.54, 0.32);
+    tower.add(recDot);
+
+    glow(tower, 0, 5.2, 0.15, 4.4, gGold, true);
+    root.add(tower);
+  }
+
+  // 2C. South Exit Gate High-Security One-Way Exit (x = -22, z = 42)
+  //     Full-height anti-reentry steel cages + red alarm warning header + guarded exit chute
+  buildSentryBooth(-27.2, 43.2, 0.35, 'EXIT SECURITY');
+
+  const exitGateLeaves = new THREE.Group();
+  exitGateLeaves.position.set(-22, 0, 42);
+  exitGateLeaves.rotation.y = 0.185;
+  // Twin full-height steel one-way anti-reentry comb cages flanking a single 1.45m guard-monitored exit chute
+  for (const side of [-1, 1]) {
+    const cageX = side * 1.38;
+    const cageBase = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.96), steelMat);
+    cageBase.position.set(cageX, 0.07, 0);
+    exitGateLeaves.add(cageBase);
+    const cageTop = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 0.96), ironMat);
+    cageTop.position.set(cageX, 2.38, 0);
+    exitGateLeaves.add(cageTop);
+    for (let bi = 0; bi < 6; bi++) {
+      const bx = cageX - 0.48 + bi * 0.19;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 2.25, 6), steelMat);
+      bar.position.set(bx, 1.24, 0);
+      exitGateLeaves.add(bar);
+    }
+    // One-way angled rotor comb vanes inside cage (visual anti-tailgate mechanism)
+    for (const vz of [-0.26, 0.26]) {
+      const vane = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 0.06), goldMat);
+      vane.position.set(cageX, 1.15, vz);
+      exitGateLeaves.add(vane);
+    }
+    const worldCos = Math.cos(0.185);
+    const worldSin = Math.sin(0.185);
+    collisionWorld.addOrientedBox(
+      -22 + cageX * worldCos,
+      1.25,
+      42 - cageX * worldSin,
+      1.2,
+      2.5,
+      0.98,
+      0.185,
+      true
+    );
+  }
+  // Bright red illuminated "EXIT ONLY · NO RE-ENTRY · ALARM ACTIVE" warning header + CCTV camera
+  const exitWarnTex = makeOfficialSignTexture(
+    'EXIT ONLY · NO RE-ENTRY',
+    'ONE-WAY SECURITY GATE · ALARM WILL SOUND',
+    '#6e0f1a',
+    '#34050a',
+    '#ffe082',
+    maxAniso,
+    3.8 / 0.52
+  );
+  const exitWarnMat = new THREE.MeshStandardMaterial({
+    map: exitWarnTex,
+    emissive: 0xffffff,
+    emissiveMap: exitWarnTex,
+    emissiveIntensity: 0.72,
+    roughness: 0.38,
+  });
+  const exitSignBacking = new THREE.Mesh(new THREE.BoxGeometry(3.92, 0.58, 0.16), ironMat);
+  exitSignBacking.position.set(0, 3.12, 0);
+  exitGateLeaves.add(exitSignBacking);
+  for (const sz of [0.09, -0.09]) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.52), exitWarnMat);
+    face.position.set(0, 3.12, sz);
+    if (sz < 0) face.rotation.y = Math.PI;
+    exitGateLeaves.add(face);
+  }
+  const exitCam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.26), cctvBodyMat);
+  exitCam.position.set(0, 2.74, 0.22);
+  exitCam.rotation.x = 0.35;
+  exitGateLeaves.add(exitCam);
+  root.add(exitGateLeaves);
+
+  // 2D. Parkway Vehicle Entrance Security Gatehouse, Anti-Ram Bollards & Animated Boom Barriers (x = 0, z = 82.8)
   const vehGate = new THREE.Group();
   vehGate.position.set(0, 0, 82.8);
 
@@ -1628,6 +2278,15 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   tollCap.position.set(0, 2.52, 0);
   vehGate.add(tollCap);
 
+  // Structural corner steel posts connecting toll booth roof up into the cantilevered Parkway canopy
+  for (const cx of [-0.86, 0.86]) {
+    for (const cz of [-1.42, 1.42]) {
+      const upPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.56, 0.14), ironMat);
+      upPost.position.set(cx, 3.4, cz);
+      vehGate.add(upPost);
+    }
+  }
+
   // Wide cantilevered Vehicle Gate Canopy (Clean flat level canopy & gold trim spanning both Parkway lanes)
   const tollCanopy = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.55, 3.6), maroonMat);
   tollCanopy.position.set(0, 4.45, 0);
@@ -1650,24 +2309,82 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   }
   collisionWorld.addBox(0, 1.4, 82.8, 2.1, 2.8, 3.35, true);
 
-  const tollSignTex = makeOfficialSignTexture(
+  // Heavy Anti-Ram Hydraulic Steel Bollards protecting toll island noses & canopy columns
+  const antiRamCoords: [number, number][] = [
+    [-0.55, 2.15],
+    [0.55, 2.15],
+    [-0.55, -2.15],
+    [0.55, -2.15],
+    [-6.05, 1.65],
+    [6.05, 1.65],
+  ];
+  for (const [bx, bz] of antiRamCoords) {
+    const bolBody = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.96, 10), yellowStripeMat);
+    bolBody.position.set(bx, 0.48, bz);
+    vehGate.add(bolBody);
+    const bolBand = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.16, 10), safetyRedMat);
+    bolBand.position.set(bx, 0.78, bz);
+    vehGate.add(bolBand);
+    const bolCap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), ironMat);
+    bolCap.position.set(bx, 0.96, bz);
+    vehGate.add(bolCap);
+    collisionWorld.addCylinder(bx, 82.8 + bz, 0.2, 0, 1.05, true);
+  }
+
+  // Overhead LPR (License-Plate Recognition) Cameras & Red/Green Lane Inspection Signal Heads
+  for (const lx of [-3.6, 3.6]) {
+    const sigBox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.62, 0.22), ironMat);
+    sigBox.position.set(lx, 3.82, 1.72);
+    vehGate.add(sigBox);
+    const redLens = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), cctvRedMat);
+    redLens.position.set(lx, 3.96, 1.83);
+    vehGate.add(redLens);
+    const grnLens = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), detectorGreenMat);
+    grnLens.position.set(lx, 3.68, 1.83);
+    vehGate.add(grnLens);
+    const lprCam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.3), cctvBodyMat);
+    lprCam.position.set(lx + (lx < 0 ? 0.55 : -0.55), 3.92, 1.62);
+    lprCam.rotation.x = 0.42;
+    vehGate.add(lprCam);
+  }
+
+  const tollSignW = 6.2;
+  const tollSignH = 0.56;
+  const tollFrontTex = makeOfficialSignTexture(
     'TANDANG MYTHOS PARKWAY',
-    'VEHICLE SECURITY CHECK  ·  LOT A ←   |   → LOT B',
+    'STOP FOR SECURITY CHECK  ·  LOT A ←  |  → LOT B',
     '#142544',
     '#0a1428',
     '#ffd778',
-    maxAniso
+    maxAniso,
+    tollSignW / tollSignH
   );
-  const tollSignMat = new THREE.MeshStandardMaterial({
-    map: tollSignTex,
-    emissive: 0xffffff,
-    emissiveMap: tollSignTex,
-    emissiveIntensity: 0.72,
-    roughness: 0.35,
-  });
-  for (const sz of [1.84, -1.84]) {
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 0.86), tollSignMat);
-    sign.position.set(0, 4.48, sz);
+  const tollBackTex = makeOfficialSignTexture(
+    'TANDANG MYTHOS PARKWAY',
+    'THANK YOU FOR VISITING  ·  EXIT TO SLEX',
+    '#142544',
+    '#0a1428',
+    '#ffd778',
+    maxAniso,
+    tollSignW / tollSignH
+  );
+  for (const sz of [1.89, -1.89]) {
+    const faceTex = sz > 0 ? tollFrontTex : tollBackTex;
+    const tollSignMat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      emissive: 0xffffff,
+      emissiveMap: faceTex,
+      emissiveIntensity: 0.68,
+      roughness: 0.42,
+    });
+    const backStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(tollSignW + 0.14, tollSignH + 0.06, 0.06),
+      ironMat
+    );
+    backStrip.position.set(0, 4.5, sz > 0 ? 1.855 : -1.855);
+    vehGate.add(backStrip);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(tollSignW, tollSignH), tollSignMat);
+    sign.position.set(0, 4.5, sz);
     if (sz < 0) sign.rotation.y = Math.PI;
     vehGate.add(sign);
   }
@@ -1696,23 +2413,29 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     boomPivots.push(pivot);
   }
 
-  // Yellow-black safety speed humps across Parkway lanes
+  // Yellow-black safety speed humps + one-way security tire-warning strip across Parkway lanes
   const hump = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.14, 0.55), yellowStripeMat);
   hump.position.set(0, 0.18, 2.4);
   vehGate.add(hump);
+  const spikePlate = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.06, 0.36), safetyRedMat);
+  spikePlate.position.set(3.5, 0.16, -1.65);
+  vehGate.add(spikePlate);
   root.add(vehGate);
 
-  // 2E. Spawn 8 Uniformed Animated Security Guards at All 3 Checkpoints
+  // 2E. Spawn 10 Uniformed Animated Security Guards across ALL 4 Checkpoints
   const guardSpecs: { x: number; z: number; yaw: number; duty: GuardDuty }[] = [
-    // Main Pedestrian Security & Bag-Check Checkpoint (4 guards)
-    { x: -4.2, z: 66.2, yaw: 0.35, duty: 'wand' },
-    { x: -1.95, z: 66.3, yaw: 0.08, duty: 'wave' },
-    { x: 1.95, z: 66.3, yaw: -0.08, duty: 'wave' },
-    { x: 4.2, z: 66.2, yaw: -0.35, duty: 'wand' },
+    // Main Pedestrian Security & X-Ray Bag-Check Checkpoint (4 guards)
+    { x: -4.2, z: 66.5, yaw: 0.35, duty: 'wand' },
+    { x: -1.95, z: 66.4, yaw: 0.08, duty: 'wave' },
+    { x: 1.95, z: 66.4, yaw: -0.08, duty: 'wave' },
+    { x: 4.2, z: 66.5, yaw: -0.35, duty: 'wand' },
+    // Ticket Turnstile Inner Security Line (2 vigilant guards checking scanned passes)
+    { x: -3.75, z: 51.6, yaw: 0.35, duty: 'exit' },
+    { x: 3.75, z: 51.6, yaw: -0.35, duty: 'exit' },
     // Parkway Vehicle Security Gate (2 traffic/security guards with glowing orange batons)
     { x: -5.4, z: 81.2, yaw: 0.45, duty: 'traffic' },
     { x: 5.4, z: 81.2, yaw: -0.45, duty: 'traffic' },
-    // South Exit Gate Security Post (2 attentive guards)
+    // South Exit Gate One-Way Security Post (2 attentive guards)
     { x: -23.7, z: 43.3, yaw: 1.1, duty: 'exit' },
     { x: -19.8, z: 43.2, yaw: -1.0, duty: 'exit' },
   ];
@@ -1817,21 +2540,38 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     a.position.set(x, 0, z);
     a.rotation.y = Math.PI / 2;
     for (const sx of [-4.1, 4.1]) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 4.2, 8), ironMat);
-      p.position.set(sx, 2.1, 0);
+      // Posts terminate cleanly into the bottom edge of the 1.05m signboard (y = 3.625) so iron poles never poke through the sign faces
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 3.66, 8), ironMat);
+      p.position.set(sx, 1.83, 0);
       a.add(p);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 8), goldMat);
+      collar.position.set(sx, 3.6, 0);
+      a.add(collar);
     }
-    const sTex = makeOfficialSignTexture(title, sub, '#12365c', '#0b203a', '#ffd46b', maxAniso);
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(8.8, 1.05, 0.24),
-      new THREE.MeshStandardMaterial({
-        map: sTex,
-        emissive: 0xffffff,
-        emissiveMap: sTex,
-        emissiveIntensity: 0.68,
-        roughness: 0.35,
-      })
+    const sTex = makeOfficialSignTexture(
+      title,
+      sub,
+      '#12365c',
+      '#0b203a',
+      '#ffd46b',
+      maxAniso,
+      8.8 / 1.05
     );
+    const sFaceMat = new THREE.MeshStandardMaterial({
+      map: sTex,
+      emissive: 0xffffff,
+      emissiveMap: sTex,
+      emissiveIntensity: 0.66,
+      roughness: 0.42,
+    });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.05, 0.24), [
+      ironMat,
+      ironMat,
+      ironMat,
+      ironMat,
+      sFaceMat,
+      sFaceMat,
+    ]);
     board.position.y = 4.15;
     a.add(board);
     glow(a, 0, 4.15, 0.4, 4.2, gCyan, true);
@@ -1853,6 +2593,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
         post.position.set(sx, 1.48, sz);
         post.castShadow = true;
         sh.add(post);
+        collisionWorld.addCylinder(x + sx, z + sz, 0.24, 0, 2.85, true);
       }
       // Roof purlin truss beam
       const beam = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, d * 0.92), ironMat);
@@ -1874,25 +2615,39 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     fascia.position.set(0, 2.78, d * 0.5 + 0.14);
     sh.add(fascia);
 
-    const sTex = makeOfficialSignTexture(label, 'COVERED BAY', '#1d324d', '#0f1c2e', '#f5d276', maxAniso);
+    // Mounted cleanly below the gold fascia lip (y = 2.72) with aspect-matched signage & zero clipping
+    const signW = Math.min(4.8, w * 0.54);
+    const signH = 0.48;
+    const sBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.14, signH + 0.06, 0.08), timberMat);
+    sBack.position.set(0, 2.45, d * 0.5 + 0.16);
+    sh.add(sBack);
+    const sTex = makeOfficialSignTexture(
+      label,
+      'COVERED BAY',
+      '#1d324d',
+      '#0f1c2e',
+      '#f5d276',
+      maxAniso,
+      signW / signH
+    );
     const s = new THREE.Mesh(
-      new THREE.PlaneGeometry(Math.min(6.4, w * 0.72), 0.55),
+      new THREE.PlaneGeometry(signW, signH),
       new THREE.MeshStandardMaterial({
         map: sTex,
         emissive: 0xffffff,
         emissiveMap: sTex,
-        emissiveIntensity: 0.6,
-        roughness: 0.4,
+        emissiveIntensity: 0.64,
+        roughness: 0.42,
       })
     );
-    s.position.set(0, 2.95, d * 0.5 + 0.28);
+    s.position.set(0, 2.45, d * 0.5 + 0.215);
     sh.add(s);
     glow(sh, 0, 2.55, 0, 3.6, gGold, true);
     root.add(sh);
   };
 
   buildParkingShelter(21.5, 58.6, 11.5, 3.8, 'MOTORCYCLE PARKING');
-  buildParkingShelter(53.0, 57.6, 13.5, 4.0, 'TOUR BUS & SHUTTLE BAY');
+  buildParkingShelter(53.0, 56.6, 13.5, 3.2, 'TOUR BUS & SHUTTLE BAY');
 
   // 3C. Landscaped Concrete Shade-Tree Islands Inside Both Parking Lots (clear of aisles, walkways & tour buses)
   const islandTrees: { x: number; z: number; s: number }[] = [
@@ -1950,10 +2705,10 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const lotSprigMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: lotFoliageTex.leafSprigMap,
-    alphaTest: 0.42,
+    alphaTest: 0.36,
     side: THREE.DoubleSide,
     vertexColors: true,
-    roughness: 0.74,
+    roughness: 0.76,
   });
   applyTreeWindShader(lotSprigMat, windUniforms, {
     baseY: 0,
@@ -1992,14 +2747,14 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   lotSprigInst.computeBoundingSphere();
   root.add(lotTrunkInst, lotCanInst, lotSprigInst);
 
-  // 3D. Twin-Head Parking Lot Floodlight Poles & Warm Night Pools
+  // 3D. Twin-Head Parking Lot Floodlight Poles & Warm Night Pools (mirror-symmetric across Parkway & clear of shelters/trees)
   const lotLampCoords: [number, number][] = [
-    [-45.0, 62.6],
-    [-25.5, 62.6],
+    [-44.0, 62.6],
+    [44.0, 62.6],
+    [-25.6, 62.6],
     [25.6, 62.6],
-    [42.8, 62.6],
-    [-46.0, 56.2],
-    [46.0, 56.2],
+    [-44.0, 56.2],
+    [44.0, 56.2],
   ];
   const lotPoolTex = makeLightPoolTex(maxAniso);
   const lotPoolMat = new THREE.MeshBasicMaterial({
@@ -2020,6 +2775,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.17, 7.6, 7), ironMat);
     mast.position.set(lx, 3.8, lz);
     root.add(mast);
+    collisionWorld.addCylinder(lx, lz, 0.28, 0, 7.6, true);
     const bar = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.24), steelMat);
     bar.position.set(lx, 7.6, lz);
     root.add(bar);
@@ -2162,11 +2918,11 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     });
   }
 
-  // 4 Full-Size Provincial Tour Buses parked diagonally in the East Tour Bus Bay (x = 46..60, z = 63.6)
+  // 4 Full-Size Provincial Tour Buses parked diagonally in the East Tour Bus Bay (cleanly south of shelter apron!)
   for (let b = 0; b < 4; b++) {
     parkedList.push({
       x: 46.8 + b * 4.4,
-      z: 63.8,
+      z: 65.4,
       yaw: -0.22,
       kind: 'bus',
       color: busPalette[b % busPalette.length],
@@ -2281,7 +3037,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   return {
     markDynamic: () => {
       securityGuards.forEach((sg) => markDynamicSubtree(sg.group));
-      boomPivots.forEach((bp) => markDynamicSubtree(bp));
+      boomPivots.forEach((bp) => markLocalBatchRoot(bp));
       detectorLeds.forEach((l) => markDynamicSubtree(l));
       crosswalkBeaconGlows.forEach((g) => markDynamicSubtree(g));
       if (patrolRedGlow) markDynamicSubtree(patrolRedGlow);

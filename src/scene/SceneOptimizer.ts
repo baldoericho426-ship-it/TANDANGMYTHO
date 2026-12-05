@@ -8,12 +8,25 @@ import {
 
 /**
  * Recursively marks an Object3D and its descendants as dynamic/unbatchable
- * so the static scene batcher leaves animated, shader-driven, or Eco-toggled
- * nodes completely untouched.
+ * so the world-space static scene batcher leaves animated, shader-driven, or
+ * Eco-toggled nodes completely untouched.
  */
 export function markDynamicSubtree(obj: THREE.Object3D | null | undefined) {
   if (!obj) return;
   obj.userData.noBatch = true;
+}
+
+/**
+ * Marks an animated rigid container (e.g. a coaster car, carousel turntable,
+ * carousel creature, river raft, drop-tower gondola, swinging hammock, or
+ * rotating gear) so the world-space static pass skips it, while Pass 3 merges
+ * all static child meshes inside it into local-space batches attached directly
+ * to `obj` (stopping cleanly at any nested `noBatch` animated sub-pivots!).
+ */
+export function markLocalBatchRoot(obj: THREE.Object3D | null | undefined) {
+  if (!obj) return;
+  obj.userData.noBatch = true;
+  obj.userData.localBatchRoot = true;
 }
 
 /**
@@ -46,24 +59,31 @@ function hasEcoDetailAncestor(obj: THREE.Object3D): boolean {
 
 function isBatchableMaterial(mat: THREE.Material | THREE.Material[]): mat is THREE.Material {
   if (Array.isArray(mat)) return false;
-  // Transparent meshes need per-object back-to-front depth sorting
-  if (mat.transparent) return false;
   // Custom shader materials or onBeforeCompile hooks (water, sky, GPU wind) rely on local coordinates
   if ((mat as THREE.ShaderMaterial).isShaderMaterial) return false;
   if (mat.onBeforeCompile && mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
     return false;
   }
+  if (mat.transparent) {
+    // Allow static depthWrite:false architectural glass panes (standard/physical without transmission)
+    // to merge per exact material while leaving sorting-sensitive alpha meshes untouched.
+    if (mat.depthWrite) return false;
+    if (!(mat instanceof THREE.MeshStandardMaterial)) return false;
+    if (mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0) return false;
+    if (mat.userData?.noBatch) return false;
+    return true;
+  }
   return true;
 }
 
 /**
- * Generates a canonical signature for plain untextured static materials so
- * identical MeshStandardMaterial / MeshBasicMaterial clones created across builders
- * share one material instance and merge into dramatically fewer draw calls.
+ * Generates a canonical signature for static materials so identical clones
+ * created across builders share one material instance and merge into fewer draw calls.
  */
 function getDedupeMaterialKey(mat: THREE.Material): string | null {
   if (mat.userData?.noDedupe) return null;
   if (!isBatchableMaterial(mat)) return null;
+  if (mat.transparent) return null;
 
   if (mat instanceof THREE.MeshStandardMaterial && !(mat instanceof THREE.MeshPhysicalMaterial)) {
     if (mat.alphaMap || mat.envMap || mat.wireframe || mat.aoMap || mat.metalnessMap) {
@@ -135,14 +155,117 @@ function getDedupeMaterialKey(mat: THREE.Material): string | null {
   return null;
 }
 
+interface VertexColorSlot {
+  key: string;
+  material: THREE.Material;
+  bakeColor: THREE.Color;
+}
+
 /**
- * Prepares a normalized non-indexed BufferGeometry clone baked into world space,
- * safely handling negative-determinant mirrored transforms and missing UVs/normals.
+ * Checks if a plain untextured static material can have its flat `color` baked
+ * directly into vertex colors, collapsing dozens of differently colored
+ * MeshStandardMaterial / MeshBasicMaterial draw calls into 1 shared PBR shader call
+ * with identical linear RGB output.
+ */
+function resolveVertexColorSlot(
+  mesh: THREE.Mesh,
+  vcPalette: Map<string, THREE.Material>
+): VertexColorSlot | null {
+  const mat = mesh.material;
+  if (Array.isArray(mat) || mat.userData?.noDedupe || mat.transparent) return null;
+  if (!isBatchableMaterial(mat)) return null;
+  // Skip geometries that already carry custom vertex colors to avoid altering gradients
+  if (mesh.geometry.attributes.color) return null;
+
+  if (mat instanceof THREE.MeshStandardMaterial && !(mat instanceof THREE.MeshPhysicalMaterial)) {
+    if (
+      mat.normalMap ||
+      mat.roughnessMap ||
+      mat.emissiveMap ||
+      mat.alphaMap ||
+      mat.envMap ||
+      mat.aoMap ||
+      mat.metalnessMap ||
+      mat.wireframe ||
+      mat.vertexColors ||
+      mat.polygonOffset ||
+      mat.alphaTest > 0
+    ) {
+      return null;
+    }
+    // Keep glowing/emissive materials in their own exact buckets so emissive hues stay exact
+    const hasEmissive =
+      mat.emissiveIntensity > 0.001 &&
+      (mat.emissive.r > 0.001 || mat.emissive.g > 0.001 || mat.emissive.b > 0.001);
+    if (hasEmissive) return null;
+
+    // Quantize roughness/metalness cleanly (0.125 steps) to maximize merging while preserving PBR contrast
+    const qRough = Math.round(THREE.MathUtils.clamp(mat.roughness, 0, 1) * 8) / 8;
+    const qMetal = Math.round(THREE.MathUtils.clamp(mat.metalness, 0, 1) * 8) / 8;
+    const qEnv = Math.round(mat.envMapIntensity * 4) / 4;
+    const qBump = mat.bumpMap ? Math.round(mat.bumpScale * 50) / 50 : 0;
+    const mapId = mat.map?.uuid ?? '';
+    const bumpId = mat.bumpMap?.uuid ?? '';
+    const key = `vc-std|${qRough.toFixed(3)}|${qMetal.toFixed(3)}|${qEnv.toFixed(2)}|${qBump.toFixed(2)}|${mat.flatShading ? 1 : 0}|${mat.side}|${mat.fog ? 1 : 0}|${mapId}|${bumpId}`;
+    let shared = vcPalette.get(key);
+    if (!shared) {
+      shared = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: mat.map,
+        bumpMap: mat.bumpMap,
+        bumpScale: qBump,
+        roughness: qRough,
+        metalness: qMetal,
+        envMapIntensity: qEnv,
+        flatShading: mat.flatShading,
+        side: mat.side,
+        fog: mat.fog,
+        vertexColors: true,
+      });
+      vcPalette.set(key, shared);
+    }
+    return { key, material: shared, bakeColor: mat.color };
+  }
+
+  if (mat instanceof THREE.MeshBasicMaterial) {
+    if (
+      mat.map ||
+      mat.alphaMap ||
+      mat.envMap ||
+      mat.wireframe ||
+      mat.vertexColors ||
+      mat.polygonOffset ||
+      mat.alphaTest > 0
+    ) {
+      return null;
+    }
+    const key = `vc-basic|${mat.side}|${mat.fog ? 1 : 0}`;
+    let shared = vcPalette.get(key);
+    if (!shared) {
+      shared = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: mat.side,
+        fog: mat.fog,
+        vertexColors: true,
+      });
+      vcPalette.set(key, shared);
+    }
+    return { key, material: shared, bakeColor: mat.color };
+  }
+
+  return null;
+}
+
+/**
+ * Prepares a normalized non-indexed BufferGeometry clone baked by `transformMatrix`,
+ * safely handling negative-determinant mirrored transforms, optional baked vertex
+ * colors, and missing UVs/normals.
  */
 function prepareBakedGeometry(
   source: THREE.BufferGeometry,
-  worldMatrix: THREE.Matrix4,
-  keepColor: boolean
+  transformMatrix: THREE.Matrix4,
+  keepColor: boolean,
+  bakeColor?: THREE.Color | null
 ): THREE.BufferGeometry | null {
   if (!source.attributes.position) return null;
   const g = source.index ? source.toNonIndexed() : source.clone();
@@ -156,22 +279,38 @@ function prepareBakedGeometry(
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posCount * 2), 2));
   }
 
+  if (bakeColor) {
+    const colArr = new Float32Array(posCount * 3);
+    const r = bakeColor.r;
+    const gr = bakeColor.g;
+    const b = bakeColor.b;
+    for (let i = 0; i < posCount; i++) {
+      const o = i * 3;
+      colArr[o] = r;
+      colArr[o + 1] = gr;
+      colArr[o + 2] = b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  }
+
+  const retainColor = keepColor || Boolean(bakeColor);
+
   // Strip mismatched optional attributes so mergeGeometries always succeeds
   for (const attrName of Object.keys(g.attributes)) {
     if (
       attrName !== 'position' &&
       attrName !== 'normal' &&
       attrName !== 'uv' &&
-      !(keepColor && attrName === 'color')
+      !(retainColor && attrName === 'color')
     ) {
       g.deleteAttribute(attrName);
     }
   }
 
-  g.applyMatrix4(worldMatrix);
+  g.applyMatrix4(transformMatrix);
 
-  // If the world transform contains a negative reflection, flip triangle winding & normals
-  if (worldMatrix.determinant() < 0) {
+  // If the transform contains a negative reflection, flip triangle winding & normals
+  if (transformMatrix.determinant() < 0) {
     const attrs = Object.values(g.attributes);
     for (const attr of attrs) {
       const itemSize = attr.itemSize;
@@ -199,23 +338,58 @@ function prepareBakedGeometry(
   return g;
 }
 
+function getMeshWorldRadius(mesh: THREE.Mesh): number {
+  const geo = mesh.geometry;
+  if (!geo.boundingSphere) {
+    geo.computeBoundingSphere();
+  }
+  const bs = geo.boundingSphere;
+  if (!bs) return 1.0;
+  const e = mesh.matrixWorld.elements;
+  const sx = Math.hypot(e[0], e[1], e[2]);
+  const sy = Math.hypot(e[4], e[5], e[6]);
+  const sz = Math.hypot(e[8], e[9], e[10]);
+  return bs.radius * Math.max(sx, sy, sz);
+}
+
+interface BatchEntry {
+  mesh: THREE.Mesh;
+  bakeColor: THREE.Color | null;
+}
+
+interface MeshBatchBucket {
+  material: THREE.Material;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  renderOrder: number;
+  hasColor: boolean;
+  isEcoDetail: boolean;
+  entries: BatchEntry[];
+}
+
 export interface BatchStats {
   mergedSourceMeshes: number;
   createdBatches: number;
+  mergedDynamicMeshes: number;
+  createdDynamicBatches: number;
   frozenStaticNodes: number;
   dedupedMaterials: number;
   detailBatchRoot: THREE.Group;
 }
 
 /**
- * Deduplicates identical static untextured materials, merges static non-animated
- * THREE.Mesh objects sharing identical Material & shadow settings into quadrant-culled
- * world-space batched BufferGeometries, then freezes static matrices.
+ * Deduplicates identical static materials, consolidates untextured colored static
+ * meshes via linear vertex-color baking, merges static meshes & glass panes into
+ * spatially-culled world-space batches, collapses static additive glow sprites
+ * into GPU billboard clouds, merges rigid animated dynamic groups in local space,
+ * and freezes static transform matrices.
  */
 export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
   scene.updateMatrixWorld(true);
 
-  // Pass 0: Deduplicate identical static untextured materials to unlock maximum batching
+  const vcPalette = new Map<string, THREE.Material>();
+
+  // Pass 0: Deduplicate identical static materials to unlock maximum batching
   const canonicalMats = new Map<string, THREE.Material>();
   let dedupedMaterials = 0;
   scene.traverse((obj) => {
@@ -247,19 +421,8 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     }
   });
 
-  // Collect eligible static meshes grouped by (material + shadow + vertexColor + renderOrder + ecoDetail)
-  const buckets = new Map<
-    string,
-    {
-      material: THREE.Material;
-      castShadow: boolean;
-      receiveShadow: boolean;
-      renderOrder: number;
-      hasColor: boolean;
-      isEcoDetail: boolean;
-      meshes: THREE.Mesh[];
-    }
-  >();
+  // Pass 1: Collect eligible static meshes grouped by (material + shadow + vertexColor + renderOrder + ecoDetail)
+  const buckets = new Map<string, MeshBatchBucket>();
 
   scene.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -274,24 +437,31 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     if (!isBatchableMaterial(mesh.material)) return;
 
     const isEcoDetail = hasEcoDetailAncestor(mesh);
-    // Keep shadows focused on hero structures, rides, towers, and trees — skip tiny ornamental detail props
-    const effectiveCastShadow = isEcoDetail ? false : mesh.castShadow;
-    const hasColor = Boolean(mesh.geometry.attributes.color);
-    const key = `${mesh.material.uuid}|${effectiveCastShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}|${isEcoDetail ? 1 : 0}`;
+    // Keep shadows focused on hero structures, rides, towers, and trees — skip tiny ornamental props (< 0.45m)
+    const effectiveCastShadow =
+      isEcoDetail || !mesh.castShadow ? false : getMeshWorldRadius(mesh) >= 0.45;
+    if (!effectiveCastShadow && mesh.castShadow) {
+      mesh.castShadow = false;
+    }
+
+    const vcSlot = resolveVertexColorSlot(mesh, vcPalette);
+    const targetMat = vcSlot ? vcSlot.material : mesh.material;
+    const hasColor = Boolean(vcSlot || mesh.geometry.attributes.color);
+    const key = `${targetMat.uuid}|${effectiveCastShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}|${isEcoDetail ? 1 : 0}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
-        material: mesh.material,
+        material: targetMat,
         castShadow: effectiveCastShadow,
         receiveShadow: mesh.receiveShadow,
         renderOrder: mesh.renderOrder,
         hasColor,
         isEcoDetail,
-        meshes: [],
+        entries: [],
       };
       buckets.set(key, bucket);
     }
-    bucket.meshes.push(mesh);
+    bucket.entries.push({ mesh, bakeColor: vcSlot ? vcSlot.bakeColor : null });
   });
 
   const batchRoot = new THREE.Group();
@@ -309,33 +479,54 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
   const tmpPos = new THREE.Vector3();
 
   for (const bucket of buckets.values()) {
-    if (bucket.meshes.length < 2) continue;
+    if (bucket.entries.length < 2) continue;
 
-    // For larger material groups, split into 4 park quadrants (NW/NE/SW/SE) so frustum culling stays tight
-    const subGroups: THREE.Mesh[][] =
-      bucket.meshes.length >= 16 ? [[], [], [], []] : [bucket.meshes];
+    // Only split wide-spread buckets (>= 44 meshes spanning > 56m) into 4 park quadrants so
+    // local buildings and landmarks stay in 1 single draw call instead of fracturing across axes.
+    let shouldSplit = false;
+    if (bucket.entries.length >= 44) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < bucket.entries.length; i++) {
+        tmpPos.setFromMatrixPosition(bucket.entries[i].mesh.matrixWorld);
+        if (tmpPos.x < minX) minX = tmpPos.x;
+        if (tmpPos.x > maxX) maxX = tmpPos.x;
+        if (tmpPos.z < minZ) minZ = tmpPos.z;
+        if (tmpPos.z > maxZ) maxZ = tmpPos.z;
+      }
+      shouldSplit = Math.max(maxX - minX, maxZ - minZ) > 56;
+    }
 
-    if (subGroups.length === 4) {
-      for (const m of bucket.meshes) {
-        tmpPos.setFromMatrixPosition(m.matrixWorld);
+    const subGroups: BatchEntry[][] = shouldSplit ? [[], [], [], []] : [bucket.entries];
+
+    if (shouldSplit) {
+      for (const entry of bucket.entries) {
+        tmpPos.setFromMatrixPosition(entry.mesh.matrixWorld);
         const q = (tmpPos.x >= 0 ? 1 : 0) + (tmpPos.z >= 0 ? 2 : 0);
-        subGroups[q].push(m);
+        subGroups[q].push(entry);
       }
     }
 
     const targetRoot = bucket.isEcoDetail ? detailBatchRoot : batchRoot;
 
-    for (const groupMeshes of subGroups) {
-      if (groupMeshes.length < 2) continue;
+    for (const groupEntries of subGroups) {
+      if (groupEntries.length < 2) continue;
 
       const bakedGeos: THREE.BufferGeometry[] = [];
       const acceptedMeshes: THREE.Mesh[] = [];
 
-      for (const m of groupMeshes) {
-        const baked = prepareBakedGeometry(m.geometry, m.matrixWorld, bucket.hasColor);
+      for (const entry of groupEntries) {
+        const baked = prepareBakedGeometry(
+          entry.mesh.geometry,
+          entry.mesh.matrixWorld,
+          bucket.hasColor,
+          entry.bakeColor
+        );
         if (baked) {
           bakedGeos.push(baked);
-          acceptedMeshes.push(m);
+          acceptedMeshes.push(entry.mesh);
         }
       }
 
@@ -382,20 +573,6 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
   }
   scene.add(detailBatchRoot);
 
-  // Freeze transform matrices on all remaining static non-animated scene nodes
-  let frozenStaticNodes = 0;
-  scene.updateMatrixWorld(true);
-  scene.traverse((obj) => {
-    if (obj === scene) return;
-    if ((obj as THREE.Camera).isCamera) return;
-    if (hasDynamicAncestor(obj)) return;
-    if (obj.matrixAutoUpdate) {
-      obj.updateMatrix();
-      obj.matrixAutoUpdate = false;
-      frozenStaticNodes++;
-    }
-  });
-
   // Pass 2: Collapse all static additive THREE.Sprite glow halos (including Eco optGlows!) into 1 GPU-billboard draw call per texture+tier
   const spriteBuckets = new Map<
     string,
@@ -438,7 +615,170 @@ export function optimizeStaticScene(scene: THREE.Scene): BatchStats {
     mergedSourceMeshes += bucket.sprites.length;
   }
 
-  return { mergedSourceMeshes, createdBatches, frozenStaticNodes, dedupedMaterials, detailBatchRoot };
+  // Pass 3: Hierarchical Local-Space Rigid Batching for animated rides, carousel creatures, gears & swaying props
+  const localRoots: THREE.Object3D[] = [];
+  scene.traverse((obj) => {
+    if (obj.userData?.localBatchRoot) {
+      localRoots.push(obj);
+    }
+  });
+
+  let mergedDynamicMeshes = 0;
+  let createdDynamicBatches = 0;
+  const invRootMat = new THREE.Matrix4();
+  const localRelMat = new THREE.Matrix4();
+
+  for (let rIdx = 0; rIdx < localRoots.length; rIdx++) {
+    const rootObj = localRoots[rIdx];
+    rootObj.updateMatrixWorld(true);
+    invRootMat.copy(rootObj.matrixWorld).invert();
+
+    const localBuckets = new Map<string, MeshBatchBucket>();
+
+    const collectRigid = (node: THREE.Object3D) => {
+      for (let ci = 0; ci < node.children.length; ci++) {
+        const child = node.children[ci];
+        // Stop cleanly at any nested independently-animated pivot or child localBatchRoot!
+        if (child.userData?.noBatch) continue;
+
+        const mesh = child as THREE.Mesh;
+        if (
+          mesh.isMesh &&
+          !(mesh as THREE.InstancedMesh).isInstancedMesh &&
+          !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+          mesh.visible &&
+          mesh.geometry &&
+          (!mesh.geometry.morphAttributes || Object.keys(mesh.geometry.morphAttributes).length === 0) &&
+          isBatchableMaterial(mesh.material)
+        ) {
+          // Dedupe exact untextured materials inside dynamic rigs too
+          const dKey = getDedupeMaterialKey(mesh.material);
+          if (dKey) {
+            const existing = canonicalMats.get(dKey);
+            if (existing) {
+              if (existing !== mesh.material) {
+                mesh.material = existing;
+                dedupedMaterials++;
+              }
+            } else {
+              canonicalMats.set(dKey, mesh.material);
+            }
+          }
+
+          const effectiveCastShadow = mesh.castShadow ? getMeshWorldRadius(mesh) >= 0.42 : false;
+          if (!effectiveCastShadow && mesh.castShadow) {
+            mesh.castShadow = false;
+          }
+
+          const vcSlot = resolveVertexColorSlot(mesh, vcPalette);
+          const targetMat = vcSlot ? vcSlot.material : mesh.material;
+          const hasColor = Boolean(vcSlot || mesh.geometry.attributes.color);
+          const bKey = `${targetMat.uuid}|${effectiveCastShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${hasColor ? 1 : 0}|${mesh.renderOrder}`;
+
+          let bucket = localBuckets.get(bKey);
+          if (!bucket) {
+            bucket = {
+              material: targetMat,
+              castShadow: effectiveCastShadow,
+              receiveShadow: mesh.receiveShadow,
+              renderOrder: mesh.renderOrder,
+              hasColor,
+              isEcoDetail: false,
+              entries: [],
+            };
+            localBuckets.set(bKey, bucket);
+          }
+          bucket.entries.push({ mesh, bakeColor: vcSlot ? vcSlot.bakeColor : null });
+        }
+
+        if (child.children.length > 0) {
+          collectRigid(child);
+        }
+      }
+    };
+
+    collectRigid(rootObj);
+
+    for (const bucket of localBuckets.values()) {
+      if (bucket.entries.length < 2) continue;
+
+      const bakedGeos: THREE.BufferGeometry[] = [];
+      const acceptedMeshes: THREE.Mesh[] = [];
+
+      for (const entry of bucket.entries) {
+        localRelMat.multiplyMatrices(invRootMat, entry.mesh.matrixWorld);
+        const baked = prepareBakedGeometry(
+          entry.mesh.geometry,
+          localRelMat,
+          bucket.hasColor,
+          entry.bakeColor
+        );
+        if (baked) {
+          bakedGeos.push(baked);
+          acceptedMeshes.push(entry.mesh);
+        }
+      }
+
+      if (bakedGeos.length < 2) {
+        bakedGeos.forEach((g) => g.dispose());
+        continue;
+      }
+
+      const merged = mergeGeometries(bakedGeos, false);
+      bakedGeos.forEach((g) => g.dispose());
+      if (!merged) continue;
+
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+
+      const batchedMesh = new THREE.Mesh(merged, bucket.material);
+      batchedMesh.castShadow = bucket.castShadow;
+      batchedMesh.receiveShadow = bucket.receiveShadow;
+      batchedMesh.renderOrder = bucket.renderOrder;
+      batchedMesh.frustumCulled = true;
+      batchedMesh.matrixAutoUpdate = false;
+      batchedMesh.updateMatrix();
+      rootObj.add(batchedMesh);
+
+      createdDynamicBatches++;
+      mergedDynamicMeshes += acceptedMeshes.length;
+
+      for (const orig of acceptedMeshes) {
+        if (orig.parent) {
+          orig.parent.remove(orig);
+        }
+        const rem = (geoRefCount.get(orig.geometry) || 1) - 1;
+        geoRefCount.set(orig.geometry, rem);
+        if (rem <= 0) {
+          orig.geometry.dispose();
+        }
+      }
+    }
+  }
+
+  // Freeze transform matrices on all remaining static non-animated scene nodes
+  let frozenStaticNodes = 0;
+  scene.updateMatrixWorld(true);
+  scene.traverse((obj) => {
+    if (obj === scene) return;
+    if ((obj as THREE.Camera).isCamera) return;
+    if (hasDynamicAncestor(obj)) return;
+    if (obj.matrixAutoUpdate) {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+      frozenStaticNodes++;
+    }
+  });
+
+  return {
+    mergedSourceMeshes,
+    createdBatches,
+    mergedDynamicMeshes,
+    createdDynamicBatches,
+    frozenStaticNodes,
+    dedupedMaterials,
+    detailBatchRoot,
+  };
 }
 
 /**

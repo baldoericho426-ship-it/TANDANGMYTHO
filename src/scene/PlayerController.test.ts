@@ -102,5 +102,13 @@ test('pitch clamp, compass headings, park zone labels, and nearby interactables 
 
   const nearTicket = findNearbyInteractable(0.5, 56.0);
   assert.ok(nearTicket && nearTicket.kind === 'ticket');
+
+  const nearScanGate = findNearbyInteractable(0.85, 53.6);
+  assert.ok(nearScanGate && nearScanGate.kind === 'scangate' && nearScanGate.laneIndex === 2);
+  assert.equal(
+    findNearbyInteractable(0.85, 53.6, 10.5, (laneIdx) => laneIdx === 2),
+    null
+  );
+
   assert.equal(findNearbyInteractable(80, 80), null);
 });

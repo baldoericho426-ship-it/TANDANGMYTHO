@@ -166,80 +166,100 @@ export function createTextures(maxAnisotropy = 4) {
         1,
         maxAnisotropy
       )),
-    sign: (txt: string, bg = '#6B1426', fg = '#FFD275', badge: 'cross' | 'wc' | null = null) =>
-      memo(`sign:${txt}:${bg}:${fg}:${badge ?? ''}`, () =>
+    sign: (
+      txt: string,
+      bg = '#6B1426',
+      fg = '#FFD275',
+      badge: 'cross' | 'wc' | null = null,
+      aspect = 4
+    ) => {
+      const clampedAspect = Math.max(2.5, Math.min(8.0, aspect));
+      const ch = 256;
+      const cw = Math.round(ch * clampedAspect);
+      return memo(`sign:${txt}:${bg}:${fg}:${badge ?? ''}:${cw}`, () =>
         mkTex(
-        1024,
-        256,
-        (ctx) => {
-          const g = ctx.createLinearGradient(0, 0, 0, 256);
-          g.addColorStop(0, bg);
-          g.addColorStop(1, '#1C060B');
-          ctx.fillStyle = bg;
-          ctx.fillRect(0, 0, 1024, 256);
-          ctx.fillStyle = g;
-          ctx.globalAlpha = 0.28;
-          ctx.fillRect(0, 0, 1024, 256);
-          ctx.globalAlpha = 1;
-          // Subtle horizontal carved wood/plaque grain
-          for (let y = 0; y < 256; y += 6) {
-            ctx.fillStyle = y % 12 === 0 ? 'rgba(255,230,170,0.035)' : 'rgba(0,0,0,0.05)';
-            ctx.fillRect(0, y, 1024, 2);
-          }
-          // Double antique-gold molded border + corner rivets
-          ctx.strokeStyle = '#D4AF37';
-          ctx.lineWidth = 12;
-          ctx.strokeRect(10, 10, 1004, 236);
-          ctx.strokeStyle = 'rgba(255,232,160,0.55)';
-          ctx.lineWidth = 3;
-          ctx.strokeRect(26, 26, 972, 204);
-          for (const [rx, ry] of [
-            [42, 42],
-            [982, 42],
-            [42, 214],
-            [982, 214],
-          ]) {
-            ctx.fillStyle = '#FFE08A';
-            ctx.beginPath();
-            ctx.arc(rx, ry, 7, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          if (badge === 'cross') {
-            ctx.fillStyle = '#FFF';
-            ctx.beginPath();
-            ctx.arc(136, 128, 66, 0, Math.PI * 2);
-            ctx.fill();
+          cw,
+          ch,
+          (ctx, w, h) => {
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, bg);
+            g.addColorStop(1, '#1C060B');
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = g;
+            ctx.globalAlpha = 0.28;
+            ctx.fillRect(0, 0, w, h);
+            ctx.globalAlpha = 1;
+            // Subtle horizontal carved wood/plaque grain
+            for (let y = 0; y < h; y += 6) {
+              ctx.fillStyle = y % 12 === 0 ? 'rgba(255,230,170,0.035)' : 'rgba(0,0,0,0.05)';
+              ctx.fillRect(0, y, w, 2);
+            }
+            // Double antique-gold molded border + corner rivets
             ctx.strokeStyle = '#D4AF37';
-            ctx.lineWidth = 5;
-            ctx.stroke();
-            ctx.fillStyle = '#E0283A';
-            ctx.fillRect(116, 84, 40, 88);
-            ctx.fillRect(92, 108, 88, 40);
-          } else if (badge === 'wc') {
-            ctx.fillStyle = '#1E5A88';
-            ctx.fillRect(68, 56, 136, 144);
-            ctx.strokeStyle = '#D4AF37';
-            ctx.lineWidth = 5;
-            ctx.strokeRect(68, 56, 136, 144);
-            ctx.fillStyle = '#FFF';
-            ctx.font = '700 60px sans-serif';
+            ctx.lineWidth = 12;
+            ctx.strokeRect(10, 10, w - 20, h - 20);
+            ctx.strokeStyle = 'rgba(255,232,160,0.55)';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(26, 26, w - 52, h - 52);
+            for (const [rx, ry] of [
+              [42, 42],
+              [w - 42, 42],
+              [42, h - 42],
+              [w - 42, h - 42],
+            ]) {
+              ctx.fillStyle = '#FFE08A';
+              ctx.beginPath();
+              ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            if (badge === 'cross') {
+              ctx.fillStyle = '#FFF';
+              ctx.beginPath();
+              ctx.arc(122, h * 0.5, 62, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#D4AF37';
+              ctx.lineWidth = 5;
+              ctx.stroke();
+              ctx.fillStyle = '#E0283A';
+              ctx.fillRect(104, h * 0.5 - 40, 36, 80);
+              ctx.fillRect(82, h * 0.5 - 18, 80, 36);
+            } else if (badge === 'wc') {
+              ctx.fillStyle = '#1E5A88';
+              ctx.fillRect(60, 56, 128, 144);
+              ctx.strokeStyle = '#D4AF37';
+              ctx.lineWidth = 5;
+              ctx.strokeRect(60, 56, 128, 144);
+              ctx.fillStyle = '#FFF';
+              ctx.font = '700 58px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('WC', 124, h * 0.5 + 3);
+            }
+            // Dynamically size title to fit cleanly inside safe margins without clipping or overlapping badge
+            const leftPad = badge ? 216 : 64;
+            const rightPad = 64;
+            const availW = Math.max(240, w - leftPad - rightPad);
+            let fontSize = 86;
+            while (fontSize > 42) {
+              ctx.font = `700 ${fontSize}px Georgia, serif`;
+              if (ctx.measureText(txt).width <= availW) break;
+              fontSize -= 4;
+            }
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('WC', 136, 132);
-          }
-          ctx.font = '700 60px Georgia, serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const tx = badge ? 584 : 512;
-          ctx.fillStyle = 'rgba(0,0,0,0.45)';
-          ctx.fillText(txt, tx + 3, 135);
-          ctx.fillStyle = fg;
-          ctx.fillText(txt, tx, 132);
-        },
-        1,
-        1,
-        maxAnisotropy
-      )),
+            const tx = leftPad + availW * 0.5;
+            ctx.fillStyle = 'rgba(0,0,0,0.52)';
+            ctx.fillText(txt, tx + 3, h * 0.5 + 4, availW);
+            ctx.fillStyle = fg;
+            ctx.fillText(txt, tx, h * 0.5 + 1, availW);
+          },
+          1,
+          1,
+          maxAnisotropy
+        )
+      );
+    },
     filigree: () =>
       memo('filigree', () =>
         mkTex(

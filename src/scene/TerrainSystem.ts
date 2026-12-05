@@ -162,7 +162,7 @@ export function computeTerrainHeight(
   diwataSample: DiwataCorridorSample | null
 ): number {
   let h = 0;
-  const d = Math.hypot(x / 64, (z - 2) / 56);
+  const d = Math.hypot(x / 70, (z - 2) / 58);
 
   // Smooth rolling Laguna hills outside the park footprint (Simplex fBM + ridged peaks)
   if (d > 0.92 && urbanFactor > 0.001) {
@@ -198,15 +198,15 @@ export function computeTerrainHeight(
     h = Math.min(h, -1.9 * Math.max(0, 1 - ld * ld * 0.72) + lakeBedNoise * Math.max(0, 1 - ld));
   }
 
-  // Sculpted Backdrop Hill behind Bakunawa (-32, -26) with natural Simplex rock relief
-  const bkd = Math.hypot((x + 32) / 18, (z + 26) / 15);
+  // Sculpted Backdrop Hill behind Bakunawa (-41.5, -24.5) with natural Simplex rock relief
+  const bkd = Math.hypot((x + 41.5) / 18, (z + 24.5) / 15);
   if (bkd < 1.25) {
     const crag = 1 + fbm2D(x * 0.075, z * 0.075, 3, 0.5, 2.0) * 0.24;
     h += Math.max(0, 1 - bkd * bkd * 0.7) * 2.55 * crag * urbanFactor;
   }
 
-  // Sculpted Mystic Canyon Hills behind Diwata Rapids (36, -32)
-  const canyonD = Math.hypot((x - 36) / 17, (z + 32) / 15);
+  // Sculpted Mystic Canyon Hills behind Diwata Rapids (39.2, -38)
+  const canyonD = Math.hypot((x - 39.2) / 15, (z + 38) / 15);
   if (canyonD < 1.28) {
     const crag = 1 + fbm2D(x * 0.08 + 11.4, z * 0.08 - 6.2, 3, 0.5, 2.0) * 0.28;
     h += Math.max(0, 1 - canyonD * canyonD * 0.65) * 4.4 * crag * urbanFactor;
@@ -347,15 +347,17 @@ export function computeTerrainBiomeWeights(
 }
 
 /**
- * Generates high-resolution procedural Canvas PBR textures (albedo, bump, roughness)
- * designed to work with per-vertex biome colors on the 256x256 terrain mesh.
+ * Generates high-resolution 512x512 procedural Canvas PBR textures (albedo, tangent-space normal,
+ * bump, roughness) with layered tropical grass blades, dark thatch under-soil, tiny clover leaves,
+ * and mineral grit designed to work with per-vertex biome colors on the terrain mesh.
  */
 export function createTerrainPbrTextures(maxAnisotropy: number): {
   map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const size = 256;
+  const size = 512;
 
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = size;
@@ -372,14 +374,14 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d')!;
 
-  // Neutral-bright organic base so vertex colors tint smoothly into lush grass, earth, rock, or asphalt
-  aCtx.fillStyle = '#DCDFD4';
+  // Rich neutral-organic soil/thatch undertone so vertex colors tint smoothly into deep turf, earth, rock, or asphalt
+  aCtx.fillStyle = '#C9CFC0';
   aCtx.fillRect(0, 0, size, size);
 
-  bCtx.fillStyle = '#808080';
+  bCtx.fillStyle = '#727272';
   bCtx.fillRect(0, 0, size, size);
 
-  rCtx.fillStyle = '#DCDCDC'; // ~0.86 roughness default
+  rCtx.fillStyle = '#EAEAEA'; // ~0.92 base rough matte turf
   rCtx.fillRect(0, 0, size, size);
 
   let s = 481516;
@@ -388,30 +390,32 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
     return s / 4294967296;
   };
 
-  // Layer 1: Broad organic turf/soil mottling (tiled across edges)
-  for (let i = 0; i < 190; i++) {
+  // Layer 1: Broad organic turf clumps, damp root shadows & warm sunlit patches (seamlessly wrapped across edges)
+  for (let i = 0; i < 320; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const rad = 8 + rnd() * 18;
-    const shade = Math.floor(196 + (rnd() - 0.5) * 44);
-    const warm = Math.floor((rnd() - 0.5) * 14);
+    const rad = 11 + rnd() * 28;
+    const isDarkPocket = rnd() < 0.42;
+    const shade = isDarkPocket ? Math.floor(126 + rnd() * 36) : Math.floor(194 + rnd() * 44);
+    const warm = Math.floor((rnd() - 0.45) * 18);
+    const bVal = isDarkPocket ? Math.floor(48 + rnd() * 34) : Math.floor(152 + rnd() * 58);
+
     for (const ox of [-size, 0, size]) {
       for (const oy of [-size, 0, size]) {
         if (x + ox + rad < 0 || x + ox - rad > size || y + oy + rad < 0 || y + oy - rad > size) {
           continue;
         }
         const g = aCtx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad);
-        g.addColorStop(0, `rgba(${shade + warm},${shade + 4},${shade - 6},0.22)`);
-        g.addColorStop(1, 'rgba(200,200,200,0)');
+        g.addColorStop(0, `rgba(${shade + warm},${shade + 7},${shade - 9},0.32)`);
+        g.addColorStop(1, 'rgba(190,196,184,0)');
         aCtx.fillStyle = g;
         aCtx.beginPath();
         aCtx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
         aCtx.fill();
 
-        const bVal = Math.floor(128 + (rnd() - 0.5) * 56);
         const bg = bCtx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad * 0.85);
-        bg.addColorStop(0, `rgba(${bVal},${bVal},${bVal},0.32)`);
-        bg.addColorStop(1, 'rgba(128,128,128,0)');
+        bg.addColorStop(0, `rgba(${bVal},${bVal},${bVal},0.42)`);
+        bg.addColorStop(1, 'rgba(120,120,120,0)');
         bCtx.fillStyle = bg;
         bCtx.beginPath();
         bCtx.arc(x + ox, y + oy, rad * 0.85, 0, Math.PI * 2);
@@ -420,56 +424,199 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
     }
   }
 
-  // Layer 2: Crisp grass blades, root fibers & subtle soil grit
-  for (let i = 0; i < 2000; i++) {
+  // Layer 2: Coarse interwoven thatch fibers & deep dark soil root pits (creates tactile rough ground grain)
+  for (let i = 0; i < 2600; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const len = 2 + rnd() * 4;
-    const ang = -Math.PI * 0.5 + (rnd() - 0.5) * 0.85;
+    const len = 3 + rnd() * 6.5;
+    const ang = rnd() * Math.PI * 2;
     const x2 = x + Math.cos(ang) * len;
     const y2 = y + Math.sin(ang) * len;
-    const bright = rnd() > 0.45;
+    const dryStraw = rnd() < 0.26;
 
-    aCtx.strokeStyle = bright ? 'rgba(244,250,232,0.34)' : 'rgba(122,130,114,0.32)';
-    aCtx.lineWidth = 0.7 + rnd() * 0.8;
+    aCtx.strokeStyle = dryStraw ? 'rgba(192,180,142,0.34)' : 'rgba(72,80,64,0.44)';
+    aCtx.lineWidth = 0.85 + rnd() * 0.9;
     aCtx.beginPath();
     aCtx.moveTo(x, y);
     aCtx.lineTo(x2, y2);
     aCtx.stroke();
 
-    bCtx.strokeStyle = bright ? 'rgba(218,218,218,0.45)' : 'rgba(62,62,62,0.4)';
-    bCtx.lineWidth = 0.9;
+    bCtx.strokeStyle = dryStraw ? 'rgba(176,176,176,0.48)' : 'rgba(26,26,26,0.58)';
+    bCtx.lineWidth = 1.1;
     bCtx.beginPath();
     bCtx.moveTo(x, y);
     bCtx.lineTo(x2, y2);
     bCtx.stroke();
-
-    const rShade = bright ? 196 : 242;
-    rCtx.fillStyle = `rgba(${rShade},${rShade},${rShade},0.35)`;
-    rCtx.fillRect(x, y, 1.5, 1.5);
   }
 
-  // Layer 3: Mineral pebbles & aggregate specks (reads realistically on dirt paths & asphalt edges)
-  for (let i = 0; i < 700; i++) {
+  // Layer 3: Dense short rough cut grass bristles (7,800 crisp curved blades with high heightfield relief!)
+  const drawWrappedBlade = (
+    x: number,
+    y: number,
+    cx: number,
+    cy: number,
+    x2: number,
+    y2: number,
+    aColor: string,
+    bColor: string,
+    lw: number
+  ) => {
+    const offsetsX = x < 10 || x2 < 10 ? [0, size] : x > size - 10 || x2 > size - 10 ? [-size, 0] : [0];
+    const offsetsY = y < 10 || y2 < 10 ? [0, size] : y > size - 10 || y2 > size - 10 ? [-size, 0] : [0];
+    aCtx.strokeStyle = aColor;
+    aCtx.lineWidth = lw;
+    bCtx.strokeStyle = bColor;
+    bCtx.lineWidth = lw + 0.35;
+    for (const ox of offsetsX) {
+      for (const oy of offsetsY) {
+        aCtx.beginPath();
+        aCtx.moveTo(x + ox, y + oy);
+        aCtx.quadraticCurveTo(cx + ox, cy + oy, x2 + ox, y2 + oy);
+        aCtx.stroke();
+
+        bCtx.beginPath();
+        bCtx.moveTo(x + ox, y + oy);
+        bCtx.quadraticCurveTo(cx + ox, cy + oy, x2 + ox, y2 + oy);
+        bCtx.stroke();
+      }
+    }
+  };
+
+  for (let i = 0; i < 7800; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
-    const r = 0.5 + rnd() * 1.2;
-    const v = Math.floor(155 + rnd() * 85);
-    aCtx.fillStyle = `rgba(${v},${v - 3},${v - 8},0.36)`;
-    aCtx.beginPath();
-    aCtx.arc(x, y, r, 0, Math.PI * 2);
-    aCtx.fill();
+    const len = 2.2 + rnd() * 5.6; // Crisp short mowed turf blades
+    const ang = rnd() * Math.PI * 2;
+    const bend = (rnd() - 0.5) * 2.4;
+    const nx = -Math.sin(ang);
+    const ny = Math.cos(ang);
+    const x2 = x + Math.cos(ang) * len;
+    const y2 = y + Math.sin(ang) * len;
+    const cx = (x + x2) * 0.5 + nx * bend;
+    const cy = (y + y2) * 0.5 + ny * bend;
 
-    const bv = Math.floor(160 + rnd() * 88);
-    bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.5)`;
-    bCtx.beginPath();
-    bCtx.arc(x, y, r, 0, Math.PI * 2);
-    bCtx.fill();
+    const toneRoll = rnd();
+    let aColor: string;
+    let bColor: string;
+    let rShade: number;
+    if (toneRoll > 0.66) {
+      // Sun-catching rough blade crown
+      aColor = 'rgba(248,254,224,0.52)';
+      bColor = 'rgba(252,252,252,0.68)';
+      rShade = 214; // Matte-rough blade tip
+    } else if (toneRoll > 0.30) {
+      // Mid-tuft carabao grass blade
+      aColor = 'rgba(188,208,166,0.48)';
+      bColor = 'rgba(182,182,182,0.56)';
+      rShade = 232;
+    } else {
+      // Deep shadowed grass root crevice
+      aColor = 'rgba(84,98,74,0.52)';
+      bColor = 'rgba(34,34,34,0.64)';
+      rShade = 250;
+    }
 
-    // Mineral pebbles slightly lower roughness for realistic sunlight micro-sparkle
-    rCtx.fillStyle = 'rgba(165,165,165,0.45)';
-    rCtx.fillRect(x, y, r * 1.4, r * 1.4);
+    drawWrappedBlade(x, y, cx, cy, x2, y2, aColor, bColor, 0.7 + rnd() * 0.85);
+    rCtx.fillStyle = `rgba(${rShade},${rShade},${rShade},0.48)`;
+    rCtx.fillRect(x, y, 2.0, 2.0);
   }
+
+  // Layer 4: Vertical short-cut grass tip stipple + clover & coarse soil grit (1,800 micro-tuft bumps)
+  for (let i = 0; i < 1800; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    if (i < 1400) {
+      // Vertical cut grass blade crown stipple (gives unmistakable rough turf texture from above & walk view)
+      const r = 0.65 + rnd() * 1.15;
+      const bright = rnd() > 0.44;
+      aCtx.fillStyle = bright ? 'rgba(238,248,210,0.44)' : 'rgba(74,88,64,0.48)';
+      aCtx.beginPath();
+      aCtx.arc(x, y, r, 0, Math.PI * 2);
+      aCtx.fill();
+
+      bCtx.fillStyle = bright ? 'rgba(248,248,248,0.66)' : 'rgba(22,22,22,0.66)';
+      bCtx.beginPath();
+      bCtx.arc(x, y, r, 0, Math.PI * 2);
+      bCtx.fill();
+    } else if (i < 1560) {
+      // Subtle 3-leaflet clover cluster
+      const r = 1.4 + rnd() * 1.2;
+      const baseA = rnd() * Math.PI * 2;
+      aCtx.fillStyle = 'rgba(214,234,188,0.38)';
+      bCtx.fillStyle = 'rgba(222,222,222,0.52)';
+      for (let l = 0; l < 3; l++) {
+        const la = baseA + (l * Math.PI * 2) / 3;
+        const lx = x + Math.cos(la) * r * 0.9;
+        const ly = y + Math.sin(la) * r * 0.9;
+        aCtx.beginPath();
+        aCtx.arc(lx, ly, r * 0.7, 0, Math.PI * 2);
+        aCtx.fill();
+        bCtx.beginPath();
+        bCtx.arc(lx, ly, r * 0.7, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    } else {
+      // Coarse mineral soil grit
+      const r = 0.75 + rnd() * 1.25;
+      const v = Math.floor(148 + rnd() * 76);
+      aCtx.fillStyle = `rgba(${v},${v - 4},${v - 10},0.36)`;
+      aCtx.beginPath();
+      aCtx.arc(x, y, r, 0, Math.PI * 2);
+      aCtx.fill();
+
+      const bv = Math.floor(170 + rnd() * 82);
+      bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.56)`;
+      bCtx.beginPath();
+      bCtx.arc(x, y, r, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+  }
+
+  // Layer 5: Derive crisp high-relief Sobel tangent-space Normal Map directly from the wrapped heightmap!
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = size;
+  normalCanvas.height = size;
+  const nCtx = normalCanvas.getContext('2d')!;
+  const bumpImg = bCtx.getImageData(0, 0, size, size).data;
+  const normImg = nCtx.createImageData(size, size);
+  const nd = normImg.data;
+  const strength = 5.4; // Crisp tactile rough-grass normal relief
+
+  const sampleH = (px: number, py: number): number => {
+    const wx = ((px % size) + size) % size;
+    const wy = ((py % size) + size) % size;
+    return bumpImg[(wy * size + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const tl = sampleH(x - 1, y - 1);
+      const t = sampleH(x, y - 1);
+      const tr = sampleH(x + 1, y - 1);
+      const l = sampleH(x - 1, y);
+      const r = sampleH(x + 1, y);
+      const bl = sampleH(x - 1, y + 1);
+      const b = sampleH(x, y + 1);
+      const br = sampleH(x + 1, y + 1);
+
+      const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+      const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+      let nx = -dX * strength;
+      let ny = -dY * strength;
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const idx = (y * size + x) * 4;
+      nd[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      nd[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      nd[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      nd[idx + 3] = 255;
+    }
+  }
+  nCtx.putImageData(normImg, 0, 0);
 
   const configure = (
     canvas: HTMLCanvasElement,
@@ -478,7 +625,7 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(42, 42);
+    t.repeat.set(116, 116); // ~4.48m per crisp 512px tile (~8.7mm/px rough grass detail!)
     t.anisotropy = maxAnisotropy;
     t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.needsUpdate = true;
@@ -487,7 +634,123 @@ export function createTerrainPbrTextures(maxAnisotropy: number): {
 
   return {
     map: configure(albedoCanvas, true),
+    normalMap: configure(normalCanvas, false),
     bumpMap: configure(bumpCanvas, false),
     roughnessMap: configure(roughCanvas, false),
   };
+}
+
+/**
+ * Extends the terrain MeshStandardMaterial via onBeforeCompile to create a genuinely rough,
+ * fibrous, short-cut grass landscape with zero visible tiling, multi-scale world-space grass
+ * grain & micro-blade normal relief, matte turf roughness, and subtle grazing velvet sheen.
+ */
+export function applyTerrainGrassDetailShader(mat: THREE.MeshStandardMaterial) {
+  mat.customProgramCacheKey = () => 'tandang-terrain-rough-grass-v2';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerrainWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerrainWorldPos;
+
+float terrainHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float terrainNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = terrainHash21(i);
+  float b = terrainHash21(i + vec2(1.0, 0.0));
+  float c = terrainHash21(i + vec2(0.0, 1.0));
+  float d = terrainHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float terrainRoughTurfGrain(vec2 xz) {
+  float g1 = terrainNoise2D(xz * 2.4 + vec2(3.1, 7.4));
+  float g2 = terrainNoise2D(xz * 8.6 - vec2(5.7, 2.3));
+  float g3 = terrainNoise2D(xz * 21.0 + vec2(11.2, 17.8));
+  return g1 * 0.42 + g2 * 0.36 + g3 * 0.22;
+}`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  // Dual-scale rotated anti-tiling sample eliminates repeating grid patterns across wide lawns
+  mat2 rot37 = mat2(0.7986, -0.6018, 0.6018, 0.7986);
+  vec2 macroUv = rot37 * (vMapUv * 0.33) + vec2(1.73, 4.19);
+  vec4 macroSample = texture2D( map, macroUv );
+  float macroMix = 0.28 + 0.24 * terrainNoise2D(vTerrainWorldPos.xz * 0.085);
+  sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, macroSample.rgb, macroMix);
+  diffuseColor *= sampledDiffuseColor;
+#endif`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+// Detect green grass-dominant biome zones cleanly from vertex color balance
+float grassMask = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 4.5, 0.0, 1.0);
+float terrainCamDist = length(cameraPosition - vTerrainWorldPos);
+float closeGrainFade = 1.0 - smoothstep(26.0, 92.0, terrainCamDist);
+float turfGrain = terrainRoughTurfGrain(vTerrainWorldPos.xz);
+if (grassMask > 0.01) {
+  float nMacro = terrainNoise2D(vTerrainWorldPos.xz * 0.042 - vec2(4.1, 7.3));
+  float nMed = terrainNoise2D(vTerrainWorldPos.xz * 0.21);
+  float nTuft = terrainNoise2D(vTerrainWorldPos.xz * 1.35 + vec2(9.2, 3.7));
+  float nBristle = terrainNoise2D(vTerrainWorldPos.xz * 12.5 - vec2(2.4, 8.9));
+
+  // Rich organic meadow palette shifts: deep damp emerald hollows, carabao green & warm dry-tip tufts
+  vec3 meadowTint = mix(vec3(0.82, 0.89, 0.78), vec3(1.16, 1.13, 0.84), nMacro * 0.62 + nMed * 0.38);
+  // Crisp rough grass-tuft micro-contrast & root-cavity speckle (sharp even close up in Walk Mode!)
+  float roughContrast = mix(0.84, 1.18, nTuft * 0.52 + turfGrain * 0.48);
+  float bristleStipple = mix(1.0, 0.78 + nBristle * 0.44, closeGrainFade * 0.68);
+  diffuseColor.rgb *= mix(vec3(1.0), meadowTint * roughContrast * bristleStipple, grassMask * 0.84);
+
+  // Subtle matte grazing-angle grass fuzz (softens silhouettes without any shiny plastic look)
+  vec3 viewDirW = normalize(cameraPosition - vTerrainWorldPos);
+  float grazing = pow(1.0 - clamp(viewDirW.y, 0.0, 1.0), 3.0);
+  diffuseColor.rgb += vec3(0.040, 0.064, 0.020) * grazing * grassMask * (0.45 + 0.55 * nTuft);
+}`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+// Keep cut grass landscape authentically matte & rough (zero plastic/glossy ground glare)
+roughnessFactor = mix(roughnessFactor, clamp(0.92 + (1.0 - turfGrain) * 0.07, 0.90, 0.99), grassMask);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+// Add distance-faded procedural micro-blade surface roughness to the shading normal on grass lawns
+if (grassMask > 0.01 && closeGrainFade > 0.01) {
+  float hMicro = terrainRoughTurfGrain(vTerrainWorldPos.xz * 1.45);
+  vec3 dPosX = dFdx(vViewPosition);
+  vec3 dPosY = dFdy(vViewPosition);
+  vec3 surfGrad = cross(dPosY, normal) * dFdx(hMicro) + cross(normal, dPosX) * dFdy(hMicro);
+  float gradDet = dot(dPosX, cross(dPosY, normal));
+  if (abs(gradDet) > 1e-6) {
+    normal = normalize(normal - (surfGrad / gradDet) * (0.042 * grassMask * closeGrainFade));
+  }
+}`
+      );
+  };
+  mat.needsUpdate = true;
 }

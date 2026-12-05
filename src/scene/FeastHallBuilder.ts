@@ -678,12 +678,18 @@ function getWarmTileWallTextures(maxAniso: number): TexPair {
 }
 
 /** Vibrant illuminated Filipino fiesta backlit marquee signboard texture per stall */
-function getStallMarqueeTexture(stall: SunriseCrestStallSpec, maxAniso: number): THREE.CanvasTexture {
-  const existing = cachedStallSigns.get(stall.id);
+function getStallMarqueeTexture(
+  stall: SunriseCrestStallSpec,
+  maxAniso: number,
+  aspect = 4.2
+): THREE.CanvasTexture {
+  const clampedAspect = Math.max(3.0, Math.min(7.5, aspect));
+  const h = 256;
+  const w = Math.round(h * clampedAspect);
+  const cacheKey = `${stall.id}:${w}`;
+  const existing = cachedStallSigns.get(cacheKey);
   if (existing) return existing;
 
-  const w = 640;
-  const h = 192;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -696,50 +702,63 @@ function getStallMarqueeTexture(stall: SunriseCrestStallSpec, maxAniso: number):
   ctx.fillRect(0, 0, w, h);
 
   // Subtle sunburst radial highlight behind lettering
-  const rad = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.5, w * 0.48);
-  rad.addColorStop(0, 'rgba(255,255,255,0.28)');
+  const rad = ctx.createRadialGradient(w * 0.5, h * 0.45, 14, w * 0.5, h * 0.5, w * 0.48);
+  rad.addColorStop(0, 'rgba(255,255,255,0.22)');
   rad.addColorStop(1, 'rgba(255,255,255,0.0)');
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, w, h);
 
   // Fiesta decorative border & corner flourishes
   ctx.strokeStyle = stall.signBorder;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
   ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(20, 20, w - 40, h - 40);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 24, w - 48, h - 48);
 
   // Small iconic sun motif on left & right flanks
-  for (const sx of [52, w - 52]) {
+  for (const sx of [62, w - 62]) {
     ctx.fillStyle = stall.signBorder;
     ctx.beginPath();
-    ctx.arc(sx, h * 0.5, 14, 0, Math.PI * 2);
+    ctx.arc(sx, h * 0.5, 16, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Main Bold Title
+  // Dynamically fit title & subtitle strictly between flanking sun motifs
+  const availW = w - 204;
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = stall.signText;
-  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowColor = 'rgba(0,0,0,0.4)';
   ctx.shadowBlur = 4;
   ctx.shadowOffsetY = 2;
-  ctx.font = 'bold 46px Georgia, "Times New Roman", serif';
-  ctx.fillText(stall.title, w * 0.5, h * 0.42);
+
+  let titleSize = 72;
+  while (titleSize > 38) {
+    ctx.font = `bold ${titleSize}px Georgia, "Times New Roman", serif`;
+    if (ctx.measureText(stall.title).width <= availW) break;
+    titleSize -= 2;
+  }
+  ctx.fillText(stall.title, w * 0.5, h * 0.4, availW);
 
   // Subtitle tagline
   ctx.shadowBlur = 0;
-  ctx.font = 'bold 21px sans-serif';
-  ctx.globalAlpha = 0.9;
-  ctx.fillText(stall.subtitle.toUpperCase(), w * 0.5, h * 0.74);
+  const subText = stall.subtitle.toUpperCase();
+  let subSize = 32;
+  while (subSize > 20) {
+    ctx.font = `bold ${subSize}px sans-serif`;
+    if (ctx.measureText(subText).width <= availW) break;
+    subSize -= 2;
+  }
+  ctx.globalAlpha = 0.94;
+  ctx.fillText(subText, w * 0.5, h * 0.74, availW);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
-  cachedStallSigns.set(stall.id, tex);
+  cachedStallSigns.set(cacheKey, tex);
   return tex;
 }
 
@@ -807,10 +826,10 @@ function getSlattedTeakTopTextures(maxAniso: number): TeakTexTriple {
   return cachedTeakTop;
 }
 
-/** Warm sun-baked Filipino Bahay-na-Bato cream stucco plaster for readable first-floor exterior walls */
+/** Matte off-white & warm-beige running-bond architectural bricks for non-glare 1st-floor Feast Hall exteriors */
 function getCreamStuccoTextures(maxAniso: number): TexPair {
   if (cachedCreamStucco) return cachedCreamStucco;
-  const size = 256;
+  const size = 512;
   const col = document.createElement('canvas');
   col.width = size;
   col.height = size;
@@ -820,15 +839,10 @@ function getCreamStuccoTextures(maxAniso: number): TexPair {
   bump.height = size;
   const bctx = bump.getContext('2d')!;
 
-  // Warm sandstone-cream stucco base with subtle vertical plaster warmth gradient
-  const baseGrad = ctx.createLinearGradient(0, 0, 0, size);
-  baseGrad.addColorStop(0, '#eee2cb');
-  baseGrad.addColorStop(0.55, '#f2e8d4');
-  baseGrad.addColorStop(1, '#e6d6bc');
-  ctx.fillStyle = baseGrad;
+  // Recessed matte sandy-taupe lime mortar background
+  ctx.fillStyle = '#bfb4a2';
   ctx.fillRect(0, 0, size, size);
-
-  bctx.fillStyle = '#808080';
+  bctx.fillStyle = '#262626';
   bctx.fillRect(0, 0, size, size);
 
   let seed = 4729;
@@ -837,56 +851,82 @@ function getCreamStuccoTextures(maxAniso: number): TexPair {
     return (seed - 1) / 2147483646;
   };
 
-  // Soft hand-troweled limewash mottling
-  for (let i = 0; i < 65; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const rad = 14 + rand() * 34;
-    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    grad.addColorStop(
-      0,
-      rand() > 0.45 ? 'rgba(255,250,238,0.22)' : 'rgba(182,154,118,0.16)'
-    );
-    grad.addColorStop(1, 'rgba(240,228,205,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.fill();
+  // Classic running-bond brick grid (5 bricks across x 14 courses tall per 1.6m tile -> ~32cm x 11.4cm bricks)
+  const cols = 5;
+  const rows = 14;
+  const bw = size / cols;
+  const bh = size / rows;
+  const mortarX = 4;
+  const mortarY = 3.5;
+
+  // Chalky matte white, warm alabaster, and soft sand-beige brick swatches (low-glare, natural masonry)
+  const brickSwatches: [number, number, number][] = [
+    [232, 224, 210], // warm chalk white
+    [224, 214, 196], // soft limestone beige
+    [238, 232, 220], // matte off-white
+    [217, 205, 186], // warm sand beige
+    [228, 220, 204], // muted cream brick
+  ];
+
+  for (let r = 0; r < rows; r++) {
+    const stagger = (r % 2) * (bw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * bw + stagger + mortarX * 0.5;
+      const by = r * bh + mortarY * 0.5;
+      const w = bw - mortarX;
+      const h = bh - mortarY;
+
+      const sw = brickSwatches[Math.floor(rand() * brickSwatches.length)];
+      const jitter = Math.round((rand() - 0.5) * 14);
+      const R = Math.min(244, Math.max(185, sw[0] + jitter));
+      const G = Math.min(238, Math.max(175, sw[1] + jitter));
+      const B = Math.min(228, Math.max(162, sw[2] + jitter));
+
+      // Subtle vertical warmth gradient across each brick face
+      const bGrad = ctx.createLinearGradient(bx, by, bx, by + h);
+      bGrad.addColorStop(0, `rgb(${Math.min(246, R + 4)},${Math.min(240, G + 4)},${Math.min(230, B + 3)})`);
+      bGrad.addColorStop(1, `rgb(${Math.max(175, R - 7)},${Math.max(166, G - 7)},${Math.max(154, B - 7)})`);
+      ctx.fillStyle = bGrad;
+      ctx.fillRect(bx, by, w, h);
+
+      // Subtle dry-pressed brick edge shadow line for crisp masonry readability
+      ctx.strokeStyle = 'rgba(138, 124, 106, 0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx + 0.6, by + 0.6, w - 1.2, h - 1.2);
+
+      // Raised brick relief in bump map
+      const bv = Math.round(176 + (rand() - 0.5) * 32);
+      bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bctx.fillRect(bx + 1, by + 1, w - 2, h - 2);
+    }
   }
 
-  // Fine mineral plaster aggregate & subtle trowel strokes
-  for (let i = 0; i < 1600; i++) {
+  // Fine porous kiln-brick mineral speckles & matte chalky grain
+  for (let i = 0; i < 4200; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const s = 1 + rand() * 2.2;
-    const bright = rand() > 0.48;
-    ctx.fillStyle = bright ? 'rgba(255,252,244,0.16)' : 'rgba(148,122,92,0.12)';
+    const s = 1 + rand() * 2.1;
+    const dark = rand() > 0.42;
+    ctx.fillStyle = dark ? 'rgba(138, 122, 102, 0.14)' : 'rgba(250, 246, 238, 0.14)';
     ctx.fillRect(x, y, s, s * 0.85);
 
-    const bv = bright ? 152 + Math.floor(rand() * 44) : 84 + Math.floor(rand() * 38);
-    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    const bv = dark ? 110 + Math.floor(rand() * 35) : 190 + Math.floor(rand() * 45);
+    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.45)`;
     bctx.fillRect(x, y, s, s);
   }
 
-  // Subtle architectural plaster joint lines
-  ctx.strokeStyle = 'rgba(148,124,96,0.16)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(0, size * 0.5);
-  ctx.lineTo(size, size * 0.5);
-  ctx.stroke();
-
+  // Repeat at 1 / 1.6m = 0.625 per world meter so ExtrudeGeometry & world-UV BoxGeometry match 1:1
   const map = new THREE.CanvasTexture(col);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(2, 1.2);
+  map.repeat.set(0.625, 0.625);
   map.anisotropy = maxAniso;
 
   const bumpMap = new THREE.CanvasTexture(bump);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(2, 1.2);
+  bumpMap.repeat.set(0.625, 0.625);
   bumpMap.anisotropy = maxAniso;
 
   cachedCreamStucco = { map, bumpMap };
@@ -1086,35 +1126,66 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   });
 
   const limestoneTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xe9ddc7,
-    roughness: 0.74,
-    metalness: 0.03,
+    color: 0x8b7b66,
+    emissive: 0xebd6b5,
+    emissiveIntensity: 0.38,
+    roughness: 1.0,
+    metalness: 0.0,
+    envMapIntensity: 0.0,
   });
 
   const adobePlinthMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
       map: adobeTex.map,
+      emissiveMap: adobeTex.map,
       bumpMap: adobeTex.bumpMap,
-      color: 0xf0e4d0,
-      roughness: 0.84,
-      metalness: 0.03,
+      color: 0x85745f,
+      emissive: 0xebd4b0,
+      emissiveIntensity: 0.36,
+      roughness: 1.0,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
     }),
-    0.07
+    0.08
   );
 
-  // Warm Bahay-na-Bato Cream Stucco for ground-floor exterior facades (readable in all lighting moods!)
+  // Matte off-white & warm-beige architectural brick for 1st-floor exterior walls:
+  // roughness=1 & envMapIntensity=0 kill specular/sky reflections, while low-blue albedo + warm
+  // textured sconce bounce neutralize cold blue twilight/moonlight tint on shaded North/East facades.
   const exteriorStuccoMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
       map: creamStuccoTex.map,
+      emissiveMap: creamStuccoTex.map,
       bumpMap: creamStuccoTex.bumpMap,
-      color: 0xfff8ec,
-      emissive: 0x2e2114,
-      emissiveIntensity: 0.1,
-      roughness: 0.86,
-      metalness: 0.02,
+      color: 0x7a6955,
+      emissive: 0xf5dfb8,
+      emissiveIntensity: 0.56,
+      roughness: 1.0,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
     }),
-    0.045
+    0.09
   );
+
+  /** Creates a BoxGeometry whose UVs are scaled to exact world meters so brick courses never stretch */
+  const makeWorldUvBox = (w: number, h: number, d: number): THREE.BoxGeometry => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      const face = Math.floor(i / 4);
+      const u = uv.getX(i);
+      const v = uv.getY(i);
+      if (face === 0 || face === 1) {
+        uv.setXY(i, u * d, v * h);
+      } else if (face === 2 || face === 3) {
+        uv.setXY(i, u * w, v * d);
+      } else {
+        uv.setXY(i, u * w, v * h);
+      }
+    }
+    uv.needsUpdate = true;
+    return geo;
+  };
 
   const narraDeckMat = registerBumpMat(
     new THREE.MeshStandardMaterial({
@@ -1544,9 +1615,9 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     waterBronze.position.set(0, plinthH + 0.068, 0.078);
     fg.add(waterBronze);
 
-    // 3. Unbroken Warm Bahay-na-Bato Cream Stucco Curtain Wall (y = 0.58 .. groundH)
+    // 3. Unbroken Matte White & Beige Architectural Brick Curtain Wall (y = 0.58 .. groundH)
     const stucco = new THREE.Mesh(
-      new THREE.BoxGeometry(totalW + 0.02, stuccoH, 0.1),
+      makeWorldUvBox(totalW + 0.02, stuccoH, 0.1),
       exteriorStuccoMat
     );
     stucco.position.set(0, plinthH + stuccoH * 0.5, -0.025);
@@ -1650,7 +1721,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     corePlinth.receiveShadow = true;
     root.add(corePlinth);
 
-    const coreUpper = new THREE.Mesh(new THREE.BoxGeometry(pw, stuccoH, pd), exteriorStuccoMat);
+    const coreUpper = new THREE.Mesh(makeWorldUvBox(pw, stuccoH, pd), exteriorStuccoMat);
     coreUpper.position.set(pcx, plinthH + stuccoH * 0.5, pcz);
     coreUpper.castShadow = true;
     coreUpper.receiveShadow = true;
@@ -1787,24 +1858,24 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       }
 
       // Vibrant Backlit Marquee Signboard right under the walnut mezzanine fascia
-      const signTex = getStallMarqueeTexture(stall, maxAniso);
+      const signW = bw - 0.16;
+      const signH = 0.64;
+      const signTex = getStallMarqueeTexture(stall, maxAniso, signW / signH);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
         emissiveMap: signTex,
         emissive: 0xffffff,
         emissiveIntensity: 0.62,
-        roughness: 0.32,
+        roughness: 0.42,
         metalness: 0.05,
       });
       marqueeMats.push(signMat);
 
-      const signW = bw - 0.16;
-      const signH = 0.64;
       const signBox = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.08, signH + 0.08, 0.12), darkNarraMat);
       signBox.position.set(0, groundH - signH * 0.5 - 0.05, bd * 0.5 - 0.02);
       bg.add(signBox);
       const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
-      signFace.position.set(0, groundH - signH * 0.5 - 0.05, bd * 0.5 + 0.045);
+      signFace.position.set(0, groundH - signH * 0.5 - 0.05, bd * 0.5 + 0.048);
       bg.add(signFace);
     } else {
       // West-wing (+X: Sisig & Bulalo, Seafood Paluto) & East-wing (-X: Kwek-Kwek & Grill, Samalamig & Kakanin) stalls
@@ -1833,25 +1904,25 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       }
 
       // Single Vibrant Backlit Marquee Signboard facing inward into the bustling dining court
-      const signTex = getStallMarqueeTexture(stall, maxAniso);
+      const signW = bd - 0.24;
+      const signH = 0.62;
+      const signTex = getStallMarqueeTexture(stall, maxAniso, signW / signH);
       const signMat = new THREE.MeshStandardMaterial({
         map: signTex,
         emissiveMap: signTex,
         emissive: 0xffffff,
         emissiveIntensity: 0.62,
-        roughness: 0.32,
+        roughness: 0.42,
         metalness: 0.05,
       });
       marqueeMats.push(signMat);
 
-      const signW = bd - 0.24;
-      const signH = 0.58;
       const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.12, signH + 0.08, signW + 0.08), darkNarraMat);
       signBox.position.set(faceDir * (bw * 0.5 - 0.02), groundH - signH * 0.5 - 0.05, 0);
       bg.add(signBox);
 
       const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
-      signFace.position.set(faceDir * (bw * 0.5 + 0.045), groundH - signH * 0.5 - 0.05, 0);
+      signFace.position.set(faceDir * (bw * 0.5 + 0.048), groundH - signH * 0.5 - 0.05, 0);
       signFace.rotation.y = faceDir * (Math.PI / 2);
       bg.add(signFace);
     }
@@ -1897,6 +1968,9 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
     beam.position.set(0, groundH - 0.1, pz);
     root.add(beam);
   }
+  const portalLanternRod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.24, 6), antiqueBronzeMat);
+  portalLanternRod.position.set(0, groundH - 0.22, -4.52);
+  root.add(portalLanternRod);
   const portalLantern = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), capizLanternMat);
   portalLantern.scale.set(1, 0.82, 1);
   portalLantern.position.set(0, groundH - 0.38, -4.52);
@@ -2674,7 +2748,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   bulbI.computeBoundingSphere();
   root.add(bulbI);
 
-  // Floating Cream Capiz / Paper Lanterns suspended above the lengthened central courtyard promenade!
+  // Hanging Cream Capiz / Paper Lanterns suspended via bronze cords from the courtyard festoon wires
   const floatingLanternCoords: [number, number, number][] = [
     [0, 5.05, 0.25],
     [0, 4.98, 3.75],
@@ -2688,6 +2762,14 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
   for (const [lx, ly, lz] of floatingLanternCoords) {
     const lg = new THREE.Group();
     lg.position.set(lx, ly, lz);
+    // Exact quadratic catenary height of the overhead courtyard festoon wire at x = lx (span -5.05..5.05, sag 0.32)
+    const uWire = (lx + 5.05) / 10.1;
+    const wireY = 5.72 - 2 * uWire * (1 - uWire) * 0.32;
+    const cordLen = Math.max(0.08, wireY - (ly + 0.24));
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, cordLen, 5), wroughtIronMat);
+    cord.position.y = 0.24 + cordLen * 0.5;
+    lg.add(cord);
+
     const body = new THREE.Mesh(lanternBodyGeo, capizLanternMat);
     body.scale.set(1, 1.15, 1);
     lg.add(body);
@@ -2873,7 +2955,7 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
 
   const northGuardUpperH = st.topY + 1.02 - plinthH;
   const northGuard = new THREE.Mesh(
-    new THREE.BoxGeometry(northGuardW, northGuardUpperH, 0.13),
+    makeWorldUvBox(northGuardW, northGuardUpperH, 0.13),
     exteriorStuccoMat
   );
   northGuard.position.set(northGuardCx, plinthH + northGuardUpperH * 0.5, st.landingMinZ - 0.04);
@@ -3052,7 +3134,9 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       sunCoveStripMat.emissiveIntensity = 0.96;
       slatCeilingBackMat.emissiveIntensity = 0.42;
       capizWindowMat.emissiveIntensity = 0.56;
-      exteriorStuccoMat.emissiveIntensity = 0.05;
+      exteriorStuccoMat.emissiveIntensity = 0.34;
+      adobePlinthMat.emissiveIntensity = 0.22;
+      limestoneTrimMat.emissiveIntensity = 0.24;
       warmTileInteriorMat.emissiveIntensity = 0.2;
       stallInteriorCeilingMat.emissiveIntensity = 0.45;
       lampGlassMat.emissiveIntensity = 0.95;
@@ -3067,7 +3151,9 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       sunCoveStripMat.emissiveIntensity = 1.9;
       slatCeilingBackMat.emissiveIntensity = 0.84;
       capizWindowMat.emissiveIntensity = 1.32;
-      exteriorStuccoMat.emissiveIntensity = 0.14;
+      exteriorStuccoMat.emissiveIntensity = 0.48;
+      adobePlinthMat.emissiveIntensity = 0.32;
+      limestoneTrimMat.emissiveIntensity = 0.34;
       warmTileInteriorMat.emissiveIntensity = 0.46;
       stallInteriorCeilingMat.emissiveIntensity = 0.95;
       lampGlassMat.emissiveIntensity = 2.05;
@@ -3082,7 +3168,9 @@ export function buildFeastHallAndFoodCourt(opts: FeastHallBuildOptions): FeastHa
       sunCoveStripMat.emissiveIntensity = 1.48;
       slatCeilingBackMat.emissiveIntensity = 0.62;
       capizWindowMat.emissiveIntensity = 0.92;
-      exteriorStuccoMat.emissiveIntensity = 0.1;
+      exteriorStuccoMat.emissiveIntensity = 0.56;
+      adobePlinthMat.emissiveIntensity = 0.36;
+      limestoneTrimMat.emissiveIntensity = 0.38;
       warmTileInteriorMat.emissiveIntensity = 0.34;
       stallInteriorCeilingMat.emissiveIntensity = 0.72;
       lampGlassMat.emissiveIntensity = 1.65;

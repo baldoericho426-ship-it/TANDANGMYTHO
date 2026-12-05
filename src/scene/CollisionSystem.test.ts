@@ -15,6 +15,9 @@ import {
   SUNRISE_HUB_SPEC,
 } from './SunriseHubBuilder';
 import { FEAST_HALL_SPEC, sampleFeastHallWalkY } from './FeastHallBuilder';
+import { computeSpeedGateWingOBB, SPEED_GATE_WING_SPEC } from './TicketBoothBuilder';
+import { METAL_DETECTOR_SPEC } from './ParkGatesParkingBuilder';
+import { PLAYER_RADIUS } from './PlayerController';
 
 test('all 8 park benches are solid oriented boxes for pedestrians', () => {
   const world = new ParkCollisionWorld();
@@ -107,9 +110,17 @@ test('ParkCrowdSystem walkers have zero obstacle penetrations and zero 30Hz jitt
   for (const hx of [-3.4, -1.7, 0.0, 1.7, 3.4]) {
     world.addBox(hx, 0.65, 53.35, 0.42, 1.3, 1.32, true); // Brass turnstile housings
   }
-  for (const dx of [-3, -1, 1, 3]) {
-    for (const side of [-0.48, 0.48]) {
-      world.addBox(dx + side, 1.18, 65.2, 0.12, 2.36, 0.62, true); // Metal detector side pillars
+  for (const dx of METAL_DETECTOR_SPEC.laneCentersX) {
+    for (const side of [-METAL_DETECTOR_SPEC.panelOffsetX, METAL_DETECTOR_SPEC.panelOffsetX]) {
+      world.addBox(
+        dx + side,
+        1.18,
+        METAL_DETECTOR_SPEC.z,
+        METAL_DETECTOR_SPEC.panelWidth,
+        METAL_DETECTOR_SPEC.panelHeight,
+        METAL_DETECTOR_SPEC.panelDepth,
+        true
+      );
     }
   }
   // Wayfinding totems & signposts (cleanly on landscaped shoulders off all cobblestone spokes)
@@ -129,7 +140,7 @@ test('ParkCrowdSystem walkers have zero obstacle penetrations and zero 30Hz jitt
   const dt = 1 / 60;
   // Warm up 5 frames so any initial spawn jitter settles cleanly
   for (let f = 0; f < 5; f++) {
-    crowd.update(dt, f * dt, false, world);
+    crowd.update(dt, f * dt, {}, world);
   }
 
   const agents = crowd.getAgentDiagnostics();
@@ -143,7 +154,7 @@ test('ParkCrowdSystem walkers have zero obstacle penetrations and zero 30Hz jitt
   let maxReversalStreak = 0;
 
   for (let f = 5; f < 365; f++) {
-    crowd.update(dt, f * dt, false, world);
+    crowd.update(dt, f * dt, {}, world);
 
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
@@ -402,5 +413,153 @@ test('Dap-ay Sunrise Crest U-shaped mezzanine viewing deck & NW exterior stairs 
   assert.equal(world.resolveAgent2D({ x: 0, z: mez.innerMinZ - 0.07 }, 0.36, 0), false);
   assert.equal(world.resolveAgent2D({ x: 0, z: mez.outerMinZ + 0.07 }, 0.36, 0), false);
 });
+
+test('motorized bi-parting speed-gate glass wings block closed lanes seamlessly and open cleanly for walk players', () => {
+  const world = new ParkCollisionWorld();
+  const { housingXs, turnstileZ, cabinetWidth, cabinetHeight, cabinetDepth, openAngleRad } =
+    SPEED_GATE_WING_SPEC;
+
+  // Register the 5 exact cabinet colliders matching TicketBoothBuilder
+  for (const hx of housingXs) {
+    world.addBox(hx, cabinetHeight * 0.5, turnstileZ, cabinetWidth, cabinetHeight, cabinetDepth, true);
+  }
+
+  // Allocate all 8 dynamic glass wing OBBs (2 per lane x 4 lanes) initialized closed (openAngle = 0)
+  const lanes: { laneX: number; leftCabX: number; rightCabX: number; leftIdx: number; rightIdx: number }[] = [];
+  for (let i = 0; i < 4; i++) {
+    const leftCabX = housingXs[i];
+    const rightCabX = housingXs[i + 1];
+    const leftObb = computeSpeedGateWingOBB(leftCabX, 1, 0);
+    const rightObb = computeSpeedGateWingOBB(rightCabX, -1, 0);
+    const leftIdx = world.allocDynamicOrientedBox(
+      leftObb.cx,
+      leftObb.cy,
+      leftObb.cz,
+      leftObb.sx,
+      leftObb.sy,
+      leftObb.sz,
+      leftObb.yaw,
+      true,
+      true
+    );
+    const rightIdx = world.allocDynamicOrientedBox(
+      rightObb.cx,
+      rightObb.cy,
+      rightObb.cz,
+      rightObb.sx,
+      rightObb.sy,
+      rightObb.sz,
+      rightObb.yaw,
+      true,
+      true
+    );
+    lanes.push({ laneX: (leftCabX + rightCabX) * 0.5, leftCabX, rightCabX, leftIdx, rightIdx });
+  }
+
+  const expectedStopZ =
+    turnstileZ + SPEED_GATE_WING_SPEC.pivotOffsetZ + SPEED_GATE_WING_SPEC.wingThickness * 0.5 + PLAYER_RADIUS;
+
+  // 1. CLOSED (openAngle = 0): Walk, full sprint (0.53m/frame substepped <= 0.18m), and jumping cannot pass ANY lane
+  for (const lane of lanes) {
+    const pos = { x: lane.laneX, z: 54.4 };
+    for (let frame = 0; frame < 30; frame++) {
+      // Simulate full sprint (10.6 m/s at worst-case dt=0.05s -> 0.53m/frame) with 0.18m anti-tunneling substeps
+      const substeps = Math.ceil(0.53 / 0.18);
+      for (let s = 0; s < substeps; s++) {
+        pos.z -= 0.53 / substeps;
+        world.resolveAgent2D(pos, PLAYER_RADIUS, 0, true);
+      }
+    }
+    assert.ok(
+      pos.z >= expectedStopZ - 0.005,
+      `Closed lane x=${lane.laneX} leaked player to z=${pos.z.toFixed(4)} (expected >= ${expectedStopZ.toFixed(4)})`
+    );
+
+    // Mid-air jump (y = 1.35m) must also remain cleanly blocked up to the gantry soffit
+    const jumpPos = { x: lane.laneX, z: 53.15 };
+    assert.equal(world.resolveAgent2D(jumpPos, PLAYER_RADIUS, 1.35, true), true);
+    assert.ok(jumpPos.z >= expectedStopZ - 0.005);
+
+    // NPC pedestrians (isPlayer = false) stay unaffected by playerOnly glass wings so crowd routine never snags
+    assert.equal(world.resolveAgent2D({ x: lane.laneX, z: 52.98 }, 0.36, 0, false), false);
+  }
+
+  // 2. MID-SWING (openAngle = 0.55 rad): Partially open glass leaves still block the lane center accurately
+  for (const lane of lanes) {
+    const lMid = computeSpeedGateWingOBB(lane.leftCabX, 1, 0.55);
+    const rMid = computeSpeedGateWingOBB(lane.rightCabX, -1, 0.55);
+    world.updateDynamicOrientedBox(lane.leftIdx, lMid.cx, lMid.cz, lMid.yaw, true);
+    world.updateDynamicOrientedBox(lane.rightIdx, rMid.cx, rMid.cz, rMid.yaw, true);
+    assert.equal(
+      world.resolveAgent2D({ x: lane.laneX, z: 52.82 }, PLAYER_RADIUS, 0, true),
+      true,
+      `Half-open wings in lane x=${lane.laneX} should still physically block center passage`
+    );
+  }
+
+  // 3. FULLY OPEN (openAngle = 1.55 rad): Walk player glides smoothly through all 4 lanes with zero hits/snagging
+  for (const lane of lanes) {
+    const lOpen = computeSpeedGateWingOBB(lane.leftCabX, 1, openAngleRad);
+    const rOpen = computeSpeedGateWingOBB(lane.rightCabX, -1, openAngleRad);
+    world.updateDynamicOrientedBox(lane.leftIdx, lOpen.cx, lOpen.cz, lOpen.yaw, true);
+    world.updateDynamicOrientedBox(lane.rightIdx, rOpen.cx, rOpen.cz, rOpen.yaw, true);
+
+    for (const latOffset of [-0.1, 0, 0.1]) {
+      for (let z = 54.4; z >= 51.2; z -= 0.05) {
+        const probe = { x: lane.laneX + latOffset, z };
+        const hit = world.resolveAgent2D(probe, PLAYER_RADIUS, 0, true);
+        assert.equal(
+          hit,
+          false,
+          `Open lane x=${lane.laneX} (offset=${latOffset}) snagged player at z=${z.toFixed(2)}`
+        );
+      }
+    }
+  }
+});
+
+test('all 4 walk-through metal detector arches allow Walk Mode players straight through while mullions and X-ray tunnels stay solid', () => {
+  const world = new ParkCollisionWorld();
+  const md = METAL_DETECTOR_SPEC;
+
+  // Register exact metal detector arches, seam mullions, and flanking X-ray tunnels
+  for (const dx of md.laneCentersX) {
+    for (const side of [-md.panelOffsetX, md.panelOffsetX]) {
+      world.addBox(dx + side, 1.18, md.z, md.panelWidth, md.panelHeight, md.panelDepth, true);
+    }
+  }
+  for (const mx of md.mullionXs) {
+    world.addBox(mx, 1.22, md.z, md.mullionColliderWidth, 2.4, md.mullionDepth, true);
+  }
+  for (const s of [-1, 1]) {
+    world.addBox(s * md.xrayColliderCenterX, 1.15, 65.25, md.xrayColliderWidth, 2.3, md.xrayColliderDepth, true);
+  }
+
+  // 1. Walk Mode player (PLAYER_RADIUS = 0.30) passes smoothly through every standard 0.84m metal detector arch
+  for (const laneX of md.laneCentersX) {
+    for (const latOffset of [-0.1, 0, 0.1]) {
+      for (let z = 67.0; z >= 63.4; z -= 0.05) {
+        const probe = { x: laneX + latOffset, z };
+        assert.equal(
+          world.resolveAgent2D(probe, PLAYER_RADIUS, 0, true),
+          false,
+          `Metal detector lane x=${laneX} (offset=${latOffset}) blocked walk player at z=${z.toFixed(2)}`
+        );
+      }
+    }
+  }
+
+  // 2. Seam mullions, narrow gaps between arches, and flanking X-ray baggage scanner tunnels remain solid
+  for (const mx of md.mullionXs) {
+    assert.equal(world.resolveAgent2D({ x: mx, z: md.z }, PLAYER_RADIUS, 0, true), true);
+    assert.equal(world.resolveAgent2D({ x: mx - 0.28, z: md.z }, PLAYER_RADIUS, 0, true), true);
+    assert.equal(world.resolveAgent2D({ x: mx + 0.28, z: md.z }, PLAYER_RADIUS, 0, true), true);
+  }
+  for (const s of [-1, 1]) {
+    assert.equal(world.resolveAgent2D({ x: s * 4.55, z: md.z }, PLAYER_RADIUS, 0, true), true);
+  }
+});
+
+
 
 

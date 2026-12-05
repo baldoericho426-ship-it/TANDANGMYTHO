@@ -367,9 +367,13 @@ function makeSolarSignTexture(
   title: string,
   subtitle: string,
   accent: string,
-  maxAniso: number
+  maxAniso: number,
+  aspect = 4.4
 ): THREE.CanvasTexture {
-  return makeCanvasTex(768, 192, maxAniso, (ctx, w, h) => {
+  const clampedAspect = Math.max(3.5, Math.min(7.5, aspect));
+  const ch = 224;
+  const cw = Math.round(ch * clampedAspect);
+  return makeCanvasTex(cw, ch, maxAniso, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#3a0e1a');
     grad.addColorStop(1, '#1d0912');
@@ -377,35 +381,47 @@ function makeSolarSignTexture(
     ctx.fillRect(0, 0, w, h);
 
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.lineWidth = 9;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
 
     // Sunburst emblem left & right
-    for (const cx of [54, w - 54]) {
+    for (const cx of [66, w - 66]) {
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.arc(cx, h * 0.5, 16, 0, Math.PI * 2);
+      ctx.arc(cx, h * 0.5, 18, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       for (let r = 0; r < 8; r++) {
         const a = (r / 8) * Math.PI * 2;
         ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * 20, h * 0.5 + Math.sin(a) * 20);
-        ctx.lineTo(cx + Math.cos(a) * 30, h * 0.5 + Math.sin(a) * 30);
+        ctx.moveTo(cx + Math.cos(a) * 23, h * 0.5 + Math.sin(a) * 23);
+        ctx.lineTo(cx + Math.cos(a) * 34, h * 0.5 + Math.sin(a) * 34);
         ctx.stroke();
       }
     }
 
-    ctx.fillStyle = '#fff5dc';
-    ctx.font = 'bold 40px sans-serif';
+    const availW = w - 224;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, w * 0.5, 68, w - 160);
 
+    let titleSize = 58;
+    while (titleSize > 34) {
+      ctx.font = `bold ${titleSize}px sans-serif`;
+      if (ctx.measureText(title).width <= availW) break;
+      titleSize -= 2;
+    }
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillText(title, w * 0.5, h * 0.37, availW);
+
+    let subSize = 31;
+    while (subSize > 20) {
+      ctx.font = `600 ${subSize}px sans-serif`;
+      if (ctx.measureText(subtitle).width <= availW) break;
+      subSize -= 2;
+    }
     ctx.fillStyle = accent;
-    ctx.font = '600 24px sans-serif';
-    ctx.fillText(subtitle, w * 0.5, 130, w - 160);
+    ctx.fillText(subtitle, w * 0.5, h * 0.72, availW);
   });
 }
 
@@ -444,10 +460,18 @@ function buildGroundSolarTable(
     post.castShadow = true;
     g.add(post);
 
-    // Angled knee strut supporting tilted solar frame
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.95), pal.galvSteelMat);
-    brace.position.set(px, pivotY - 0.18, 0.25);
-    brace.rotation.x = 0.52;
+    // Angled knee strut linking post shaft cleanly to underside of forward solar rail
+    const railZ = tableDepth * 0.32 * Math.cos(tilt);
+    const railY = pivotY + 0.08 - 0.05 * Math.cos(tilt) - tableDepth * 0.32 * Math.sin(tilt);
+    const bStart = new THREE.Vector3(px, Math.max(0.32, pivotY - 0.62), 0);
+    const bEnd = new THREE.Vector3(px, railY, railZ);
+    const bDir = new THREE.Vector3().subVectors(bEnd, bStart);
+    const brace = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, bDir.length(), 0.08),
+      pal.galvSteelMat
+    );
+    brace.position.lerpVectors(bStart, bEnd, 0.5);
+    brace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), bDir.normalize());
     g.add(brace);
   }
 
@@ -682,10 +706,13 @@ function buildInverterTransformerSkid(pal: SolarMaterialPalette): THREE.Group {
     g.add(bushing);
   }
 
-  // Overhead armored busway linking Inverter -> ATS -> Transformer
+  // Overhead armored busway + vertical ATS riser conduit linking Inverter -> ATS -> Transformer
   const busway = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.12, 0.16), pal.conduitOrangeMat);
   busway.position.set(0.12, 2.08, 0);
   g.add(busway);
+  const atsRiser = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 0.14), pal.conduitOrangeMat);
+  atsRiser.position.set(0.02, 1.98, 0);
+  g.add(atsRiser);
 
   return g;
 }
@@ -845,8 +872,11 @@ function buildSolarParkingCarport(
 
   const clearH = 3.22;
   const tilt = (9 * Math.PI) / 180; // Gentle 9° south slope for rain runoff & optimal sun harvest
-  const colZ = depth * 0.42; // Columns tucked along the rear curb behind parked cars (zero aisle blockage!)
+  const colZ = depth * 0.49; // Columns tucked cleanly behind all car/pickup bumpers along rear curb
   const bayCount = Math.max(3, Math.round(width / 6.0));
+  const rafterYAtCol = clearH + 0.14 - colZ * Math.tan(tilt);
+  const colTopY = rafterYAtCol - 0.04;
+  const colH = colTopY - 0.15;
 
   for (let i = 0; i <= bayCount; i++) {
     const px = -width * 0.46 + (i / bayCount) * (width * 0.92);
@@ -861,9 +891,9 @@ function buildSolarParkingCarport(
     guard.position.set(px, 0.58, colZ);
     g.add(guard);
 
-    // Heavy galvanized H-column rising to cantilever roof beam
-    const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, clearH, 0.26), pal.darkSteelMat);
-    col.position.set(px, clearH * 0.5 + 0.15, colZ);
+    // Heavy galvanized H-column terminating cleanly into the underside of the sloped cantilever rafter
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, colH, 0.26), pal.darkSteelMat);
+    col.position.set(px, 0.15 + colH * 0.5, colZ);
     col.castShadow = true;
     g.add(col);
 
@@ -874,14 +904,21 @@ function buildSolarParkingCarport(
     rafter.castShadow = true;
     g.add(rafter);
 
-    // Diagonal knee brace from column to rafter
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.55), pal.galvSteelMat);
-    brace.position.set(px, clearH - 0.36, colZ - 0.62);
-    brace.rotation.x = -0.62;
+    // Exact diagonal knee brace anchored from column shaft up to rafter underside (zero floating or roof poke)
+    const braceStart = new THREE.Vector3(px, colTopY - 1.05, colZ);
+    const braceEndZ = colZ - 1.35;
+    const braceEnd = new THREE.Vector3(px, clearH + 0.06 - braceEndZ * Math.tan(tilt), braceEndZ);
+    const braceVec = new THREE.Vector3().subVectors(braceEnd, braceStart);
+    const brace = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, braceVec.length(), 0.12),
+      pal.galvSteelMat
+    );
+    brace.position.lerpVectors(braceStart, braceEnd, 0.5);
+    brace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), braceVec.normalize());
     g.add(brace);
 
     // Solid column collision so walking players smoothly step around support columns
-    collisionWorld.addCylinder(cx + px, cz + colZ, 0.34, 0, clearH, true);
+    collisionWorld.addCylinder(cx + px, cz + colZ, 0.34, 0, colTopY, true);
   }
 
   // Tilted continuous solar roof assembly
@@ -943,26 +980,37 @@ function buildSolarParkingCarport(
   invLed.position.set(invX, 1.88, colZ + 0.39);
   g.add(invLed);
 
-  // Clean architectural fascia plaque facing parking aisle (-Z)
+  // Clean architectural double-sided fascia plaque mounted onto the front roof edge with aluminum backing & struts
   const plaqueTex = makeSolarSignTexture(
     'SOLAR SHADE CANOPY',
     'CLEAN MICROGRID · BACKUP POWER ARRAY',
     '#f2cc66',
-    maxAniso
+    maxAniso,
+    4.6 / 0.7
   );
-  const plaque = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.6, 0.72),
-    new THREE.MeshStandardMaterial({
-      map: plaqueTex,
-      emissive: 0xffffff,
-      emissiveMap: plaqueTex,
-      emissiveIntensity: 0.45,
-      roughness: 0.38,
-    })
-  );
-  plaque.rotation.y = Math.PI;
-  plaque.position.set(0, clearH + 0.66, -depth * 0.5 - 0.26);
-  g.add(plaque);
+  const frontEdgeY = clearH + 0.28 + (depth * 0.5 + 0.2) * Math.sin(tilt);
+  const frontEdgeZ = -(depth * 0.5 + 0.2) * Math.cos(tilt);
+  const plaqueBack = new THREE.Mesh(new THREE.BoxGeometry(4.72, 0.78, 0.1), pal.darkSteelMat);
+  plaqueBack.position.set(0, frontEdgeY + 0.42, frontEdgeZ - 0.04);
+  g.add(plaqueBack);
+  for (const bx of [-1.8, 1.8]) {
+    const brk = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.14), pal.aluFrameMat);
+    brk.position.set(bx, frontEdgeY + 0.04, frontEdgeZ - 0.01);
+    g.add(brk);
+  }
+  const plaqueMat = new THREE.MeshStandardMaterial({
+    map: plaqueTex,
+    emissive: 0xffffff,
+    emissiveMap: plaqueTex,
+    emissiveIntensity: 0.52,
+    roughness: 0.42,
+  });
+  for (const side of [-1, 1]) {
+    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.7), plaqueMat);
+    if (side < 0) plaque.rotation.y = Math.PI;
+    plaque.position.set(0, frontEdgeY + 0.42, frontEdgeZ - 0.04 + side * 0.056);
+    g.add(plaque);
+  }
 
   return g;
 }
@@ -992,9 +1040,9 @@ export function buildSolarGenerators(opts: SolarGeneratorBuildOptions): SolarGen
   const mainYard = new THREE.Group();
   mainYard.position.set(mainX, mainY, mainZ);
 
-  // Gravel drainage pad + concrete curb border
-  const mainPad = new THREE.Mesh(new THREE.BoxGeometry(mainW, 0.16, mainD), pal.gravelMat);
-  mainPad.position.y = 0.08;
+  // Deeply skirted gravel drainage pad so edges never float over sloped perimeter terrain
+  const mainPad = new THREE.Mesh(new THREE.BoxGeometry(mainW, 1.36, mainD), pal.gravelMat);
+  mainPad.position.y = -0.52;
   mainPad.receiveShadow = true;
   mainYard.add(mainPad);
 
@@ -1045,25 +1093,31 @@ export function buildSolarGenerators(opts: SolarGeneratorBuildOptions): SolarGen
     'SOLAR BACKUP MICROGRID',
     'BESS BATTERY BANK · BLACKOUT RESERVE POWER',
     '#f2cc66',
-    maxAniso
+    maxAniso,
+    4.6 / 1.05
   );
   const signGantry = new THREE.Group();
   signGantry.position.set(0, 0, mainD * 0.5 - 0.15);
   for (const sx of [-1.85, 1.85]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.6, 8), pal.darkSteelMat);
-    post.position.set(sx, 1.8, 0);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.86, 8), pal.darkSteelMat);
+    post.position.set(sx, 1.43, 0);
     signGantry.add(post);
   }
-  const mainSign = new THREE.Mesh(
-    new THREE.BoxGeometry(4.6, 1.05, 0.16),
-    new THREE.MeshStandardMaterial({
-      map: mainSignTex,
-      emissive: 0xffffff,
-      emissiveMap: mainSignTex,
-      emissiveIntensity: 0.52,
-      roughness: 0.36,
-    })
-  );
+  const mainSignFaceMat = new THREE.MeshStandardMaterial({
+    map: mainSignTex,
+    emissive: 0xffffff,
+    emissiveMap: mainSignTex,
+    emissiveIntensity: 0.56,
+    roughness: 0.42,
+  });
+  const mainSign = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.05, 0.22), [
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    mainSignFaceMat,
+    mainSignFaceMat,
+  ]);
   mainSign.position.set(0, 3.35, 0);
   signGantry.add(mainSign);
   mainYard.add(signGantry);
@@ -1091,10 +1145,10 @@ export function buildSolarGenerators(opts: SolarGeneratorBuildOptions): SolarGen
    *  2. DUAL-PURPOSE SOLAR PARKING CANOPIES (LOT A SOUTH & LOT B SOUTH)
    *     Verified 100% clear of all tree islands, floodlights, aisles & buses
    * ------------------------------------------------------------------------ */
-  const lotACanopy = buildSolarParkingCarport(pal, collisionWorld, -36.6, 79.0, 35.6, 5.4, maxAniso);
+  const lotACanopy = buildSolarParkingCarport(pal, collisionWorld, -36.6, 79.2, 35.6, 5.4, maxAniso);
   root.add(lotACanopy);
 
-  const lotBCanopy = buildSolarParkingCarport(pal, collisionWorld, 29.0, 79.0, 23.6, 5.4, maxAniso);
+  const lotBCanopy = buildSolarParkingCarport(pal, collisionWorld, 29.0, 79.2, 23.6, 5.4, maxAniso);
   root.add(lotBCanopy);
 
   /* --------------------------------------------------------------------------
@@ -1111,8 +1165,8 @@ export function buildSolarGenerators(opts: SolarGeneratorBuildOptions): SolarGen
   const nwYard = new THREE.Group();
   nwYard.position.set(nwX, nwY, nwZ);
 
-  const nwPad = new THREE.Mesh(new THREE.BoxGeometry(nwW, 0.16, nwD), pal.gravelMat);
-  nwPad.position.y = 0.08;
+  const nwPad = new THREE.Mesh(new THREE.BoxGeometry(nwW, 1.36, nwD), pal.gravelMat);
+  nwPad.position.y = -0.52;
   nwPad.receiveShadow = true;
   nwYard.add(nwPad);
 
@@ -1133,23 +1187,34 @@ export function buildSolarGenerators(opts: SolarGeneratorBuildOptions): SolarGen
 
   buildCompoundFence(nwYard, pal, nwW * 0.5 - 0.15, nwD * 0.5 - 0.15, 2.6);
 
-  // Compact signage facing southeast toward Back-of-House service lane
+  // Compact signage mounted solidly on twin steel gantry posts framing the service gate
+  for (const sx of [-1.48, 1.48]) {
+    const gPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.38, 6), pal.darkSteelMat);
+    gPost.position.set(sx, 1.19, nwD * 0.5 - 0.15);
+    nwYard.add(gPost);
+  }
   const nwSignTex = makeSolarSignTexture(
     'THRILL ZONE SOLAR UPS',
     'EMERGENCY RIDE EVAC & BACKUP POWER',
     '#74e8c4',
-    maxAniso
+    maxAniso,
+    3.6 / 0.82
   );
-  const nwSign = new THREE.Mesh(
-    new THREE.BoxGeometry(3.6, 0.82, 0.14),
-    new THREE.MeshStandardMaterial({
-      map: nwSignTex,
-      emissive: 0xffffff,
-      emissiveMap: nwSignTex,
-      emissiveIntensity: 0.48,
-      roughness: 0.36,
-    })
-  );
+  const nwSignFaceMat = new THREE.MeshStandardMaterial({
+    map: nwSignTex,
+    emissive: 0xffffff,
+    emissiveMap: nwSignTex,
+    emissiveIntensity: 0.54,
+    roughness: 0.42,
+  });
+  const nwSign = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.82, 0.18), [
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    pal.darkSteelMat,
+    nwSignFaceMat,
+    nwSignFaceMat,
+  ]);
   nwSign.position.set(0, 2.75, nwD * 0.5 - 0.15);
   nwYard.add(nwSign);
 

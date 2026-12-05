@@ -6,7 +6,7 @@ import {
   evaluateRiderBlendedPose,
   RiderPoseChannels,
 } from './HumanAnimationKinematics';
-import { getSeatedRiderGeometries, SeatedRiderGeometrySet } from './RealisticHumanBuilder';
+import { getSeatedRiderGeometries } from './RealisticHumanBuilder';
 import { mkTex } from './texturesAndShaders';
 import { markDynamicSubtree } from './SceneOptimizer';
 import type { CarouselMountRecord } from './CarouselMenagerieBuilder';
@@ -27,11 +27,30 @@ export interface RidePassengerSetup {
   carouselMounts: CarouselMountRecord[];
 }
 
+export interface RideStationSeatTarget {
+  riderIdx: number;
+  rideId: RideId;
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  forward: THREE.Vector3;
+  straddle: boolean;
+  scale: number;
+}
+
+export interface NpcSeatAppearance {
+  shirtHex: number;
+  pantsHex: number;
+  skinHex: number;
+  hairHex: number;
+}
+
+type HairKind = 'cap' | 'full' | 'short';
+
 interface SeatedPassenger {
   root: THREE.Group;
   torso: THREE.Group;
   head: THREE.Group;
-  mouth: THREE.Mesh;
+  mouth: THREE.Object3D;
   lArm: THREE.Group;
   rArm: THREE.Group;
   lLeg: THREE.Group;
@@ -39,7 +58,18 @@ interface SeatedPassenger {
   ph: number;
   baseTorsoX: number;
   povGroup: RideId | null;
+  walkSeatRide: RideId | null;
   pose: RiderPoseChannels;
+  idx: number;
+  straddle: boolean;
+  legSlot: number;
+  hairKind: HairKind;
+  hairSlot: number;
+  skinHex: number;
+  shirtHex: number;
+  pantsHex: number;
+  hairHex: number;
+  carouselMountIdx: number;
 }
 
 interface ShoutBubble {
@@ -105,30 +135,7 @@ function createShoutTexture(text: string, accentBg: string): THREE.CanvasTexture
   });
 }
 
-interface RiderAssetPool {
-  geos: SeatedRiderGeometrySet;
-  mouthGeo: THREE.SphereGeometry;
-  skinMats: THREE.MeshStandardMaterial[];
-  shirtMats: THREE.MeshStandardMaterial[];
-  pantsMats: THREE.MeshStandardMaterial[];
-  hairMats: THREE.MeshStandardMaterial[];
-  mouthMat: THREE.MeshBasicMaterial;
-}
-
-function createRiderAssetPool(): RiderAssetPool {
-  return {
-    geos: getSeatedRiderGeometries(),
-    mouthGeo: new THREE.SphereGeometry(0.03, 6, 5),
-    skinMats: SKIN_TONES.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.68 })),
-    shirtMats: SHIRT_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.66 })),
-    pantsMats: PANTS_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 })),
-    hairMats: HAIR_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.84 })),
-    mouthMat: new THREE.MeshBasicMaterial({ color: 0x3b0b12 }),
-  };
-}
-
-function buildSeatedPassenger(
-  pool: RiderAssetPool,
+function buildSeatedPassengerRig(
   seed: number,
   scale: number,
   straddle: boolean,
@@ -138,58 +145,35 @@ function buildSeatedPassenger(
   root.scale.setScalar(scale);
   markDynamicSubtree(root);
 
-  const skinM = pool.skinMats[seed % pool.skinMats.length];
-  const shirtM = pool.shirtMats[(seed * 3 + 1) % pool.shirtMats.length];
-  const pantsM = pool.pantsMats[(seed * 5 + 2) % pool.pantsMats.length];
-  const hairM = pool.hairMats[seed % pool.hairMats.length];
+  const skinHex = SKIN_TONES[seed % SKIN_TONES.length];
+  const shirtHex = SHIRT_COLORS[(seed * 3 + 1) % SHIRT_COLORS.length];
+  const pantsHex = PANTS_COLORS[(seed * 5 + 2) % PANTS_COLORS.length];
+  const hairHex = HAIR_COLORS[seed % HAIR_COLORS.length];
+  const hairKind: HairKind = seed % 4 === 0 ? 'cap' : seed % 2 === 0 ? 'full' : 'short';
 
-  // Sculpted Anatomical Torso pivot at hips (y = 0)
+  // Lightweight transform-only articulated rig (zero individual Mesh draw calls; rendered via 11 GPU InstancedMeshes!)
   const torso = new THREE.Group();
   root.add(torso);
 
-  const chest = new THREE.Mesh(pool.geos.torso, shirtM);
-  torso.add(chest);
-
-  // Sculpted Anatomical Head + Neck + Nose + Ears + Layered Hair or Curved Cap
   const head = new THREE.Group();
   head.position.set(0, 0.56, 0.008);
   torso.add(head);
 
-  const skull = new THREE.Mesh(pool.geos.head, skinM);
-  head.add(skull);
-
-  if (seed % 4 === 0) {
-    const cap = new THREE.Mesh(pool.geos.cap, shirtM);
-    head.add(cap);
-  } else {
-    const hair = new THREE.Mesh(seed % 2 === 0 ? pool.geos.hairFull : pool.geos.hairShort, hairM);
-    head.add(hair);
-  }
-
-  // Expressive shouting mouth (scales dynamically during thrills)
-  const mouth = new THREE.Mesh(pool.mouthGeo, pool.mouthMat);
+  const mouth = new THREE.Object3D();
   mouth.position.set(0, -0.048, 0.098);
   mouth.scale.set(0.9, 0.18, 0.4);
   head.add(mouth);
 
-  // Sculpted Single-Mesh Arms (Deltoid + Upper Arm + Natural Bent Forearm + Hand = 1 draw call per arm!)
   const lArm = new THREE.Group();
   lArm.position.set(-0.185, 0.405, 0);
-  lArm.add(new THREE.Mesh(pool.geos.armLeft, shirtM));
-
   const rArm = new THREE.Group();
   rArm.position.set(0.185, 0.405, 0);
-  rArm.add(new THREE.Mesh(pool.geos.armRight, shirtM));
   torso.add(lArm, rArm);
 
-  // Sculpted Single-Mesh Seated Legs (Thigh + Knee + Calf + Sneaker = 1 draw call per leg!)
   const lLeg = new THREE.Group();
   lLeg.position.set(straddle ? -0.14 : -0.085, 0.03, 0.02);
-  lLeg.add(new THREE.Mesh(straddle ? pool.geos.straddleLegLeft : pool.geos.seatedLeg, pantsM));
-
   const rLeg = new THREE.Group();
   rLeg.position.set(straddle ? 0.14 : 0.085, 0.03, 0.02);
-  rLeg.add(new THREE.Mesh(straddle ? pool.geos.straddleLegRight : pool.geos.seatedLeg, pantsM));
   root.add(lLeg, rLeg);
 
   return {
@@ -204,9 +188,22 @@ function buildSeatedPassenger(
     ph: seed * 1.17,
     baseTorsoX: 0,
     povGroup,
+    walkSeatRide: null,
     pose: createNeutralRiderPose(),
+    idx: -1,
+    straddle,
+    legSlot: -1,
+    hairKind,
+    hairSlot: -1,
+    skinHex,
+    shirtHex,
+    pantsHex,
+    hairHex,
+    carouselMountIdx: -1,
   };
 }
+
+const ZERO_SCALE_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export class RidePassengersSystem {
   private bakunawaRiders: SeatedPassenger[] = [];
@@ -214,11 +211,26 @@ export class RidePassengersSystem {
   private sarimanokRiders: SeatedPassenger[] = [];
   private diwataRiders: SeatedPassenger[] = [];
   private carouselRiders: SeatedPassenger[] = [];
+  private allRiders: SeatedPassenger[] = [];
 
   private bakunawaCars: THREE.Group[];
   private towerGondola: THREE.Group;
   private sarimanokVehicles: { sw: THREE.Group }[];
   private diwataRafts: { m: THREE.Group }[];
+  private carouselMounts: CarouselMountRecord[];
+
+  private instGroup = new THREE.Group();
+  private torsoInst!: THREE.InstancedMesh;
+  private headInst!: THREE.InstancedMesh;
+  private armLInst!: THREE.InstancedMesh;
+  private armRInst!: THREE.InstancedMesh;
+  private mouthInst!: THREE.InstancedMesh;
+  private capInst!: THREE.InstancedMesh;
+  private hairFullInst!: THREE.InstancedMesh;
+  private hairShortInst!: THREE.InstancedMesh;
+  private seatedLegInst!: THREE.InstancedMesh;
+  private straddleLegLInst!: THREE.InstancedMesh;
+  private straddleLegRInst!: THREE.InstancedMesh;
 
   private shoutPool: ShoutBubble[] = [];
   private shoutTextures: Record<string, THREE.CanvasTexture> = {};
@@ -235,7 +247,11 @@ export class RidePassengersSystem {
 
   // Reusable zero-GC scratch vectors & pose buffer
   private _wPos = new THREE.Vector3();
+  private _wQuat = new THREE.Quaternion();
+  private _wColor = new THREE.Color();
   private _targetPose: RiderPoseChannels = createNeutralRiderPose();
+  private npcHiddenSeats = new Set<number>();
+  private walkRiderSeatIdx: number | null = null;
   private _snapshot: RideThrillSnapshot = {
     bakunawa: { pos: new THREE.Vector3(), intensity: 0, inverted: false },
     tower: { pos: new THREE.Vector3(), intensity: 0, phase: 'BOARDING' },
@@ -248,14 +264,15 @@ export class RidePassengersSystem {
     this.towerGondola = setup.towerGondola;
     this.sarimanokVehicles = setup.sarimanokVehicles;
     this.diwataRafts = setup.diwataRafts;
+    this.carouselMounts = setup.carouselMounts;
 
     let seed = 1;
-    const pool = createRiderAssetPool();
 
     // 1. Bakunawa Roller Coaster: 2 side-by-side riders in each of the 5 cars (10 riders)
     setup.bakunawaCars.forEach((car, ci) => {
       for (const sx of [-0.21, 0.21]) {
-        const rider = buildSeatedPassenger(pool, seed++, 0.92, false, ci === 0 ? 'bakunawa' : null);
+        const rider = buildSeatedPassengerRig(seed++, 0.92, false, ci === 0 ? 'bakunawa' : null);
+        rider.walkSeatRide = ci === 0 && sx > 0 ? 'bakunawa' : null;
         rider.root.position.set(sx, 0.68, -0.14);
         car.add(rider.root);
         this.bakunawaRiders.push(rider);
@@ -267,7 +284,8 @@ export class RidePassengersSystem {
       const sa = (si / 12) * Math.PI * 2;
       // Camera sits at local (0, 0.26, 3.78), which is sa = PI/2 (si = 3). Hide seats 2, 3, 4 in POV.
       const isPovSeat = si === 2 || si === 3 || si === 4;
-      const rider = buildSeatedPassenger(pool, seed++, 0.98, false, isPovSeat ? 'gintongsusi' : null);
+      const rider = buildSeatedPassengerRig(seed++, 0.98, false, isPovSeat ? 'gintongsusi' : null);
+      rider.walkSeatRide = si === 3 ? 'gintongsusi' : null;
       rider.root.position.set(Math.cos(sa) * 3.36, -0.04, Math.sin(sa) * 3.36);
       rider.root.rotation.y = -sa + Math.PI / 2;
       setup.towerGondola.add(rider.root);
@@ -277,7 +295,8 @@ export class RidePassengersSystem {
     // 3. Lipad ng Sarimanok: 2 riders inside each of the 4 sculpted bird-chariot cockpits (8 riders)
     setup.sarimanokVehicles.forEach((veh, vi) => {
       for (const sx of [-0.2, 0.2]) {
-        const rider = buildSeatedPassenger(pool, seed++, 0.86, false, vi === 0 ? 'sarimanok' : null);
+        const rider = buildSeatedPassengerRig(seed++, 0.86, false, vi === 0 ? 'sarimanok' : null);
+        rider.walkSeatRide = vi === 0 && sx > 0 ? 'sarimanok' : null;
         rider.root.position.set(sx, -1.6, -0.06);
         veh.sw.add(rider.root);
         this.sarimanokRiders.push(rider);
@@ -288,7 +307,8 @@ export class RidePassengersSystem {
     setup.diwataRafts.forEach((raft, ri) => {
       for (let s = 0; s < 4; s++) {
         const a = (s / 4) * Math.PI * 2 + Math.PI / 4;
-        const rider = buildSeatedPassenger(pool, seed++, 0.94, false, ri === 0 ? 'diwata' : null);
+        const rider = buildSeatedPassengerRig(seed++, 0.94, false, ri === 0 ? 'diwata' : null);
+        rider.walkSeatRide = ri === 0 && s === 0 ? 'diwata' : null;
         rider.root.position.set(Math.cos(a) * 0.76, 0.16, Math.sin(a) * 0.76);
         // Face toward the center of the raft
         rider.root.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
@@ -300,26 +320,131 @@ export class RidePassengersSystem {
     // 5. Grand Carousel: 1 straddled rider per mythical creature (6) + 2 bench riders per royal carriage (4) = 10 riders
     setup.carouselMounts.forEach((mount, mi) => {
       if (mount.kind === 'creature') {
-        const rider = buildSeatedPassenger(
-          pool,
+        const rider = buildSeatedPassengerRig(
           seed++,
           mount.riderScale,
           true,
           mi === 0 ? 'carousel' : null
         );
+        rider.walkSeatRide = mi === 0 ? 'carousel' : null;
+        rider.carouselMountIdx = mi;
         rider.root.position.set(mount.saddleX, mount.saddleY, mount.saddleZ);
         rider.root.rotation.y = Math.PI / 2; // Face +X (creature forward direction)
         mount.m.add(rider.root);
         this.carouselRiders.push(rider);
       } else {
         for (const sx of [-0.26, 0.26]) {
-          const rider = buildSeatedPassenger(pool, seed++, mount.riderScale, false, null);
+          const rider = buildSeatedPassengerRig(seed++, mount.riderScale, false, null);
+          rider.walkSeatRide = null;
+          rider.carouselMountIdx = mi;
           rider.root.position.set(mount.saddleX + sx, mount.saddleY, mount.saddleZ);
           mount.m.add(rider.root);
           this.carouselRiders.push(rider);
         }
       }
     });
+
+    // Build 11 GPU-Instanced Meshes collapsing all 56 riders (448 meshes -> 11 draw calls!)
+    this.allRiders = [
+      ...this.bakunawaRiders,
+      ...this.towerRiders,
+      ...this.sarimanokRiders,
+      ...this.diwataRiders,
+      ...this.carouselRiders,
+    ];
+    let capCount = 0;
+    let hairFullCount = 0;
+    let hairShortCount = 0;
+    let seatedLegRiderCount = 0;
+    let straddleCount = 0;
+    for (let i = 0; i < this.allRiders.length; i++) {
+      const r = this.allRiders[i];
+      r.idx = i;
+      if (r.hairKind === 'cap') r.hairSlot = capCount++;
+      else if (r.hairKind === 'full') r.hairSlot = hairFullCount++;
+      else r.hairSlot = hairShortCount++;
+      if (r.straddle) r.legSlot = straddleCount++;
+      else r.legSlot = seatedLegRiderCount++;
+    }
+
+    const geos = getSeatedRiderGeometries();
+    const mouthGeo = new THREE.SphereGeometry(0.03, 6, 5);
+    const shirtInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.66 });
+    const skinInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.68 });
+    const pantsInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+    const hairInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+    const mouthMat = new THREE.MeshBasicMaterial({ color: 0x3b0b12 });
+
+    const mkInst = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number) => {
+      const m = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
+      m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.instGroup.add(m);
+      return m;
+    };
+
+    const total = this.allRiders.length;
+    this.torsoInst = mkInst(geos.torso, shirtInstMat, total);
+    this.headInst = mkInst(geos.head, skinInstMat, total);
+    this.armLInst = mkInst(geos.armLeft, shirtInstMat, total);
+    this.armRInst = mkInst(geos.armRight, shirtInstMat, total);
+    this.mouthInst = mkInst(mouthGeo, mouthMat, total);
+    this.capInst = mkInst(geos.cap, shirtInstMat, capCount);
+    this.hairFullInst = mkInst(geos.hairFull, hairInstMat, hairFullCount);
+    this.hairShortInst = mkInst(geos.hairShort, hairInstMat, hairShortCount);
+    this.seatedLegInst = mkInst(geos.seatedLeg, pantsInstMat, seatedLegRiderCount * 2);
+    this.straddleLegLInst = mkInst(geos.straddleLegLeft, pantsInstMat, straddleCount);
+    this.straddleLegRInst = mkInst(geos.straddleLegRight, pantsInstMat, straddleCount);
+
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < total; i++) {
+      const r = this.allRiders[i];
+      tmpCol.setHex(r.shirtHex);
+      this.torsoInst.setColorAt(i, tmpCol);
+      this.armLInst.setColorAt(i, tmpCol);
+      this.armRInst.setColorAt(i, tmpCol);
+      tmpCol.setHex(r.skinHex);
+      this.headInst.setColorAt(i, tmpCol);
+
+      if (r.hairKind === 'cap') {
+        tmpCol.setHex(r.shirtHex);
+        this.capInst.setColorAt(r.hairSlot, tmpCol);
+      } else if (r.hairKind === 'full') {
+        tmpCol.setHex(r.hairHex);
+        this.hairFullInst.setColorAt(r.hairSlot, tmpCol);
+      } else {
+        tmpCol.setHex(r.hairHex);
+        this.hairShortInst.setColorAt(r.hairSlot, tmpCol);
+      }
+
+      tmpCol.setHex(r.pantsHex);
+      if (r.straddle) {
+        this.straddleLegLInst.setColorAt(r.legSlot, tmpCol);
+        this.straddleLegRInst.setColorAt(r.legSlot, tmpCol);
+      } else {
+        this.seatedLegInst.setColorAt(r.legSlot * 2, tmpCol);
+        this.seatedLegInst.setColorAt(r.legSlot * 2 + 1, tmpCol);
+      }
+    }
+    [
+      this.torsoInst,
+      this.headInst,
+      this.armLInst,
+      this.armRInst,
+      this.capInst,
+      this.hairFullInst,
+      this.hairShortInst,
+      this.seatedLegInst,
+      this.straddleLegLInst,
+      this.straddleLegRInst,
+    ].forEach((im) => {
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    });
+
+    this.instGroup.name = 'RidePassengersInstancedRoot';
+    markDynamicSubtree(this.instGroup);
+    setup.scene.add(this.instGroup);
+    this.syncInstancedRiders();
 
     // Build Comic Shout Callout Textures & Pooled Sprites
     const shoutSpecs: [string, string][] = [
@@ -368,9 +493,211 @@ export class RidePassengersSystem {
     }
   }
 
+  private walkRiderRide: RideId | null = null;
+
+  public setWalkRider(rideId: RideId | null, customSeatRiderIdx: number | null = null) {
+    if (this.walkRiderRide === rideId && this.walkRiderSeatIdx === customSeatRiderIdx) return;
+    this.walkRiderRide = rideId;
+    this.walkRiderSeatIdx = rideId !== null ? customSeatRiderIdx : null;
+    this.refreshPassengerVisibility();
+  }
+
   public setViewContext(mode: NavMode, povRide: RideId) {
     this.curMode = mode;
     this.curPovRide = povRide;
+    this.refreshPassengerVisibility();
+  }
+
+  private getRidersForRide(rideId: RideId): SeatedPassenger[] {
+    if (rideId === 'bakunawa') return this.bakunawaRiders;
+    if (rideId === 'gintongsusi') return this.towerRiders;
+    if (rideId === 'sarimanok') return this.sarimanokRiders;
+    if (rideId === 'diwata') return this.diwataRiders;
+    return this.carouselRiders;
+  }
+
+  /**
+   * Finds the physically closest ride seat on the stopped station vehicle so NPCs & Walk Mode
+   * players walk cleanly to the nearest seat instead of cutting across a ride!
+   */
+  public findNearestStationSeat(
+    rideId: RideId,
+    refX: number,
+    refZ: number,
+    excludeBusySeats = true
+  ): RideStationSeatTarget | null {
+    const list = this.getRidersForRide(rideId);
+    let candidates = list;
+    // Limit to the vehicle actually docked at the loading station (Glider 0 for Sarimanok, Raft 0 for Diwata)
+    if (rideId === 'sarimanok') {
+      candidates = list.slice(0, 2);
+    } else if (rideId === 'diwata') {
+      candidates = list.slice(0, 4);
+    }
+
+    let best: SeatedPassenger | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+      const r = candidates[i];
+      if (excludeBusySeats) {
+        if (this.npcHiddenSeats.has(r.idx)) continue;
+        if (this.walkRiderRide === rideId) {
+          const isWalkSlot =
+            this.walkRiderSeatIdx !== null
+              ? r.idx === this.walkRiderSeatIdx
+              : r.walkSeatRide === rideId;
+          if (isWalkSlot) continue;
+        }
+      }
+      r.root.updateWorldMatrix(true, false);
+      r.root.getWorldPosition(this._wPos);
+      const dx = this._wPos.x - refX;
+      const dz = this._wPos.z - refZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = r;
+      }
+    }
+
+    if (!best) return null;
+    best.root.updateWorldMatrix(true, false);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    best.root.getWorldPosition(pos);
+    best.root.getWorldQuaternion(quat);
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quat).normalize();
+
+    return {
+      riderIdx: best.idx,
+      rideId,
+      position: pos,
+      quaternion: quat,
+      forward,
+      straddle: best.straddle,
+      scale: best.root.scale.x,
+    };
+  }
+
+  /**
+   * Samples live world-space seat position & orientation (SeatedPassenger forward is +Z) for an active rider slot.
+   */
+  public sampleSeatWorldPose(
+    riderIdx: number,
+    outPos: THREE.Vector3,
+    outQuat: THREE.Quaternion,
+    outForward?: THREE.Vector3
+  ): boolean {
+    const r = this.allRiders[riderIdx];
+    if (!r) return false;
+    r.root.updateWorldMatrix(true, false);
+    r.root.getWorldPosition(outPos);
+    r.root.getWorldQuaternion(outQuat);
+    if (outForward) {
+      outForward.set(0, 0, 1).applyQuaternion(outQuat).normalize();
+    }
+    return true;
+  }
+
+  /**
+   * Hides an empty seat while an NPC guest is physically hopping into it, then re-enables the
+   * seat with the NPC's exact clothing/skin/hair colors for a zero-pop seamless handoff!
+   */
+  public setNpcSeatBoarding(
+    riderIdx: number,
+    hidden: boolean,
+    appearance?: NpcSeatAppearance
+  ) {
+    const r = this.allRiders[riderIdx];
+    if (!r) return;
+    if (hidden) {
+      this.npcHiddenSeats.add(riderIdx);
+    } else {
+      this.npcHiddenSeats.delete(riderIdx);
+      if (appearance) {
+        r.shirtHex = appearance.shirtHex;
+        r.pantsHex = appearance.pantsHex;
+        r.skinHex = appearance.skinHex;
+        r.hairHex = appearance.hairHex;
+
+        this._wColor.setHex(r.shirtHex);
+        this.torsoInst.setColorAt(r.idx, this._wColor);
+        this.armLInst.setColorAt(r.idx, this._wColor);
+        this.armRInst.setColorAt(r.idx, this._wColor);
+        if (this.torsoInst.instanceColor) this.torsoInst.instanceColor.needsUpdate = true;
+        if (this.armLInst.instanceColor) this.armLInst.instanceColor.needsUpdate = true;
+        if (this.armRInst.instanceColor) this.armRInst.instanceColor.needsUpdate = true;
+
+        this._wColor.setHex(r.skinHex);
+        this.headInst.setColorAt(r.idx, this._wColor);
+        if (this.headInst.instanceColor) this.headInst.instanceColor.needsUpdate = true;
+
+        if (r.hairKind === 'cap') {
+          this._wColor.setHex(r.shirtHex);
+          this.capInst.setColorAt(r.hairSlot, this._wColor);
+          if (this.capInst.instanceColor) this.capInst.instanceColor.needsUpdate = true;
+        } else if (r.hairKind === 'full') {
+          this._wColor.setHex(r.hairHex);
+          this.hairFullInst.setColorAt(r.hairSlot, this._wColor);
+          if (this.hairFullInst.instanceColor) this.hairFullInst.instanceColor.needsUpdate = true;
+        } else {
+          this._wColor.setHex(r.hairHex);
+          this.hairShortInst.setColorAt(r.hairSlot, this._wColor);
+          if (this.hairShortInst.instanceColor) this.hairShortInst.instanceColor.needsUpdate = true;
+        }
+
+        this._wColor.setHex(r.pantsHex);
+        if (r.straddle) {
+          this.straddleLegLInst.setColorAt(r.legSlot, this._wColor);
+          this.straddleLegRInst.setColorAt(r.legSlot, this._wColor);
+          if (this.straddleLegLInst.instanceColor) this.straddleLegLInst.instanceColor.needsUpdate = true;
+          if (this.straddleLegRInst.instanceColor) this.straddleLegRInst.instanceColor.needsUpdate = true;
+        } else {
+          this.seatedLegInst.setColorAt(r.legSlot * 2, this._wColor);
+          this.seatedLegInst.setColorAt(r.legSlot * 2 + 1, this._wColor);
+          if (this.seatedLegInst.instanceColor) this.seatedLegInst.instanceColor.needsUpdate = true;
+        }
+      }
+    }
+    this.refreshPassengerVisibility();
+  }
+
+  public getSeatAppearance(riderIdx: number): NpcSeatAppearance | null {
+    const r = this.allRiders[riderIdx];
+    if (!r) return null;
+    return {
+      shirtHex: r.shirtHex,
+      pantsHex: r.pantsHex,
+      skinHex: r.skinHex,
+      hairHex: r.hairHex,
+    };
+  }
+
+  /**
+   * Maps the local seat index chosen by RidePhysicsSystem.selectNearestWalkSeat() to
+   * the exact SeatedPassenger.idx so that seat is cleared when the Walk Mode player boards.
+   */
+  public getRiderIdxForWalkSeat(rideId: RideId, localSeatIdx: number): number | null {
+    if (rideId === 'carousel') {
+      const r = this.carouselRiders.find((c) => c.carouselMountIdx === localSeatIdx);
+      return r ? r.idx : null;
+    }
+    if (rideId === 'gintongsusi') {
+      return this.towerRiders[localSeatIdx]?.idx ?? null;
+    }
+    if (rideId === 'diwata') {
+      return this.diwataRiders[localSeatIdx]?.idx ?? null;
+    }
+    if (rideId === 'bakunawa') {
+      return this.bakunawaRiders[1]?.idx ?? this.bakunawaRiders[0]?.idx ?? null;
+    }
+    if (rideId === 'sarimanok') {
+      return this.sarimanokRiders[1]?.idx ?? this.sarimanokRiders[0]?.idx ?? null;
+    }
+    return null;
+  }
+
+  private refreshPassengerVisibility() {
     const allGroups = [
       this.bakunawaRiders,
       this.towerRiders,
@@ -380,8 +707,14 @@ export class RidePassengersSystem {
     ];
     for (const grp of allGroups) {
       for (const r of grp) {
-        const hideForPov = mode === 'pov' && r.povGroup === povRide;
-        r.root.visible = !hideForPov;
+        const hideForPov = this.curMode === 'pov' && r.povGroup === this.curPovRide;
+        const hideForWalkRider =
+          this.walkRiderRide !== null &&
+          (this.walkRiderSeatIdx !== null
+            ? r.idx === this.walkRiderSeatIdx
+            : r.walkSeatRide === this.walkRiderRide);
+        const hideForNpcBoard = this.npcHiddenSeats.has(r.idx);
+        r.root.visible = !hideForPov && !hideForWalkRider && !hideForNpcBoard;
       }
     }
   }
@@ -614,7 +947,10 @@ export class RidePassengersSystem {
       );
     }
 
-    // --- 6. Update Floating Comic Shout Callouts ---
+    // --- 6. Sync all 56 articulated passenger rigs into 11 GPU InstancedMeshes ---
+    this.syncInstancedRiders();
+
+    // --- 7. Update Floating Comic Shout Callouts ---
     for (let i = 0; i < this.shoutPool.length; i++) {
       const b = this.shoutPool[i];
       if (!b.active) continue;
@@ -634,5 +970,74 @@ export class RidePassengersSystem {
     }
 
     return this._snapshot;
+  }
+
+  private syncInstancedRiders() {
+    // Ensure parent ride vehicle world matrices reflect the latest physics step before reading limb transforms
+    for (let i = 0; i < this.bakunawaCars.length; i++) {
+      this.bakunawaCars[i].updateWorldMatrix(true, false);
+    }
+    this.towerGondola.updateWorldMatrix(true, false);
+    for (let i = 0; i < this.sarimanokVehicles.length; i++) {
+      this.sarimanokVehicles[i].sw.updateWorldMatrix(true, false);
+    }
+    for (let i = 0; i < this.diwataRafts.length; i++) {
+      this.diwataRafts[i].m.updateWorldMatrix(true, false);
+    }
+    for (let i = 0; i < this.carouselMounts.length; i++) {
+      this.carouselMounts[i].m.updateWorldMatrix(true, false);
+    }
+
+    for (let i = 0; i < this.allRiders.length; i++) {
+      const r = this.allRiders[i];
+      if (!r.root.visible) {
+        this.torsoInst.setMatrixAt(i, ZERO_SCALE_MAT);
+        this.headInst.setMatrixAt(i, ZERO_SCALE_MAT);
+        this.armLInst.setMatrixAt(i, ZERO_SCALE_MAT);
+        this.armRInst.setMatrixAt(i, ZERO_SCALE_MAT);
+        this.mouthInst.setMatrixAt(i, ZERO_SCALE_MAT);
+        if (r.hairKind === 'cap') this.capInst.setMatrixAt(r.hairSlot, ZERO_SCALE_MAT);
+        else if (r.hairKind === 'full') this.hairFullInst.setMatrixAt(r.hairSlot, ZERO_SCALE_MAT);
+        else this.hairShortInst.setMatrixAt(r.hairSlot, ZERO_SCALE_MAT);
+        if (r.straddle) {
+          this.straddleLegLInst.setMatrixAt(r.legSlot, ZERO_SCALE_MAT);
+          this.straddleLegRInst.setMatrixAt(r.legSlot, ZERO_SCALE_MAT);
+        } else {
+          this.seatedLegInst.setMatrixAt(r.legSlot * 2, ZERO_SCALE_MAT);
+          this.seatedLegInst.setMatrixAt(r.legSlot * 2 + 1, ZERO_SCALE_MAT);
+        }
+        continue;
+      }
+
+      r.root.updateMatrixWorld(true);
+      this.torsoInst.setMatrixAt(i, r.torso.matrixWorld);
+      this.headInst.setMatrixAt(i, r.head.matrixWorld);
+      this.armLInst.setMatrixAt(i, r.lArm.matrixWorld);
+      this.armRInst.setMatrixAt(i, r.rArm.matrixWorld);
+      this.mouthInst.setMatrixAt(i, r.mouth.matrixWorld);
+      if (r.hairKind === 'cap') this.capInst.setMatrixAt(r.hairSlot, r.head.matrixWorld);
+      else if (r.hairKind === 'full') this.hairFullInst.setMatrixAt(r.hairSlot, r.head.matrixWorld);
+      else this.hairShortInst.setMatrixAt(r.hairSlot, r.head.matrixWorld);
+
+      if (r.straddle) {
+        this.straddleLegLInst.setMatrixAt(r.legSlot, r.lLeg.matrixWorld);
+        this.straddleLegRInst.setMatrixAt(r.legSlot, r.rLeg.matrixWorld);
+      } else {
+        this.seatedLegInst.setMatrixAt(r.legSlot * 2, r.lLeg.matrixWorld);
+        this.seatedLegInst.setMatrixAt(r.legSlot * 2 + 1, r.rLeg.matrixWorld);
+      }
+    }
+
+    this.torsoInst.instanceMatrix.needsUpdate = true;
+    this.headInst.instanceMatrix.needsUpdate = true;
+    this.armLInst.instanceMatrix.needsUpdate = true;
+    this.armRInst.instanceMatrix.needsUpdate = true;
+    this.mouthInst.instanceMatrix.needsUpdate = true;
+    this.capInst.instanceMatrix.needsUpdate = true;
+    this.hairFullInst.instanceMatrix.needsUpdate = true;
+    this.hairShortInst.instanceMatrix.needsUpdate = true;
+    this.seatedLegInst.instanceMatrix.needsUpdate = true;
+    this.straddleLegLInst.instanceMatrix.needsUpdate = true;
+    this.straddleLegRInst.instanceMatrix.needsUpdate = true;
   }
 }

@@ -1,8 +1,14 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
 import { markDynamicSubtree } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
-import { getTreeBarkTextures, getTreeFoliageTextures } from './RealisticTreeBuilder';
+import {
+  buildLeafSprigCard,
+  buildOrganicBranchSegment,
+  getTreeBarkTextures,
+  getTreeFoliageTextures,
+} from './RealisticTreeBuilder';
 
 export interface ParkFaunaContext {
   scene: THREE.Scene;
@@ -28,9 +34,9 @@ export interface ParkFaunaRuntime {
 
 // Exclusions exported so perimeter tree placement doesn't clip our high Philippine Eagle perch trees
 export const FAUNA_EXCLUSIONS: [number, number, number][] = [
-  [-53.2, 21.5, 4.2], // West Lakeside Overlook Eagle Perch Tree
-  [-12.5, -33.5, 4.2], // North Sunrise Forest Eagle Perch Tree
-  [35.8, 8.8, 4.2], // East Canopy Eagle Perch Tree
+  [-58.5, 22.5, 4.2], // West Wall Lakeside Overlook Eagle Perch Tree
+  [-3.0, -43.5, 4.2], // North Wall Sunrise Overlook Eagle Perch Tree
+  [58.5, 11.5, 4.2], // East Wall Canopy Overlook Eagle Perch Tree
 ];
 
 interface EagleRig {
@@ -296,126 +302,218 @@ function buildHighPerchTree(
     roughness: 0.92,
   });
   const leafM = new THREE.MeshStandardMaterial({
-    color: 0x2a6638,
+    color: 0x265930,
     map: folTex.leafVolumeMap,
     bumpMap: folTex.leafVolumeBump,
-    bumpScale: 0.18,
-    roughness: 0.78,
+    bumpScale: 0.16,
+    roughness: 0.80,
   });
   applyTreeWindShader(leafM, windUniforms, {
-    baseY: -2.4,
-    heightSpan: 5.2,
-    swayAmp: 0.34,
-    flutterAmp: 0.085,
+    baseY: 0,
+    heightSpan: 11.0,
+    swayAmp: 0.30,
+    flutterAmp: 0.075,
     tag: 'fauna-perch-leaf-dark',
   });
-  const leafBrightM = new THREE.MeshStandardMaterial({
-    color: 0x3a8046,
-    map: folTex.leafVolumeMap,
-    bumpMap: folTex.leafVolumeBump,
-    bumpScale: 0.18,
-    roughness: 0.76,
-  });
-  applyTreeWindShader(leafBrightM, windUniforms, {
-    baseY: -2.4,
-    heightSpan: 5.2,
-    swayAmp: 0.36,
-    flutterAmp: 0.095,
-    tag: 'fauna-perch-leaf-bright',
-  });
   const sprigM = new THREE.MeshStandardMaterial({
-    color: 0x3a8046,
+    color: 0x3b7a40,
     map: folTex.leafSprigMap,
-    alphaTest: 0.42,
+    alphaTest: 0.36,
     side: THREE.DoubleSide,
+    vertexColors: true,
     roughness: 0.74,
   });
   applyTreeWindShader(sprigM, windUniforms, {
-    baseY: -2.4,
-    heightSpan: 5.2,
+    baseY: 0,
+    heightSpan: 11.0,
     swayAmp: 0.38,
-    flutterAmp: 0.125,
+    flutterAmp: 0.13,
     tag: 'fauna-perch-sprig',
   });
 
-  // Tall gnarled Narra heritage trunk with flared buttress roots rising above surrounding park trees
-  const trunkLow = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.86, 5.3, 10), barkM);
-  trunkLow.position.y = 2.55;
-  trunkLow.castShadow = true;
-  tree.add(trunkLow);
+  // Helper to normalize & merge parts cleanly into a single draw call per material
+  const mergeParts = (parts: THREE.BufferGeometry[]) => {
+    const norm = parts.map((raw) => {
+      const g = raw.index ? raw.toNonIndexed() : raw.clone();
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (!g.attributes.uv) {
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      }
+      return g;
+    });
+    const merged = mergeGeometries(norm, false);
+    norm.forEach((g) => g.dispose());
+    parts.forEach((g) => g.dispose());
+    return merged!;
+  };
 
-  for (let r = 0; r < 4; r++) {
-    const ra = (r / 4) * Math.PI * 2 + 0.35;
-    const rootButt = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 1.55, 6), barkM);
-    rootButt.position.set(Math.cos(ra) * 0.65, 0.55, Math.sin(ra) * 0.65);
-    rootButt.rotation.z = -Math.cos(ra) * 0.52;
-    rootButt.rotation.x = Math.sin(ra) * 0.52;
-    tree.add(rootButt);
+  // Sculpted graceful heritage Narra trunk (slender natural taper 0.44 -> 0.16 over 9.6m instead of fat cylinder!)
+  const barkParts: THREE.BufferGeometry[] = [];
+  barkParts.push(
+    buildOrganicBranchSegment(
+      [
+        new THREE.Vector3(0, -0.2, 0),
+        new THREE.Vector3(-0.08, 2.4, 0.08),
+        new THREE.Vector3(0.14, 5.4, -0.06),
+        new THREE.Vector3(0.08, 8.2, -0.18),
+        new THREE.Vector3(-0.04, 9.75, -0.45),
+      ],
+      0.44,
+      0.14,
+      12,
+      9,
+      2.3
+    )
+  );
+
+  // 5 Sculpted organic buttress root spurs gripping the earth
+  for (let r = 0; r < 5; r++) {
+    const ra = (r / 5) * Math.PI * 2 + 0.35;
+    barkParts.push(
+      buildOrganicBranchSegment(
+        [
+          new THREE.Vector3(Math.cos(ra) * 0.22, 1.05, Math.sin(ra) * 0.22),
+          new THREE.Vector3(Math.cos(ra) * 0.72, 0.24, Math.sin(ra) * 0.72),
+          new THREE.Vector3(Math.cos(ra) * 1.18, -0.18, Math.sin(ra) * 1.18),
+        ],
+        0.18,
+        0.045,
+        4,
+        6,
+        9.1 + r
+      )
+    );
   }
 
-  const trunkMid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.48, 4.5, 9), barkM);
-  trunkMid.position.set(0.15, 7.1, 0.1);
-  trunkMid.rotation.z = -0.06;
-  trunkMid.castShadow = true;
-  tree.add(trunkMid);
-
-  // Spreading secondary crown boughs supporting the foliage canopy
-  const supportBoughs: [number, number, number, number, number][] = [
-    [-0.55, 8.2, -0.5, 0.48, -0.45],
-    [0.85, 8.1, -0.4, -0.44, -0.4],
-    [0.0, 8.9, -0.75, 0.05, -0.58],
+  // 5 Sweeping structural crown boughs arching behind and above the eagle lookout perch
+  const crownBoughs: [THREE.Vector3[], number, number][] = [
+    [
+      [new THREE.Vector3(0.05, 7.2, -0.12), new THREE.Vector3(-1.35, 8.35, -0.68), new THREE.Vector3(-2.65, 9.25, -1.05)],
+      0.17,
+      0.045,
+    ],
+    [
+      [new THREE.Vector3(0.10, 7.45, -0.14), new THREE.Vector3(1.55, 8.45, -0.58), new THREE.Vector3(2.85, 9.15, -0.92)],
+      0.16,
+      0.045,
+    ],
+    [
+      [new THREE.Vector3(0.04, 8.15, -0.24), new THREE.Vector3(-0.35, 9.55, -1.65), new THREE.Vector3(-0.68, 10.45, -2.75)],
+      0.14,
+      0.04,
+    ],
+    [
+      [new THREE.Vector3(0.02, 8.65, -0.32), new THREE.Vector3(0.82, 10.15, -1.42), new THREE.Vector3(1.58, 11.05, -2.15)],
+      0.13,
+      0.038,
+    ],
+    [
+      [new THREE.Vector3(-0.02, 8.95, -0.38), new THREE.Vector3(-0.92, 10.45, -0.65), new THREE.Vector3(-1.62, 11.25, -0.52)],
+      0.12,
+      0.035,
+    ],
   ];
-  supportBoughs.forEach(([bx, by, bz, rz, rx]) => {
-    const bough = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.24, 2.4, 7), barkM);
-    bough.position.set(bx, by, bz);
-    bough.rotation.set(rx, 0, rz);
-    bough.castShadow = true;
-    tree.add(bough);
+  crownBoughs.forEach(([pts, r0, r1], idx) => {
+    barkParts.push(buildOrganicBranchSegment(pts, r0, r1, 6, 6, 15.2 + idx * 2.1));
   });
 
-  // Prominent protruding Lookout Bough facing the park (+Z in local space)
-  const perchBranch = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, 2.8, 8), barkM);
-  perchBranch.position.set(0.15, 9.25, 1.15);
-  perchBranch.rotation.x = Math.PI * 0.42;
-  perchBranch.castShadow = true;
-  tree.add(perchBranch);
+  // Sculpted protruding Eagle Lookout Bough sweeping cleanly to the exact perch point (0.15, 9.65, 2.05)
+  barkParts.push(
+    buildOrganicBranchSegment(
+      [
+        new THREE.Vector3(0.10, 8.25, -0.05),
+        new THREE.Vector3(0.14, 9.12, 1.02),
+        new THREE.Vector3(0.15, 9.52, 2.12),
+        new THREE.Vector3(0.16, 9.60, 2.52),
+      ],
+      0.16,
+      0.065,
+      6,
+      7,
+      33.7
+    )
+  );
 
-  // Sculpted organic lush canopy crown slightly behind the lookout branch so the eagle silhouette pops cleanly
-  const canopySpecs: [number, number, number, number, boolean][] = [
-    [-0.8, 9.1, -0.9, 2.75, false],
-    [1.3, 8.8, -0.7, 2.45, true],
-    [0.2, 10.6, -1.2, 2.35, true],
-    [-1.4, 7.8, 0.4, 1.95, false],
-    [1.6, 7.6, 0.5, 1.9, false],
-    [-0.1, 9.7, -2.0, 2.1, false],
+  const trunkMesh = new THREE.Mesh(mergeParts(barkParts), barkM);
+  trunkMesh.castShadow = true;
+  trunkMesh.receiveShadow = true;
+  tree.add(trunkMesh);
+
+  // Compact flattened inner shadow pads tucked deep behind the lookout bough (zero giant potato balls!)
+  const coreParts: THREE.BufferGeometry[] = [];
+  const coreSpecs: [number, number, number, number, number, number][] = [
+    [-0.1, 10.15, -1.15, 1.65, 0.72, 1.48],
+    [-1.75, 9.25, -0.88, 1.28, 0.56, 1.16],
+    [1.82, 9.18, -0.78, 1.25, 0.55, 1.15],
+    [-0.25, 10.75, -1.85, 1.18, 0.58, 1.10],
   ];
-  canopySpecs.forEach(([cx, cy, cz, cr, bright], idx) => {
-    const puffGeo = new THREE.IcosahedronGeometry(cr, 2);
-    const pPos = puffGeo.attributes.position;
-    for (let vi = 0; vi < pPos.count; vi++) {
-      const vx = pPos.getX(vi);
-      const vy = pPos.getY(vi);
-      const vz = pPos.getZ(vi);
-      const wave = 1 + Math.sin(vx * 1.4 + idx) * Math.cos(vy * 1.6 - idx) * Math.sin(vz * 1.4) * 0.16;
-      pPos.setXYZ(vi, vx * wave, vy * wave, vz * wave);
+  coreSpecs.forEach(([cx, cy, cz, rx, ry, rz], idx) => {
+    const g = new THREE.IcosahedronGeometry(1.0, 1);
+    const p = g.attributes.position;
+    for (let vi = 0; vi < p.count; vi++) {
+      const vx = p.getX(vi);
+      const vy = p.getY(vi);
+      const vz = p.getZ(vi);
+      const wave = 1 + Math.sin(vx * 2.8 + idx) * Math.cos(vy * 2.4 - idx) * Math.sin(vz * 2.8) * 0.2;
+      p.setXYZ(vi, cx + vx * rx * wave, cy + vy * ry * wave * (vy < -0.1 ? 0.72 : 1), cz + vz * rz * wave);
     }
-    puffGeo.computeVertexNormals();
-    const puff = new THREE.Mesh(puffGeo, bright ? leafBrightM : leafM);
-    puff.position.set(cx, cy, cz);
-    puff.scale.set(1.16, 0.78, 1.12);
-    puff.castShadow = true;
-    tree.add(puff);
+    g.computeVertexNormals();
+    coreParts.push(g);
   });
+  const coreMesh = new THREE.Mesh(mergeParts(coreParts), leafM);
+  coreMesh.castShadow = true;
+  coreMesh.receiveShadow = true;
+  tree.add(coreMesh);
 
-  // Outer leafy alpha-tested sprig cards around the heritage crown perimeter
-  const sprigCardGeo = new THREE.PlaneGeometry(2.8, 2.8);
-  for (let si = 0; si < 8; si++) {
-    const sa = (si / 8) * Math.PI * 2;
-    const card = new THREE.Mesh(sprigCardGeo, sprigM);
-    card.position.set(Math.cos(sa) * 3.1, 8.9 + (si % 2) * 1.1, -0.7 + Math.sin(sa) * 2.5);
-    card.rotation.set(-0.25, -sa + Math.PI * 0.5, (si % 2 ? 0.15 : -0.15));
-    tree.add(card);
-  }
+  // Airy layered botanical foliage crown (36 crossed cupped feathery leaf cards with spherical crown normals!)
+  const crownCX = 0.0;
+  const crownCY = 10.15;
+  const crownCZ = -1.15;
+  const crownHalfH = 2.1;
+  const bouquetSpots: [number, number, number, number][] = [
+    [-2.75, 9.35, -1.08, 2.85],
+    [-1.85, 9.65, -0.15, 2.55],
+    [-2.05, 9.15, -2.05, 2.65],
+    [2.85, 9.25, -0.95, 2.80],
+    [1.95, 9.55, -0.05, 2.50],
+    [2.10, 9.15, -1.95, 2.65],
+    [-0.72, 10.55, -2.82, 2.75],
+    [0.85, 10.45, -2.72, 2.70],
+    [1.62, 11.15, -2.12, 2.60],
+    [-1.65, 11.30, -0.55, 2.55],
+    [-0.85, 11.55, -1.55, 2.65],
+    [0.95, 11.45, -1.10, 2.60],
+    [0.05, 11.85, -1.35, 2.75],
+    [-0.15, 10.25, -0.15, 2.45],
+    [-2.55, 10.45, -1.35, 2.45],
+    [2.45, 10.35, -1.30, 2.45],
+    [0.0, 9.45, -2.65, 2.55],
+    [-1.35, 10.85, -2.35, 2.50],
+  ];
+  const sprigParts: THREE.BufferGeometry[] = [];
+  bouquetSpots.forEach(([bx, by, bz, sz], si) => {
+    const yaw = Math.atan2(bx - crownCX, bz - crownCZ) + (si % 3 - 1) * 0.25;
+    sprigParts.push(
+      buildLeafSprigCard(bx, by, bz, sz, yaw, -0.54, (si % 2 ? 0.18 : -0.18), crownCY, crownHalfH, crownCX, crownCZ),
+      buildLeafSprigCard(
+        bx,
+        by + 0.15,
+        bz,
+        sz * 0.92,
+        yaw + Math.PI * 0.52,
+        -0.18,
+        (si % 2 ? -0.16 : 0.16),
+        crownCY,
+        crownHalfH,
+        crownCX,
+        crownCZ
+      )
+    );
+  });
+  const crownSprigs = new THREE.Mesh(mergeParts(sprigParts), sprigM);
+  crownSprigs.castShadow = true;
+  crownSprigs.receiveShadow = true;
+  tree.add(crownSprigs);
 
   // Compute exact world-space perch point on top of the protruding branch tip
   const localPerch = new THREE.Vector3(0.15, 9.65, 2.05);
@@ -714,9 +812,9 @@ export function buildParkFauna(ctx: ParkFaunaContext): ParkFaunaRuntime {
      1. PHILIPPINE EAGLES (HARIBON): 3 PERCHED IN HIGH TREES + 2 SOARING
      ===================================================================== */
   const perchSpecs: [number, number, number, number][] = [
-    [-53.2, 21.5, Math.PI * 0.42, 0.0], // West Lakeside Overlook -> gazes across Twilight Lake & Park
-    [-12.5, -33.5, Math.PI * 0.08, 2.3], // North Sunrise Forest Ridge -> overlooks Sunrise Hub & Feast Hall
-    [35.8, 8.8, -Math.PI * 0.52, 4.7], // East Canopy Overlook -> watches Grand Carousel & East Gardens
+    [-58.5, 22.5, Math.PI * 0.42, 0.0], // West Wall Lakeside Overlook -> gazes across Twilight Lake & Park
+    [-3.0, -43.5, Math.PI * 0.08, 2.3], // North Wall Overlook -> overlooks Sunrise Hub & Feast Hall
+    [58.5, 11.5, -Math.PI * 0.52, 4.7], // East Wall Overlook -> watches Grand Carousel & East Gardens
   ];
 
   perchSpecs.forEach(([tx, tz, faceYaw, ph]) => {

@@ -35,13 +35,13 @@ export interface GintongSusiBuildResult {
   catchCarOffset: number;
 }
 
-export const GINTONG_SUSI_POS = new THREE.Vector3(16, 0, -34);
+export const GINTONG_SUSI_POS = new THREE.Vector3(23, 0, -38.5);
 export const GINTONG_SUSI_SHEAVE_Y = 35.15;
 export const GINTONG_SUSI_CATCH_OFFSET = 1.08;
 
 /**
  * Builds the redesigned, typhoon-feasible 38m tubular steel Gyro-Drop tower
- * "Tore ng Gintong Susi" at world (16, 0, -34):
+ * "Tore ng Gintong Susi" at world (23, 0, -38.5):
  * - Grounded octagonal concrete-and-adobe seismic loading pavilion with 16 anchor gussets,
  *   perimeter stainless safety fencing, rear-east operator control booth & hydraulic buffers
  * - Bolted-flange cylindrical tubular steel mast with 4 cardinal twin steel guide tracks,
@@ -96,28 +96,28 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     0.032
   );
 
-  // Illuminated heritage maroon-steel for the main tubular mast with warm glowing filigree seams
+  // Illuminated heritage maroon-steel for the main tubular mast with radiant glowing filigree seams
   const mastSteel = regBump(
     new THREE.MeshStandardMaterial({
       map: tex.filigree(),
       emissiveMap: tex.filigree(),
       bumpMap: tex.filigreeBump(),
-      color: 0x622232,
-      emissive: 0xffba52,
-      emissiveIntensity: 0.55,
-      metalness: 0.54,
-      roughness: 0.38,
+      color: 0x7c2d3f,
+      emissive: 0xffcb63,
+      emissiveIntensity: 1.25,
+      metalness: 0.48,
+      roughness: 0.34,
     }),
-    0.038
+    0.04
   );
 
-  // Warm-gold architectural LED strip material for the illuminated tower body channels & flange bands
+  // Bright warm-gold architectural LED strip material for the illuminated tower body channels & rings
   const mastLedMat = new THREE.MeshStandardMaterial({
-    color: 0xfff6da,
-    emissive: 0xffcf6e,
-    emissiveIntensity: 2.15,
-    metalness: 0.12,
-    roughness: 0.18,
+    color: 0xfffce8,
+    emissive: 0xffd878,
+    emissiveIntensity: 3.0,
+    metalness: 0.1,
+    roughness: 0.14,
   });
 
   const gunmetalSteel = new THREE.MeshStandardMaterial({
@@ -342,13 +342,75 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     tw.add(gCap);
   }
 
+  // Curved Steel-and-Brass Gondola Boarding Stairway & Elevated Loading Catwalk (r = 4.28m, clears 3.63m gondola sweep!)
+  // Climbs smoothly from SW Boarding Arch opening (angle = 2.02, y = 0.28m) around the South rim to y = 3.55m
+  const stairR = 4.26;
+  const stairSteps = 12;
+  const stairStartA = 2.02;
+  const stairEndA = 0.96;
+  const stairY0 = 0.32;
+  const stairY1 = 3.54;
+  for (let s = 0; s < stairSteps; s++) {
+    const u = s / (stairSteps - 1);
+    const a = THREE.MathUtils.lerp(stairStartA, stairEndA, u);
+    const sy = THREE.MathUtils.lerp(stairY0, stairY1, u);
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.12, 0.44), gunmetalSteel);
+    tread.position.set(Math.cos(a) * stairR, sy, Math.sin(a) * stairR);
+    tread.rotation.y = -a;
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    tw.add(tread);
+
+    // Outer brass safety baluster & handrail segment
+    if (s % 2 === 0 || s === stairSteps - 1) {
+      const postH = sy - 0.16;
+      const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, Math.max(0.25, postH), 6), gunmetalSteel);
+      sup.position.set(Math.cos(a) * (stairR + 0.36), 0.16 + postH * 0.5, Math.sin(a) * (stairR + 0.36));
+      tw.add(sup);
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.035, 0.96, 6), brushedBrass);
+      bal.position.set(Math.cos(a) * (stairR + 0.36), sy + 0.52, Math.sin(a) * (stairR + 0.36));
+      tw.add(bal);
+    }
+  }
+  // Curved outer handrail bar following stair incline
+  for (let s = 0; s < stairSteps - 1; s++) {
+    const u0 = s / (stairSteps - 1);
+    const u1 = (s + 1) / (stairSteps - 1);
+    const a0 = THREE.MathUtils.lerp(stairStartA, stairEndA, u0);
+    const a1 = THREE.MathUtils.lerp(stairStartA, stairEndA, u1);
+    const p0 = new THREE.Vector3(Math.cos(a0) * (stairR + 0.36), THREE.MathUtils.lerp(stairY0, stairY1, u0) + 0.98, Math.sin(a0) * (stairR + 0.36));
+    const p1 = new THREE.Vector3(Math.cos(a1) * (stairR + 0.36), THREE.MathUtils.lerp(stairY0, stairY1, u1) + 0.98, Math.sin(a1) * (stairR + 0.36));
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, dir.length() + 0.04, 6), brushedBrass);
+    rail.position.lerpVectors(p0, p1, 0.5);
+    rail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    tw.add(rail);
+  }
+  // Elevated Gondola Boarding Catwalk Landing (angle = 0.96 -> 0.52 at y = 3.55m, level with catchDeck)
+  for (let l = 0; l < 4; l++) {
+    const a = THREE.MathUtils.lerp(0.92, 0.54, l / 3);
+    const deckSeg = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, 0.62), gunmetalSteel);
+    deckSeg.position.set(Math.cos(a) * stairR, stairY1, Math.sin(a) * stairR);
+    deckSeg.rotation.y = -a;
+    deckSeg.receiveShadow = true;
+    tw.add(deckSeg);
+    if (l === 0 || l === 3) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, stairY1 - 0.16, 7), gunmetalSteel);
+      col.position.set(Math.cos(a) * (stairR + 0.34), 0.16 + (stairY1 - 0.16) * 0.5, Math.sin(a) * (stairR + 0.34));
+      tw.add(col);
+      const railPost = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.035, 0.96, 6), brushedBrass);
+      railPost.position.set(Math.cos(a) * (stairR + 0.34), stairY1 + 0.52, Math.sin(a) * (stairR + 0.34));
+      tw.add(railPost);
+    }
+  }
+
   // Rear-East Ride Operator Control Booth & Electrical/Hydraulic Cabinet (cleanly clear of gondola sweep & SW queue)
   const opsGroup = new THREE.Group();
   opsGroup.position.set(4.55, 0, -2.55);
   opsGroup.rotation.y = Math.atan2(-4.55, 2.55); // Faces inward toward the drop tower
 
-  const opsPad = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.46, 2.0), concreteMat);
-  opsPad.position.y = 0.08;
+  const opsPad = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.46, 2.0), concreteMat);
+  opsPad.position.set(0.52, 0.08, 0);
   opsPad.receiveShadow = true;
   opsGroup.add(opsPad);
 
@@ -427,10 +489,10 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     brassRing.rotation.x = Math.PI / 2;
     brassRing.position.y = fy + 0.07;
     tw.add(brassRing);
-    // Recessed warm-gold LED light band ringing each structural drum joint
-    const ledRing = new THREE.Mesh(new THREE.TorusGeometry(1.485, 0.034, 6, 28), mastLedMat);
+    // Bold warm-gold LED light band ringing each structural drum joint
+    const ledRing = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.062, 8, 28), mastLedMat);
     ledRing.rotation.x = Math.PI / 2;
-    ledRing.position.y = fy - 0.03;
+    ledRing.position.y = fy - 0.04;
     tw.add(ledRing);
 
     // Flange perimeter bolts (Eco LOD)
@@ -442,41 +504,64 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     }
   }
 
-  // 4 Vertical Warm-Gold Architectural LED Light Channels running cleanly up the tubular steel body
+  // Lower catch-deck glowing under-rim LED ring
+  const catchLedRing = new THREE.Mesh(new THREE.TorusGeometry(3.55, 0.055, 6, 28), mastLedMat);
+  catchLedRing.rotation.x = Math.PI / 2;
+  catchLedRing.position.y = 3.42;
+  tw.add(catchLedRing);
+
+  // 4 Bold Intercardinal Vertical Warm-Gold Architectural LED Light Channels up the tubular steel body
   for (let li = 0; li < 4; li++) {
     const la = (li / 4) * Math.PI * 2 + Math.PI / 4;
     const ledGroup = new THREE.Group();
     ledGroup.rotation.y = la;
 
-    // Upper shaft continuous vertical LED channel (y = 13.7..34.4m, cleanly above copper brake fins)
-    const upperHousing = new THREE.Mesh(new THREE.BoxGeometry(0.06, 20.7, 0.2), darkMachinery);
+    // Upper shaft wide vertical LED light bar (y = 13.7..34.4m, cleanly above copper brake fins)
+    const upperHousing = new THREE.Mesh(new THREE.BoxGeometry(0.07, 20.7, 0.3), darkMachinery);
     upperHousing.position.set(1.39, 24.05, 0);
     ledGroup.add(upperHousing);
-    const upperStrip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 20.6, 0.11), mastLedMat);
-    upperStrip.position.set(1.425, 24.05, 0);
+    const upperStrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 20.6, 0.21), mastLedMat);
+    upperStrip.position.set(1.435, 24.05, 0);
     ledGroup.add(upperStrip);
 
-    // Lower brake-zone twin flanking LED accent strips hugging either side of the brake backing spine
-    for (const lz of [-0.23, 0.23]) {
-      const lowerStrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 8.8, 0.065), mastLedMat);
-      lowerStrip.position.set(1.41, 9.0, lz);
+    // Lower brake-zone twin flanking LED light bars hugging either side of the brake backing spine
+    for (const lz of [-0.25, 0.25]) {
+      const lowerStrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 8.9, 0.11), mastLedMat);
+      lowerStrip.position.set(1.42, 9.0, lz);
       ledGroup.add(lowerStrip);
     }
 
     tw.add(ledGroup);
   }
 
-  // Soft warm shaft wash lights & atmospheric glow halos so the mast body radiates warm golden light
-  const lowerShaftLight = new THREE.PointLight(0xffcb6b, 14.5, 28, 0.75);
-  lowerShaftLight.position.set(0, 13.5, 3.3);
+  // 8 Full-Height Vertical Warm-Gold Accent LED Strips flanking all 4 cardinal guide rails (360° visibility)
+  for (let qi = 0; qi < 4; qi++) {
+    const qa = (qi / 4) * Math.PI * 2;
+    const railLedGroup = new THREE.Group();
+    railLedGroup.rotation.y = qa;
+    for (const rz of [-0.35, 0.35]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 29.8, 0.08), mastLedMat);
+      strip.position.set(1.41, 19.5, rz);
+      railLedGroup.add(strip);
+    }
+    tw.add(railLedGroup);
+  }
+
+  // 360° warm architectural shaft wash lights & atmospheric glow halos along the entire body
+  const lowerShaftLight = new THREE.PointLight(0xffcf6e, 24.0, 34, 0.6);
+  lowerShaftLight.position.set(0, 12.0, 4.2);
   tw.add(lowerShaftLight);
 
-  const upperShaftLight = new THREE.PointLight(0xffcb6b, 14.5, 28, 0.75);
-  upperShaftLight.position.set(0, 26.5, 3.3);
+  const upperShaftLight = new THREE.PointLight(0xffcf6e, 24.0, 34, 0.6);
+  upperShaftLight.position.set(0, 24.5, 4.2);
   tw.add(upperShaftLight);
 
-  for (const gy of [11.5, 20.5, 29.5]) {
-    glow(tw, 0, gy, 0, 7.2, gGold, true);
+  const rearShaftLight = new THREE.PointLight(0xffcf6e, 20.0, 34, 0.6);
+  rearShaftLight.position.set(0, 18.0, -4.2);
+  tw.add(rearShaftLight);
+
+  for (const gy of [7.5, 13.5, 19.5, 25.5, 31.5]) {
+    glow(tw, 0, gy, 0, 9.8, gGold);
   }
 
   // 4 Cardinal Twin Vertical Steel Guide Tracks (y = 3.6..34.5m, max radius = 1.62m)
@@ -583,6 +668,12 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
   catwalkTrim.position.y = catwalkY + 0.11;
   tw.add(catwalkTrim);
 
+  // Glowing LED rim beneath the service catwalk
+  const catwalkLed = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.05, 6, 28), mastLedMat);
+  catwalkLed.rotation.x = Math.PI / 2;
+  catwalkLed.position.y = catwalkY - 0.06;
+  tw.add(catwalkLed);
+
   // Compact under-catwalk radial structural brackets (y = 34.26..34.60m, cleanly clear of catchCar)
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
@@ -607,8 +698,8 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     twDetail.add(ringRail);
   }
 
-  // Cylindrical Hoist Machinery Drum House (y = 34.77..36.68m)
-  const motorHouse = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 2.02, 1.9, 24), maroonSteel);
+  // Cylindrical Hoist Machinery Drum House (y = 34.77..36.68m) — illuminated to match the mast body
+  const motorHouse = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 2.02, 1.9, 24), mastSteel);
   motorHouse.position.y = 35.72;
   motorHouse.castShadow = true;
   tw.add(motorHouse);
@@ -621,6 +712,11 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
   const motorCornice = new THREE.Mesh(new THREE.CylinderGeometry(2.14, 2.0, 0.24, 24), brushedBrass);
   motorCornice.position.y = 36.64;
   tw.add(motorCornice);
+
+  const motorTopLed = new THREE.Mesh(new THREE.TorusGeometry(2.06, 0.055, 6, 28), mastLedMat);
+  motorTopLed.rotation.x = Math.PI / 2;
+  motorTopLed.position.y = 36.48;
+  tw.add(motorTopLed);
 
   // Louvered motor ventilation panels around machinery drum (Eco LOD)
   for (let i = 0; i < 4; i++) {

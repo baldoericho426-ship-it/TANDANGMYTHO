@@ -115,12 +115,12 @@ export interface SpatialAudioSample {
 
 // Park grounds interior volume box (inside Welcome Arch gates & attraction perimeter)
 const PARK_BOUNDS = {
-  minX: -46,
-  maxX: 46,
+  minX: -62,
+  maxX: 62,
   minY: 0,
   maxY: 42,
-  minZ: -44,
-  maxZ: 48,
+  minZ: -47,
+  maxZ: 50,
 } as const;
 const BGM_BASE_VOLUME = 50; // Cozy park grounds baseline when strolling calmly
 const BGM_MAX_THRILL_VOLUME = 66; // Exciting cinematic swell during active drops, loops, & sweeps
@@ -129,11 +129,11 @@ const BGM_CAROUSEL_DUCK_VOLUME = 23; // Cleanly ducks main BGM when Carousel wal
 const BGM_FADE_OUTSIDE_DIST = 34; // 0m outside = full park BGM, >=34m outside = 0%
 
 // Static 3D anchors for thrill rides & Diwata rapids
-const BAKUNAWA_ANCHOR: readonly [number, number, number] = [-34, 8, -4];
-const SARIMANOK_ANCHOR: readonly [number, number, number] = [-24, 20, -28];
-const TOWER_UPPER_ANCHOR: readonly [number, number, number] = [16, 18, -34];
-const TOWER_BASE_ANCHOR: readonly [number, number, number] = [16, 6, -34];
-const DIWATA_ANCHOR: readonly [number, number, number] = [34, 4, -14];
+const BAKUNAWA_ANCHOR: readonly [number, number, number] = [-43.5, 8, -2.5];
+const SARIMANOK_ANCHOR: readonly [number, number, number] = [-32, 20, -32.5];
+const TOWER_UPPER_ANCHOR: readonly [number, number, number] = [23, 18, -38.5];
+const TOWER_BASE_ANCHOR: readonly [number, number, number] = [23, 6, -38.5];
+const DIWATA_ANCHOR: readonly [number, number, number] = [37.2, 4, -20.0];
 
 const SCREAM_MAX_VOLUME = 55;
 const DIWATA_CHEER_MAX_FACTOR = 0.42; // Lighter splash cheers (~23% max) vs. 55% coasters/drop tower
@@ -142,8 +142,8 @@ const SCREAM_ANCHOR_FAR_DIST = 32; // >= 32m (Central Plaza, Entrance, Carousel)
 const SCREAM_VEHICLE_NEAR_DIST = 6;
 const SCREAM_VEHICLE_FAR_DIST = 22; // Live train/gondola proximity stays 0.0 from Feast Hall & Central Plaza
 
-// Grand Carousel Music Zone (center [26, 4.5, 14] in East Family Wing)
-const CAROUSEL_ANCHOR: readonly [number, number, number] = [26, 4.5, 14];
+// Grand Carousel Music Zone (center [41, 4.5, 18] in East Family Wing)
+const CAROUSEL_ANCHOR: readonly [number, number, number] = [41, 4.5, 18];
 const CAROUSEL_IDLE_VOLUME = 16; // Soft whimsical music-box idle while boarding/stopped
 const CAROUSEL_SPIN_MAX_VOLUME = 48; // Full festive waltz while spinning & galloping
 const CAROUSEL_NEAR_DIST = 11.5; // <= 11.5m (or Carousel POV) -> full carousel zone

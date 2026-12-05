@@ -167,6 +167,7 @@ export default function App() {
     cameraMode: 'third',
     pointerLocked: false,
     nearby: null,
+    rideState: null,
   });
 
   const anyModalOpen = guideOpen || feastOpen || ticketOpen || searchOpen;
@@ -233,7 +234,9 @@ export default function App() {
 
   const handlePlayerInteract = useCallback(
     (target: NearbyInteractable) => {
-      if (target.kind === 'ride' && target.rideId) {
+      if (target.kind === 'scangate') {
+        engineRef.current?.triggerTurnstileLane(target.laneIndex ?? 1);
+      } else if (target.kind === 'ride' && target.rideId) {
         handleEnterPov(target.rideId);
       } else if (target.kind === 'ticket') {
         closeAllOverlays();
@@ -1211,8 +1214,8 @@ export default function App() {
               />
             )}
 
-            {/* Nearby Interactable Prompt */}
-            {playerHud.nearby && (
+            {/* Nearby Interactable Prompt (walking only) */}
+            {playerHud.nearby && !playerHud.rideState && (
               <div className="fixed bottom-32 md:bottom-24 left-1/2 -translate-x-1/2 pointer-events-auto">
                 <button
                   type="button"
@@ -1231,6 +1234,141 @@ export default function App() {
                     </span>
                   </div>
                 </button>
+              </div>
+            )}
+
+            {/* Walk Mode Ride Queue / Boarding Status Card */}
+            {playerHud.rideState &&
+              (playerHud.rideState.activity === 'queued' ||
+                playerHud.rideState.activity === 'boarding') && (
+                <div className="fixed bottom-[76px] md:bottom-[72px] left-1/2 -translate-x-1/2 pointer-events-auto w-[min(92vw,420px)]">
+                  <div className="hud-surface rounded-xl px-4 py-3 border-[#D4AF37]/55">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#C6B7A9]">
+                          {playerHud.rideState.activity === 'boarding'
+                            ? 'Boarding Gate Open'
+                            : 'In Ride Line'}
+                        </div>
+                        <div className="font-myth text-sm font-semibold text-[#FAF3E3] truncate mt-0.5">
+                          {playerHud.rideState.rideName}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          engineRef.current?.leavePlayerRideOrQueue();
+                        }}
+                        className="shrink-0 px-2.5 h-8 rounded-lg bg-[#2E1422] hover:bg-[#4A1426] border border-[#D4AF37]/35 text-[11px] font-medium text-[#FAF3E3] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        Leave Line (X)
+                      </button>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#C6B7A9] tabular-nums">
+                      <span>
+                        {playerHud.rideState.activity === 'boarding'
+                          ? playerHud.rideState.boardingStageLabel || 'Walking to Ride'
+                          : playerHud.rideState.positionInLine === 1
+                            ? 'Next · Waiting for Stop'
+                            : `Spot #${playerHud.rideState.positionInLine} of ${playerHud.rideState.totalInLine}`}
+                      </span>
+                      <span className="truncate text-[#F2D28B]">
+                        {playerHud.rideState.ridePhase}
+                        {playerHud.rideState.estWaitSec > 0
+                          ? ` · ~${playerHud.rideState.estWaitSec}s`
+                          : ''}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 h-1 w-full rounded-full bg-[#160D17] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] ${
+                          playerHud.rideState.activity === 'boarding'
+                            ? 'duration-100 bg-emerald-400'
+                            : 'duration-300 bg-[#D4AF37]'
+                        }`}
+                        style={{
+                          width: `${
+                            playerHud.rideState.activity === 'boarding'
+                              ? Math.max(8, Math.round(playerHud.rideState.boardingProgress * 100))
+                              : Math.round(
+                                  ((playerHud.rideState.totalInLine -
+                                    playerHud.rideState.positionInLine +
+                                    1) /
+                                    Math.max(1, playerHud.rideState.totalInLine)) *
+                                    100
+                                )
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            {/* Walk Mode Live On-Ride Telemetry & Exit Bar */}
+            {playerHud.rideState && playerHud.rideState.activity === 'riding' && (
+              <div className="fixed bottom-[76px] md:bottom-[72px] left-1/2 -translate-x-1/2 pointer-events-auto w-[min(94vw,470px)]">
+                <div className="hud-surface rounded-xl px-4 py-3 border-[#D4AF37]/60">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-[#F2D28B] tabular-nums">
+                        <span className="truncate">{playerHud.rideState.ridePhase}</span>
+                        <span className="text-[#C6B7A9]">&middot;</span>
+                        <span className="text-[#C6B7A9]">
+                          {Math.round(playerHud.rideState.tripProgress * 100)}%
+                        </span>
+                      </div>
+                      <div className="font-myth text-sm font-semibold text-[#FAF3E3] truncate mt-0.5">
+                        {playerHud.rideState.shortName}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          engineRef.current?.togglePlayerView();
+                        }}
+                        className="px-2.5 h-8 rounded-lg bg-[#2E1422] hover:bg-[#4A1426] border border-[#D4AF37]/30 text-[11px] font-medium text-[#FAF3E3] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        {playerHud.cameraMode === 'third' ? '3rd' : '1st'} (V)
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          engineRef.current?.leavePlayerRideOrQueue();
+                        }}
+                        className="px-2.5 h-8 rounded-lg bg-[#D4AF37] hover:bg-[#F2D28B] text-[#240A10] text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        Exit Ride (X)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[11px] text-[#C6B7A9] tabular-nums">
+                    <span>
+                      ALT {playerHud.rideState.altitudeM.toFixed(1)}m &middot;{' '}
+                      {Math.round(playerHud.rideState.speedKmh)} km/h &middot;{' '}
+                      {playerHud.rideState.gForce.toFixed(1)}G
+                    </span>
+                    <span className="hidden sm:inline text-[10px]">Mouse Look Around</span>
+                  </div>
+
+                  <div className="mt-2 h-1 w-full rounded-full bg-[#160D17] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#D4AF37] transition-[width] duration-150"
+                      style={{ width: `${Math.round(playerHud.rideState.tripProgress * 100)}%` }}
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1270,65 +1408,69 @@ export default function App() {
             </div>
 
             {/* Optional Single-Line Desktop Control Hint */}
-            {showWalkHints && (
+            {showWalkHints && !playerHud.rideState && (
               <div className="hidden lg:block fixed bottom-[68px] left-1/2 -translate-x-1/2 px-3 py-1 rounded-md bg-[#1A0D18]/85 border border-[#D4AF37]/22 text-[11px] text-[#C6B7A9] whitespace-nowrap">
                 WASD Move &middot; Shift Sprint &middot; Space Jump &middot;{' '}
                 {playerHud.pointerLocked ? 'Mouse Look (Esc Unlock)' : 'Click / Drag Look'} &middot; V View &middot; ? All Keys
               </div>
             )}
 
-            {/* Mobile Analog Thumbstick (Bottom-Left) */}
-            <div className="md:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 pointer-events-auto flex flex-col items-start gap-2">
-              <div className="hud-surface rounded-lg px-2.5 py-1 flex items-center gap-2">
-                <span className="font-mono text-[10px] uppercase text-[#C6B7A9]">
-                  {playerHud.isSprinting ? 'RUN' : 'STA'}
-                </span>
-                <div className="w-16 h-1.5 rounded-full bg-[#160D17] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${
-                      playerHud.stamina < 25
-                        ? 'bg-red-400'
-                        : playerHud.isSprinting
-                          ? 'bg-[#F2D28B]'
-                          : 'bg-[#D4AF37]'
-                    }`}
-                    style={{ width: `${playerHud.stamina}%` }}
-                  />
+            {/* Mobile Analog Thumbstick (Bottom-Left, hidden while queued/riding) */}
+            {!playerHud.rideState && (
+              <div className="md:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 pointer-events-auto flex flex-col items-start gap-2">
+                <div className="hud-surface rounded-lg px-2.5 py-1 flex items-center gap-2">
+                  <span className="font-mono text-[10px] uppercase text-[#C6B7A9]">
+                    {playerHud.isSprinting ? 'RUN' : 'STA'}
+                  </span>
+                  <div className="w-16 h-1.5 rounded-full bg-[#160D17] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        playerHud.stamina < 25
+                          ? 'bg-red-400'
+                          : playerHud.isSprinting
+                            ? 'bg-[#F2D28B]'
+                            : 'bg-[#D4AF37]'
+                      }`}
+                      style={{ width: `${playerHud.stamina}%` }}
+                    />
+                  </div>
                 </div>
+                <VirtualThumbstick onChange={handleJoystickChange} />
               </div>
-              <VirtualThumbstick onChange={handleJoystickChange} />
-            </div>
+            )}
 
-            {/* Mobile Right-Thumb Action Cluster */}
-            <div className="md:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 pointer-events-auto flex flex-col items-end gap-2">
-              <div className="flex items-center gap-1.5">
+            {/* Mobile Right-Thumb Action Cluster (hidden while queued/riding since Ride Card holds actions) */}
+            {!playerHud.rideState && (
+              <div className="md:hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 pointer-events-auto flex flex-col items-end gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.togglePlayerView()}
+                    className="hud-surface rounded-lg px-3 min-h-[40px] text-xs font-medium text-[#F2D28B] cursor-pointer"
+                  >
+                    {playerHud.cameraMode === 'third' ? '3rd' : '1st'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetMode('explore')}
+                    className="hud-surface rounded-lg px-3 min-h-[40px] text-xs font-medium text-[#FAF3E3] border-[#D4AF37]/30 cursor-pointer"
+                  >
+                    Exit
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.togglePlayerView()}
-                  className="hud-surface rounded-lg px-3 min-h-[40px] text-xs font-medium text-[#F2D28B] cursor-pointer"
+                  aria-label="Jump"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.triggerPlayerJump();
+                  }}
+                  className="w-14 h-14 rounded-full bg-[#D4AF37] active:bg-[#F2D28B] text-[#240A10] border border-[#FAF3E3]/70 font-bold text-[11px] tracking-wider active:scale-95 transition cursor-pointer"
                 >
-                  {playerHud.cameraMode === 'third' ? '3rd' : '1st'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetMode('explore')}
-                  className="hud-surface rounded-lg px-3 min-h-[40px] text-xs font-medium text-[#FAF3E3] border-[#D4AF37]/30 cursor-pointer"
-                >
-                  Exit
+                  JUMP
                 </button>
               </div>
-              <button
-                type="button"
-                aria-label="Jump"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  engineRef.current?.triggerPlayerJump();
-                }}
-                className="w-14 h-14 rounded-full bg-[#D4AF37] active:bg-[#F2D28B] text-[#240A10] border border-[#FAF3E3]/70 font-bold text-[11px] tracking-wider active:scale-95 transition cursor-pointer"
-              >
-                JUMP
-              </button>
-            </div>
+            )}
           </div>
         )}
       </div>

@@ -10,8 +10,23 @@ import {
   shortestAngleDelta,
 } from './HumanAnimationKinematics';
 import { getDetailedHumanGeometries, getHumanContactShadowMaterial } from './RealisticHumanBuilder';
+import { RideSeatPose } from './RidePhysicsSystem';
+import {
+  PlayerRideActivity,
+  RIDE_QUEUE_LIST,
+  RideCycleInfo,
+  RideQueueStateMachine,
+  WalkRideHudState,
+} from './RideQueueSystem';
 import { SARIMANOK_MASCOT_SPEC } from './SarimanokMascotBuilder';
 import { markDynamicSubtree } from './SceneOptimizer';
+import {
+  buildRideBoardingWaypoints,
+  computePolylineLength,
+  PolylineSample,
+  samplePolylineAtDistance,
+  Waypoint3D,
+} from './RideBoardingKinematics';
 
 /* ============================================================================
  *  PURE, UNIT-TESTABLE PLAYER PHYSICS, ZONE & INTERACTION MATH
@@ -61,8 +76,9 @@ export interface NearbyInteractable {
   id: string;
   label: string;
   actionLabel: string;
-  kind: 'ride' | 'ticket' | 'feast' | 'mascot';
+  kind: 'ride' | 'ticket' | 'feast' | 'mascot' | 'scangate';
   rideId?: RideId;
+  laneIndex?: number;
   x: number;
   z: number;
   distance: number;
@@ -77,6 +93,7 @@ export interface PlayerHudSnapshot {
   cameraMode: PlayerCameraMode;
   pointerLocked: boolean;
   nearby: NearbyInteractable | null;
+  rideState: WalkRideHudState | null;
 }
 
 export const PLAYER_WALK_SPEED = 5.8;
@@ -85,7 +102,7 @@ export const PLAYER_JUMP_SPEED = 7.4;
 export const PLAYER_GRAVITY = 21.0;
 export const PLAYER_COYOTE_TIME = 0.11;
 export const PLAYER_JUMP_BUFFER = 0.12;
-export const PLAYER_RADIUS = 0.48;
+export const PLAYER_RADIUS = 0.3;
 export const PLAYER_EYE_HEIGHT = 1.62;
 
 export function createInitialPlayerState(x = 0, z = 69.2, yaw = 0): PlayerSimState {
@@ -294,11 +311,11 @@ export function resolveParkZoneLabel(x: number, z: number, y = 0): string {
   if (x < -18 && z > 25 && z < 45) return 'TINDAHAN NG AGIMAT & SOUTH EXIT';
   if (x > 18 && z > 25 && z < 45) return 'KLINIKA NG BABAYLAN & INFO HUB';
   if (x < -19 && z > 8 && z <= 25) return 'LAKESIDE BOARDWALK PIER';
-  if (x > 16 && z > 5 && z <= 25) return 'GRAND CAROUSEL PLAZA';
+  if (x > 16 && z > 4 && z <= 26) return 'GRAND CAROUSEL PLAZA';
   if (x < -14 && z <= 8 && z > -22) return 'TILAOK LABAN SA BAKUNAWA';
   if (x < -8 && z <= -22) return 'LIPAD NG SARIMANOK SKY-STATION';
-  if (x >= -8 && x <= 26 && z <= -18) return 'SUNRISE HUB & TORE NG GINTONG SUSI';
-  if (x > 16 && z <= 5 && z > -26) return 'AGOS NG DIWATA RAPIDS';
+  if (x >= -8 && x <= 31 && z <= -18) return 'SUNRISE HUB & TORE NG GINTONG SUSI';
+  if (x > 16 && z <= 5 && z > -32) return 'AGOS NG DIWATA RAPIDS';
   return 'TANDANG MYTHOS PROMENADE';
 }
 
@@ -322,14 +339,48 @@ const INTERACT_POINTS: Omit<NearbyInteractable, 'distance'>[] = [
     z: SARIMANOK_MASCOT_SPEC.z,
   },
   { id: 'feast', label: 'Dap-ay Feast Hall', actionLabel: 'View Fiesta Menu', kind: 'feast', x: 0, z: 1.8 },
-  { id: 'carousel', label: 'Karwahe ng Kambal na Tandang', actionLabel: 'Ride Carousel POV', kind: 'ride', rideId: 'carousel', x: 26, z: 16.5 },
-  { id: 'bakunawa', label: 'Tilaok Laban sa Bakunawa', actionLabel: 'Board Coaster POV', kind: 'ride', rideId: 'bakunawa', x: -24, z: 2.5 },
-  { id: 'sarimanok', label: 'Lipad ng Sarimanok', actionLabel: 'Board Glider POV', kind: 'ride', rideId: 'sarimanok', x: -18, z: -21 },
-  { id: 'gintongsusi', label: 'Tore ng Gintong Susi', actionLabel: 'Board Drop Tower POV', kind: 'ride', rideId: 'gintongsusi', x: 14, z: -26 },
-  { id: 'diwata', label: 'Agos ng Diwata Rapids', actionLabel: 'Board River Raft POV', kind: 'ride', rideId: 'diwata', x: 26, z: -8 },
+  ...RIDE_QUEUE_LIST.map((spec) => {
+    const tail = spec.slots[spec.slots.length - 1];
+    const mid = spec.slots[Math.max(0, spec.slots.length - 2)];
+    return {
+      id: spec.rideId,
+      label: spec.name,
+      actionLabel: `Line Up · ${spec.shortName}`,
+      kind: 'ride' as const,
+      rideId: spec.rideId,
+      x: (tail[0] + mid[0]) * 0.5,
+      z: (tail[1] + mid[1]) * 0.5,
+    };
+  }),
 ];
 
-export function findNearbyInteractable(x: number, z: number, maxRange = 10.5): NearbyInteractable | null {
+const SCAN_GATE_LANE_XS = [-2.55, -0.85, 0.85, 2.55] as const;
+
+export function findNearbyInteractable(
+  x: number,
+  z: number,
+  maxRange = 10.5,
+  isScanGateOpen?: (laneIndex: number) => boolean
+): NearbyInteractable | null {
+  // Prioritize the nearest optical pass-scanner speed gate when standing directly in front of the turnstile lanes
+  if (Math.abs(z - 53.0) <= 2.35 && Math.abs(x) <= 3.65) {
+    const laneIdx = Math.max(0, Math.min(3, Math.floor((x + 3.4) / 1.7)));
+    if (isScanGateOpen && isScanGateOpen(laneIdx)) {
+      return null;
+    }
+    const laneX = SCAN_GATE_LANE_XS[laneIdx];
+    return {
+      id: `scangate-${laneIdx + 1}`,
+      label: `Pass Scanner · Lane ${laneIdx + 1}`,
+      actionLabel: 'Scan Pass to Open',
+      kind: 'scangate',
+      laneIndex: laneIdx,
+      x: laneX,
+      z: 53.0,
+      distance: Math.hypot(x - laneX, z - 53.0),
+    };
+  }
+
   let best: NearbyInteractable | null = null;
   let bestDist = maxRange;
   for (let i = 0; i < INTERACT_POINTS.length; i++) {
@@ -549,6 +600,11 @@ export interface PlayerControllerCallbacks {
   onFootstep?: (sprinting: boolean) => void;
   onJump?: () => void;
   onLand?: () => void;
+  isScanGateOpen?: (laneIndex: number) => boolean;
+  getRideCycleInfo?: (rideId: RideId) => RideCycleInfo;
+  sampleRideSeatPose?: (rideId: RideId, out: RideSeatPose) => boolean;
+  onRideQueueWave?: (rideId: RideId, playerStillQueued: boolean) => void;
+  onRideActivityChange?: (activity: PlayerRideActivity, rideId: RideId | null) => void;
 }
 
 export class PlayerWalkController {
@@ -582,6 +638,66 @@ export class PlayerWalkController {
   private smoothTurnRate = 0;
   private curPose: PlayerPoseChannels = createNeutralPlayerPose();
   private targetPose: PlayerPoseChannels = createNeutralPlayerPose();
+
+  // Walk Mode real ride queue & live vehicle riding state
+  private rideQueue = new RideQueueStateMachine();
+  private currentRideHud: WalkRideHudState | null = null;
+  private lastNotifiedRideActivity: PlayerRideActivity = 'walking';
+  private rideLookYaw = 0;
+  private rideLookPitch = 0;
+  private rideCamInitialized = false;
+  private rideCamFov = 60;
+  private rideCamSmoothUp = new THREE.Vector3(0, 1, 0);
+  private rideCamWorldUp = new THREE.Vector3(0, 1, 0);
+  private rideCamFwd = new THREE.Vector3();
+  private rideCamRight = new THREE.Vector3();
+  private rideCamUp = new THREE.Vector3();
+  private rideCamQuat = new THREE.Quaternion();
+  private rideSeatScratch: RideSeatPose = {
+    position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    forward: new THREE.Vector3(0, 0, -1),
+    up: new THREE.Vector3(0, 1, 0),
+    thrill: 0,
+    brace: 0,
+    straddle: false,
+    scale: 1,
+    camBackDist: 3.3,
+    camUpOffset: 1.5,
+  };
+  private boardingActive = false;
+  private boardingClimbStarted = false;
+  private boardingClimbStartYaw = 0;
+  private boardingStartPos = new THREE.Vector3();
+  private boardingDeckPos = new THREE.Vector3();
+  private boardingPath: Waypoint3D[] = [];
+  private boardingPathLen = 0;
+  private boardingPolyScratch: PolylineSample = {
+    x: 0,
+    y: 0,
+    z: 0,
+    dirX: 0,
+    dirY: 0,
+    dirZ: 1,
+    yaw: 0,
+    isClimbingStairs: false,
+  };
+  private boardingClimbStartPose: PlayerPoseChannels = createNeutralPlayerPose();
+  private boardingStandQuat = new THREE.Quaternion();
+  private boardingWalkCamPos = new THREE.Vector3();
+  private boardingWalkCamLook = new THREE.Vector3();
+  private boardingRideCamPos = new THREE.Vector3();
+  private boardingRideCamLook = new THREE.Vector3();
+
+  // Smooth parabolic hop-off disembark transition when a Walk Mode ride completes
+  private disembarkActive = false;
+  private disembarkProgress = 0;
+  private disembarkStartPos = new THREE.Vector3();
+  private disembarkEndPos = new THREE.Vector3();
+  private disembarkStartQuat = new THREE.Quaternion();
+  private disembarkEndYaw = 0;
+  private disembarkStartScale = 1;
+  private disembarkStraddle = false;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -647,17 +763,127 @@ export class PlayerWalkController {
     this.jumpQueued = true;
   }
 
+  public getActiveRideActivity(): { activity: PlayerRideActivity; rideId: RideId | null } {
+    return {
+      activity: this.rideQueue.getActivity(),
+      rideId: this.rideQueue.getActiveRide(),
+    };
+  }
+
+  /**
+   * Communicates to RidePhysicsSystem which ride must stay halted at 0 km/h while the
+   * player is walking & climbing aboard, or which ride has the player waiting #1 in line.
+   */
+  public getBoardingControl(): { holdRide: RideId | null; waitingFrontRide: RideId | null } {
+    const act = this.rideQueue.getActivity();
+    const rideId = this.rideQueue.getActiveRide();
+    if (!this.active || !rideId) {
+      return { holdRide: null, waitingFrontRide: null };
+    }
+    return {
+      holdRide: act === 'boarding' ? rideId : null,
+      waitingFrontRide: act === 'queued' && this.rideQueue.getPlayerSlot() === 0 ? rideId : null,
+    };
+  }
+
+  public joinRideQueue(rideId: RideId) {
+    if (!this.active) return;
+    if (this.rideQueue.getActivity() !== 'walking') return;
+    this.rideQueue.joinQueue(rideId);
+    this.rideLookYaw = 0;
+    this.rideLookPitch = 0;
+    this.rideCamInitialized = false;
+    this.boardingActive = false;
+    this.boardingClimbStarted = false;
+    this.currentNearby = null;
+    this.lastNotifiedRideActivity = 'queued';
+    const cycle = this.cb.getRideCycleInfo?.(rideId) ?? null;
+    const initStep = this.rideQueue.step(0, cycle);
+    this.currentRideHud = initStep.hud;
+    this.cb.onRideActivityChange?.('queued', rideId);
+    this.pushHudSnapshot();
+  }
+
+  public leaveRideOrQueue() {
+    const exit = this.rideQueue.leaveOrDisembark();
+    if (!exit) return;
+    this.resetAvatarStandingTransforms();
+    this.state.x = exit.x;
+    this.state.z = exit.z;
+    this.state.y = Math.max(0, this.groundY(exit.x, exit.z, 0));
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.vz = 0;
+    this.state.grounded = true;
+    this.state.bodyYaw = exit.yaw;
+    this.state.yaw = exit.yaw;
+    this.state.pitch = -0.06;
+    this.prevBodyYaw = exit.yaw;
+    this.rideLookYaw = 0;
+    this.rideLookPitch = 0;
+    this.rideCamInitialized = false;
+    this.boardingActive = false;
+    this.boardingClimbStarted = false;
+    this.disembarkActive = false;
+    this.disembarkProgress = 0;
+    this.rideCamSmoothUp.set(0, 1, 0);
+    this.currentRideHud = null;
+    this.lastNotifiedRideActivity = 'walking';
+    this.cb.onRideActivityChange?.('walking', null);
+    this.computeCameraTargets(this.smoothCamPos, this.smoothCamLook);
+    this.currentNearby = findNearbyInteractable(
+      this.state.x,
+      this.state.z,
+      10.5,
+      this.cb.isScanGateOpen
+    );
+    this.pushHudSnapshot();
+  }
+
+  private resetAvatarStandingTransforms() {
+    this.avatar.root.quaternion.identity();
+    this.avatar.root.scale.set(1, 1, 1);
+    this.avatar.shadow.visible = true;
+    this.avatar.leftLeg.rotation.z = 0;
+    this.avatar.rightLeg.rotation.z = 0;
+    this.avatar.body.position.y = 0;
+  }
+
   public triggerInteract() {
-    if (!this.active || !this.currentNearby) return;
-    this.exitPointerLock();
-    this.cb.onInteract(this.currentNearby);
+    if (!this.active) return;
+    if (this.rideQueue.getActivity() !== 'walking') return;
+    if (!this.currentNearby) return;
+    const target = this.currentNearby;
+    // Joining a ride queue happens directly inside Walk Mode without dropping Pointer Lock
+    if (target.kind === 'ride' && target.rideId) {
+      this.joinRideQueue(target.rideId);
+      return;
+    }
+    // Scanning a speed-gate pass happens smoothly in-world without dropping Walk Mode Pointer Lock
+    if (target.kind !== 'scangate') {
+      this.exitPointerLock();
+    }
+    this.cb.onInteract(target);
+    if (target.kind === 'scangate') {
+      this.currentNearby = findNearbyInteractable(
+        this.state.x,
+        this.state.z,
+        10.5,
+        this.cb.isScanGateOpen
+      );
+      this.pushHudSnapshot();
+    }
   }
 
   public toggleCameraView() {
     this.cameraMode = this.cameraMode === 'third' ? 'first' : 'third';
     this.state.pitch = clampCameraPitch(this.state.pitch, this.cameraMode);
     this.avatar.root.visible = this.active && this.cameraMode === 'third';
-    this.computeCameraTargets(this.smoothCamPos, this.smoothCamLook);
+    if (this.rideQueue.getActivity() === 'riding') {
+      this.rideCamInitialized = false;
+    } else {
+      this.computeCameraTargets(this.smoothCamPos, this.smoothCamLook);
+    }
     this.pushHudSnapshot();
   }
 
@@ -683,12 +909,15 @@ export class PlayerWalkController {
       } else {
         this.state.y = Math.max(this.state.y, this.groundY(this.state.x, this.state.z, this.state.y));
       }
+      this.resetAvatarStandingTransforms();
       this.avatar.root.visible = this.cameraMode === 'third';
       this.avatar.root.position.set(this.state.x, this.state.y, this.state.z);
       this.avatar.body.rotation.y = this.state.bodyYaw;
 
       if (camera) {
+        camera.up.set(0, 1, 0);
         camera.fov = this.walkFov;
+        this.rideCamFov = this.walkFov;
         camera.updateProjectionMatrix();
         this.computeCameraTargets(this.smoothCamPos, this.smoothCamLook);
         camera.position.copy(this.smoothCamPos);
@@ -696,6 +925,9 @@ export class PlayerWalkController {
       }
       this.pushHudSnapshot();
     } else {
+      if (this.rideQueue.getActivity() !== 'walking') {
+        this.leaveRideOrQueue();
+      }
       this.avatar.root.visible = false;
       this.exitPointerLock();
     }
@@ -766,6 +998,11 @@ export class PlayerWalkController {
     }
 
     const sens = this.pointerLocked ? 0.0024 : 0.0042;
+    if (this.rideQueue.getActivity() === 'riding') {
+      this.rideLookYaw = THREE.MathUtils.clamp(this.rideLookYaw - dx * sens, -1.45, 1.45);
+      this.rideLookPitch = THREE.MathUtils.clamp(this.rideLookPitch - dy * sens, -0.58, 0.52);
+      return;
+    }
     this.state.yaw -= dx * sens;
     this.state.pitch = clampCameraPitch(this.state.pitch - dy * sens, this.cameraMode);
   }
@@ -785,14 +1022,18 @@ export class PlayerWalkController {
       e.preventDefault();
     }
 
-    if (code === 'Space' && !e.repeat) {
+    if (code === 'KeyX' && !e.repeat && this.rideQueue.getActivity() !== 'walking') {
+      this.leaveRideOrQueue();
+      return;
+    }
+    if (code === 'Space' && !e.repeat && this.rideQueue.getActivity() === 'walking') {
       this.jumpQueued = true;
     }
     if (code === 'KeyV' && !e.repeat) {
       this.toggleCameraView();
       return;
     }
-    if ((code === 'KeyE' || code === 'KeyF') && !e.repeat && this.currentNearby) {
+    if ((code === 'KeyE' || code === 'KeyF') && !e.repeat && this.currentNearby && this.rideQueue.getActivity() === 'walking') {
       this.triggerInteract();
       return;
     }
@@ -858,8 +1099,609 @@ export class PlayerWalkController {
       isSprinting: this.state.isSprinting,
       cameraMode: this.cameraMode,
       pointerLocked: this.pointerLocked,
-      nearby: this.currentNearby,
+      nearby: this.rideQueue.getActivity() === 'walking' ? this.currentNearby : null,
+      rideState: this.currentRideHud,
     });
+  }
+
+  private updateQueuedOrBoarding(
+    safeDt: number,
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    targetX: number,
+    targetZ: number,
+    targetYaw: number,
+    isBoarding: boolean
+  ) {
+    this.resetAvatarStandingTransforms();
+    this.animElapsed += safeDt;
+
+    // Smoothly walk the explorer into their queue slot (or through the boarding gate)
+    const dx = targetX - this.state.x;
+    const dz = targetZ - this.state.z;
+    const dist = Math.hypot(dx, dz);
+    const maxStepSpeed = isBoarding ? 3.1 : 2.55;
+    let moveSpeed = 0;
+
+    if (dist > 0.035) {
+      const stepDist = Math.min(dist, maxStepSpeed * safeDt);
+      const ux = dx / dist;
+      const uz = dz / dist;
+      this.state.x += ux * stepDist;
+      this.state.z += uz * stepDist;
+      moveSpeed = stepDist / safeDt;
+      this.state.vx = ux * moveSpeed;
+      this.state.vz = uz * moveSpeed;
+
+      const walkYaw = Math.atan2(-ux, -uz);
+      const yawDiff = normalizeAngleDelta(walkYaw - this.state.bodyYaw);
+      this.state.bodyYaw += yawDiff * (1 - Math.exp(-12 * safeDt));
+
+      this.state.gaitDist += stepDist;
+      this.state.stepDistAccum += stepDist;
+      if (this.state.stepDistAccum >= 1.55) {
+        this.state.stepDistAccum -= 1.55;
+        this.cb.onFootstep?.(false);
+      }
+    } else {
+      this.state.x = targetX;
+      this.state.z = targetZ;
+      this.state.vx = 0;
+      this.state.vz = 0;
+      this.state.stepDistAccum = 0;
+      const yawDiff = normalizeAngleDelta(targetYaw - this.state.bodyYaw);
+      this.state.bodyYaw += yawDiff * (1 - Math.exp(-7.5 * safeDt));
+    }
+
+    this.state.y = Math.max(0, this.groundY(this.state.x, this.state.z, this.state.y));
+    this.state.vy = 0;
+    this.state.grounded = true;
+    this.state.isSprinting = false;
+    this.state.stamina = Math.min(100, this.state.stamina + 25 * safeDt);
+
+    const rawTurnRate = shortestAngleDelta(this.prevBodyYaw, this.state.bodyYaw) / safeDt;
+    this.prevBodyYaw = this.state.bodyYaw;
+    this.smoothTurnRate = dampValue(this.smoothTurnRate, rawTurnRate, 10.0, safeDt);
+    const headLookYaw = shortestAngleDelta(this.state.bodyYaw, this.state.yaw);
+
+    evaluatePlayerLocomotionPose(this.targetPose, {
+      elapsed: this.animElapsed,
+      gaitDist: this.state.gaitDist,
+      speed: moveSpeed,
+      walkSpeed: PLAYER_WALK_SPEED,
+      sprintSpeed: PLAYER_SPRINT_SPEED,
+      vy: 0,
+      grounded: true,
+      isSprinting: false,
+      landingCrouch: 0,
+      turnRate: this.smoothTurnRate,
+      cameraPitch: this.state.pitch,
+      headLookYaw,
+    });
+    dampPlayerPose(this.curPose, this.targetPose, safeDt, true);
+
+    this.avatar.root.visible = this.cameraMode === 'third';
+    this.avatar.root.position.set(this.state.x, this.state.y, this.state.z);
+    this.avatar.body.rotation.y = this.state.bodyYaw;
+    this.avatar.body.scale.set(1, 1, 1);
+    this.avatar.body.position.y = this.curPose.pelvisY;
+    this.avatar.upperBody.rotation.set(
+      this.curPose.spinePitch,
+      this.curPose.spineYaw,
+      this.curPose.spineRoll,
+      'YXZ'
+    );
+    this.avatar.head.rotation.set(this.curPose.headPitch, this.curPose.headYaw, 0, 'YXZ');
+    this.avatar.leftLeg.rotation.x = this.curPose.leftHipX;
+    this.avatar.rightLeg.rotation.x = this.curPose.rightHipX;
+    this.avatar.leftCalf.rotation.x = this.curPose.leftKneeX;
+    this.avatar.rightCalf.rotation.x = this.curPose.rightKneeX;
+    this.avatar.leftArm.rotation.set(this.curPose.leftShoulderX, 0, this.curPose.leftShoulderZ);
+    this.avatar.rightArm.rotation.set(this.curPose.rightShoulderX, 0, this.curPose.rightShoulderZ);
+    this.avatar.leftForearm.rotation.x = this.curPose.leftElbowX;
+    this.avatar.rightForearm.rotation.x = this.curPose.rightElbowX;
+    this.avatar.shadow.position.y = 0;
+    this.avatar.shadow.scale.set(1.18, 1, 1.18);
+
+    // Free look Walk Mode camera around the player while waiting in line
+    camera.up.set(0, 1, 0);
+    if (Math.abs(camera.fov - this.walkFov) > 0.1) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, this.walkFov, Math.min(1, safeDt * 6));
+      camera.updateProjectionMatrix();
+    }
+    this.computeCameraTargets(this.desiredCamPos, this.desiredCamLook);
+    const camLambda = this.cameraMode === 'first' ? 28 : 13;
+    const alpha = 1 - Math.exp(-camLambda * Math.min(dt, 0.05));
+    this.smoothCamPos.lerp(this.desiredCamPos, alpha);
+    this.smoothCamLook.lerp(this.desiredCamLook, alpha);
+    camera.position.copy(this.smoothCamPos);
+    camera.lookAt(this.smoothCamLook);
+
+    this.hudAccum += dt;
+    if (this.hudAccum >= 0.1) {
+      this.hudAccum = 0;
+      this.currentNearby = null;
+      this.pushHudSnapshot();
+    }
+  }
+
+  /**
+   * Full 3-stage line-to-ride boarding animation while the ride is physically stopped at 0 km/h:
+   *   Stage 1 (0.00 -> 0.48): Walk with full gait from Slot 0 through the boarding arch right up to the stopped vehicle
+   *   Stage 2 (0.48 -> 0.82): Step over the sidewall in a parabolic arc, rotate into seat alignment, and lower into seated pose
+   *   Stage 3 (0.82 -> 1.00): Seated calmly inside the stopped vehicle, settling hands onto restraints for seamless departure
+   */
+  private updateBoardingAnimation(
+    safeDt: number,
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    rideId: RideId,
+    boardingProgress: number,
+    boardPointX: number,
+    boardPointZ: number
+  ) {
+    this.animElapsed += safeDt;
+    const hasSeat = this.cb.sampleRideSeatPose?.(rideId, this.rideSeatScratch) ?? false;
+    if (!hasSeat) {
+      this.updateQueuedOrBoarding(safeDt, dt, camera, boardPointX, boardPointZ, this.state.bodyYaw, true);
+      return;
+    }
+    const seat = this.rideSeatScratch;
+
+    if (!this.boardingActive) {
+      this.boardingActive = true;
+      this.boardingClimbStarted = false;
+      this.disembarkActive = false;
+      this.boardingStartPos.set(this.state.x, this.state.y, this.state.z);
+      this.boardingPath = buildRideBoardingWaypoints(
+        rideId,
+        { x: this.state.x, y: this.state.y, z: this.state.z },
+        { x: seat.position.x, y: seat.position.y, z: seat.position.z },
+        false
+      );
+      this.boardingPathLen = computePolylineLength(this.boardingPath);
+      const lastPt = this.boardingPath[this.boardingPath.length - 1];
+      if (lastPt) {
+        this.boardingDeckPos.set(lastPt.x, lastPt.y, lastPt.z);
+      } else {
+        this.boardingDeckPos.set(boardPointX, this.state.y, boardPointZ);
+      }
+      this.rideCamSmoothUp.set(0, 1, 0);
+    }
+
+    const p = THREE.MathUtils.clamp(boardingProgress, 0, 1);
+    const prevX = this.state.x;
+    const prevZ = this.state.z;
+
+    if (p < 0.48) {
+      // STAGE 1: Grounded stair/gangway/outer-deck walk up beside the stopped vehicle (never clips walls or Carousel column!)
+      this.resetAvatarStandingTransforms();
+      const t1 = p / 0.48;
+      const s = t1 * t1 * (3 - 2 * t1);
+      samplePolylineAtDistance(this.boardingPath, s * this.boardingPathLen, this.boardingPolyScratch);
+
+      const nx = this.boardingPolyScratch.x;
+      const ny = this.boardingPolyScratch.y;
+      const nz = this.boardingPolyScratch.z;
+
+      this.state.x = nx;
+      this.state.y = ny;
+      this.state.z = nz;
+
+      const stepDx = nx - prevX;
+      const stepDz = nz - prevZ;
+      const stepDist = Math.hypot(stepDx, stepDz);
+      const walkSpeed = Math.min(PLAYER_WALK_SPEED * 1.25, stepDist / safeDt);
+      if (stepDist > 0.002) {
+        const walkYaw = Math.atan2(-stepDx / stepDist, -stepDz / stepDist);
+        const yawDiff = normalizeAngleDelta(walkYaw - this.state.bodyYaw);
+        this.state.bodyYaw += yawDiff * (1 - Math.exp(-12 * safeDt));
+        this.state.gaitDist += Math.min(stepDist, PLAYER_WALK_SPEED * 1.25 * safeDt);
+        this.state.stepDistAccum += Math.min(stepDist, PLAYER_WALK_SPEED * 1.25 * safeDt);
+        if (this.state.stepDistAccum >= 1.35) {
+          this.state.stepDistAccum -= 1.35;
+          this.cb.onFootstep?.(false);
+        }
+      }
+
+      const rawTurnRate = shortestAngleDelta(this.prevBodyYaw, this.state.bodyYaw) / safeDt;
+      this.prevBodyYaw = this.state.bodyYaw;
+      this.smoothTurnRate = dampValue(this.smoothTurnRate, rawTurnRate, 10.0, safeDt);
+
+      evaluatePlayerLocomotionPose(this.targetPose, {
+        elapsed: this.animElapsed,
+        gaitDist: this.state.gaitDist,
+        speed: Math.max(1.85, walkSpeed),
+        walkSpeed: PLAYER_WALK_SPEED,
+        sprintSpeed: PLAYER_SPRINT_SPEED,
+        vy: 0,
+        grounded: true,
+        isSprinting: false,
+        landingCrouch: 0,
+        turnRate: this.smoothTurnRate,
+        cameraPitch: this.state.pitch,
+        headLookYaw: 0,
+      });
+      dampPlayerPose(this.curPose, this.targetPose, safeDt, true);
+
+      this.avatar.root.visible = this.cameraMode === 'third';
+      this.avatar.root.position.set(this.state.x, this.state.y, this.state.z);
+      this.avatar.body.rotation.y = this.state.bodyYaw;
+      this.avatar.body.scale.set(1, 1, 1);
+      this.avatar.body.position.y = this.curPose.pelvisY;
+      this.avatar.upperBody.rotation.set(
+        this.curPose.spinePitch,
+        this.curPose.spineYaw,
+        this.curPose.spineRoll,
+        'YXZ'
+      );
+      this.avatar.head.rotation.set(this.curPose.headPitch, this.curPose.headYaw, 0, 'YXZ');
+      this.avatar.leftLeg.rotation.set(this.curPose.leftHipX, 0, 0);
+      this.avatar.rightLeg.rotation.set(this.curPose.rightHipX, 0, 0);
+      this.avatar.leftCalf.rotation.x = this.curPose.leftKneeX;
+      this.avatar.rightCalf.rotation.x = this.curPose.rightKneeX;
+      this.avatar.leftArm.rotation.set(this.curPose.leftShoulderX, 0, this.curPose.leftShoulderZ);
+      this.avatar.rightArm.rotation.set(this.curPose.rightShoulderX, 0, this.curPose.rightShoulderZ);
+      this.avatar.leftForearm.rotation.x = this.curPose.leftElbowX;
+      this.avatar.rightForearm.rotation.x = this.curPose.rightElbowX;
+      this.avatar.shadow.visible = true;
+      this.avatar.shadow.position.y = 0;
+    } else if (p < 0.84) {
+      // STAGE 2: Zero-Snap Crouch Anticipation -> Parabolic Hop Up & Over Sidewall/Saddle -> Soft Seat Cushion Landing!
+      if (!this.boardingClimbStarted) {
+        this.boardingClimbStarted = true;
+        this.boardingClimbStartYaw = this.state.bodyYaw;
+        Object.assign(this.boardingClimbStartPose, this.curPose);
+        this.boardingDeckPos.set(this.state.x, this.state.y, this.state.z);
+      }
+      const u = (p - 0.48) / 0.36;
+      const sp = this.boardingClimbStartPose;
+      const straddleZTarget = seat.straddle ? 0.28 : 0.04;
+      const targetKnee = seat.straddle ? 1.15 : 1.38;
+
+      let cx: number;
+      let cy: number;
+      let cz: number;
+      let rotBlend: number;
+      let scaleBlend: number;
+      let bodyOffsetY: number;
+      let spinePitch: number;
+      let spineYaw: number;
+      let spineRoll: number;
+      let headPitch: number;
+      let lHipX: number;
+      let rHipX: number;
+      let lHipZ: number;
+      let rHipZ: number;
+      let lKnee: number;
+      let rKnee: number;
+      let lArmX: number;
+      let rArmX: number;
+      let lArmZ: number;
+      let rArmZ: number;
+      let lElbow: number;
+      let rElbow: number;
+
+      if (u < 0.22) {
+        // Phase 2A: Athletic crouch anticipation on deck before launching over sidewall/saddle
+        const k = u / 0.22;
+        const sk = k * k * (3 - 2 * k);
+        cx = this.boardingDeckPos.x;
+        cy = this.boardingDeckPos.y;
+        cz = this.boardingDeckPos.z;
+        rotBlend = sk * 0.14;
+        scaleBlend = 0;
+        bodyOffsetY = THREE.MathUtils.lerp(sp.pelvisY, -0.17, sk);
+        spinePitch = THREE.MathUtils.lerp(sp.spinePitch, 0.26, sk);
+        spineYaw = THREE.MathUtils.lerp(sp.spineYaw, 0, sk);
+        spineRoll = THREE.MathUtils.lerp(sp.spineRoll, 0, sk);
+        headPitch = THREE.MathUtils.lerp(sp.headPitch, 0.14, sk);
+        lHipX = THREE.MathUtils.lerp(sp.leftHipX, -0.52, sk);
+        rHipX = THREE.MathUtils.lerp(sp.rightHipX, -0.52, sk);
+        lHipZ = 0;
+        rHipZ = 0;
+        lKnee = THREE.MathUtils.lerp(sp.leftKneeX, 0.88, sk);
+        rKnee = THREE.MathUtils.lerp(sp.rightKneeX, 0.88, sk);
+        lArmX = THREE.MathUtils.lerp(sp.leftShoulderX, -0.42, sk);
+        rArmX = THREE.MathUtils.lerp(sp.rightShoulderX, -0.42, sk);
+        lArmZ = THREE.MathUtils.lerp(sp.leftShoulderZ, -0.22, sk);
+        rArmZ = THREE.MathUtils.lerp(sp.rightShoulderZ, 0.22, sk);
+        lElbow = THREE.MathUtils.lerp(sp.leftElbowX, -0.78, sk);
+        rElbow = THREE.MathUtils.lerp(sp.rightElbowX, -0.78, sk);
+      } else {
+        // Phase 2B: Parabolic Hop Up & Over Sidewall/Saddle -> Cushioned Seat Landing
+        const j = (u - 0.22) / 0.78;
+        const sj = j * j * (3 - 2 * j);
+        const hopArc = 4 * j * (1 - j); // clean parabola peaking at j = 0.5
+        const hopPeak = seat.straddle ? 0.56 : 0.44;
+        const cushionDip = j > 0.78 ? Math.sin(((j - 0.78) / 0.22) * Math.PI) * 0.055 : 0;
+
+        cx = THREE.MathUtils.lerp(this.boardingDeckPos.x, seat.position.x, sj);
+        cy = THREE.MathUtils.lerp(this.boardingDeckPos.y, seat.position.y, sj) + hopArc * hopPeak - cushionDip;
+        cz = THREE.MathUtils.lerp(this.boardingDeckPos.z, seat.position.z, sj);
+        rotBlend = THREE.MathUtils.lerp(0.14, 1, sj);
+        scaleBlend = sj;
+        bodyOffsetY = THREE.MathUtils.lerp(-0.17, -0.74, sj);
+
+        const leadSwing = Math.sin(Math.min(1, j * 1.18) * Math.PI);
+        spinePitch = THREE.MathUtils.lerp(0.26, -0.06, sj) + hopArc * 0.12;
+        spineYaw = 0;
+        spineRoll = (seat.straddle ? -0.14 : -0.07) * hopArc;
+        headPitch = THREE.MathUtils.lerp(0.14, 0, sj) + hopArc * 0.08;
+
+        const baseHip = THREE.MathUtils.lerp(-0.52, -1.42, sj);
+        lHipX = baseHip + hopArc * 0.28 * (1 - sj);
+        rHipX = baseHip - leadSwing * (seat.straddle ? 0.46 : 0.36);
+        const splayNow = THREE.MathUtils.lerp(0, straddleZTarget, sj);
+        lHipZ = -splayNow;
+        rHipZ = splayNow + (seat.straddle ? leadSwing * 0.42 : 0);
+
+        const baseKnee = THREE.MathUtils.lerp(0.88, targetKnee, sj);
+        lKnee = baseKnee + hopArc * 0.22;
+        rKnee = baseKnee + leadSwing * 0.46;
+
+        lArmX = THREE.MathUtils.lerp(-0.42, -0.92, sj) - hopArc * 0.36;
+        rArmX = THREE.MathUtils.lerp(-0.42, -0.92, sj) - hopArc * 0.36;
+        lArmZ = THREE.MathUtils.lerp(-0.22, -0.12, sj) - hopArc * 0.14;
+        rArmZ = THREE.MathUtils.lerp(0.22, 0.12, sj) + hopArc * 0.14;
+        lElbow = THREE.MathUtils.lerp(-0.78, -0.95, sj);
+        rElbow = THREE.MathUtils.lerp(-0.78, -0.95, sj);
+      }
+
+      this.state.x = cx;
+      this.state.y = cy;
+      this.state.z = cz;
+
+      this.boardingStandQuat.setFromAxisAngle(this.rideCamWorldUp, this.boardingClimbStartYaw);
+      this.avatar.root.visible = this.cameraMode === 'third';
+      this.avatar.root.position.set(cx, cy, cz);
+      this.avatar.root.quaternion.copy(this.boardingStandQuat).slerp(seat.quaternion, rotBlend);
+      this.avatar.root.scale.setScalar(THREE.MathUtils.lerp(1, seat.scale, scaleBlend));
+      this.avatar.shadow.visible = u < 0.26;
+      this.avatar.body.rotation.y = 0;
+      this.avatar.body.scale.set(1, 1, 1);
+      this.avatar.body.position.y = bodyOffsetY;
+
+      this.avatar.upperBody.rotation.set(spinePitch, spineYaw, spineRoll, 'YXZ');
+      this.avatar.head.rotation.set(headPitch, 0, 0, 'YXZ');
+      this.avatar.leftLeg.rotation.set(lHipX, 0, lHipZ);
+      this.avatar.rightLeg.rotation.set(rHipX, 0, rHipZ);
+      this.avatar.leftCalf.rotation.x = lKnee;
+      this.avatar.rightCalf.rotation.x = rKnee;
+      this.avatar.leftArm.rotation.set(lArmX, 0, lArmZ);
+      this.avatar.rightArm.rotation.set(rArmX, 0, rArmZ);
+      this.avatar.leftForearm.rotation.x = lElbow;
+      this.avatar.rightForearm.rotation.x = rElbow;
+    } else {
+      // STAGE 3: Settled in the seat inside the still-stopped vehicle, pulling down restraints for departure
+      const u3 = (p - 0.84) / 0.16;
+      const bucklePull = Math.sin(u3 * Math.PI);
+
+      this.state.x = seat.position.x;
+      this.state.y = seat.position.y;
+      this.state.z = seat.position.z;
+
+      this.avatar.root.visible = this.cameraMode === 'third';
+      this.avatar.root.position.copy(seat.position);
+      this.avatar.root.quaternion.copy(seat.quaternion);
+      this.avatar.root.scale.setScalar(seat.scale);
+      this.avatar.shadow.visible = false;
+      this.avatar.body.rotation.y = 0;
+      this.avatar.body.scale.set(1, 1, 1);
+      this.avatar.body.position.y = -0.74;
+
+      const straddleZ = seat.straddle ? 0.28 : 0.04;
+      const targetKnee = seat.straddle ? 1.15 : 1.38;
+      this.avatar.upperBody.rotation.set(-0.06 + bucklePull * 0.05, 0, 0, 'YXZ');
+      this.avatar.head.rotation.set(bucklePull * 0.06, Math.sin(u3 * Math.PI * 1.4) * 0.2, 0, 'YXZ');
+      this.avatar.leftLeg.rotation.set(-1.42, 0, -straddleZ);
+      this.avatar.rightLeg.rotation.set(-1.42, 0, straddleZ);
+      this.avatar.leftCalf.rotation.x = targetKnee;
+      this.avatar.rightCalf.rotation.x = targetKnee;
+      this.avatar.leftArm.rotation.set(-0.92 - bucklePull * 0.22, 0, -0.12);
+      this.avatar.rightArm.rotation.set(-0.92 - bucklePull * 0.22, 0, 0.12);
+      this.avatar.leftForearm.rotation.x = -0.95 - bucklePull * 0.18;
+      this.avatar.rightForearm.rotation.x = -0.95 - bucklePull * 0.18;
+    }
+
+    // Smoothly transition camera from Walk Mode framing into the exact on-ride seat camera
+    this.state.yaw = Math.atan2(-seat.forward.x, -seat.forward.z);
+    this.computeCameraTargets(this.boardingWalkCamPos, this.boardingWalkCamLook);
+
+    this.rideCamFwd.copy(seat.forward).normalize();
+    this.rideCamUp
+      .copy(seat.up)
+      .lerp(this.rideCamWorldUp, rideId === 'bakunawa' ? 0.08 : 0.65)
+      .normalize();
+
+    if (this.cameraMode === 'first') {
+      this.boardingRideCamPos
+        .copy(seat.position)
+        .addScaledVector(seat.up, 0.78 * seat.scale)
+        .addScaledVector(seat.forward, 0.14 * seat.scale);
+      this.boardingRideCamLook.copy(this.boardingRideCamPos).addScaledVector(this.rideCamFwd, 16);
+    } else {
+      const headAnchorX = seat.position.x + seat.up.x * (0.65 * seat.scale);
+      const headAnchorY = seat.position.y + seat.up.y * (0.65 * seat.scale);
+      const headAnchorZ = seat.position.z + seat.up.z * (0.65 * seat.scale);
+      this.boardingRideCamPos.set(
+        headAnchorX - this.rideCamFwd.x * seat.camBackDist + this.rideCamUp.x * seat.camUpOffset,
+        headAnchorY - this.rideCamFwd.y * seat.camBackDist + this.rideCamUp.y * seat.camUpOffset,
+        headAnchorZ - this.rideCamFwd.z * seat.camBackDist + this.rideCamUp.z * seat.camUpOffset
+      );
+      const camFloor =
+        Math.max(0, this.groundY(this.boardingRideCamPos.x, this.boardingRideCamPos.z, 0)) + 0.55;
+      if (this.boardingRideCamPos.y < camFloor) {
+        this.boardingRideCamPos.y = camFloor;
+      }
+      this.boardingRideCamLook.set(
+        headAnchorX + this.rideCamFwd.x * 4.5,
+        headAnchorY + this.rideCamFwd.y * 4.5,
+        headAnchorZ + this.rideCamFwd.z * 4.5
+      );
+    }
+
+    const camBlend = THREE.MathUtils.smoothstep(p, 0.3, 0.92);
+    this.desiredCamPos.lerpVectors(this.boardingWalkCamPos, this.boardingRideCamPos, camBlend);
+    this.desiredCamLook.lerpVectors(this.boardingWalkCamLook, this.boardingRideCamLook, camBlend);
+
+    const alpha = 1 - Math.exp(-8.5 * safeDt);
+    this.smoothCamPos.lerp(this.desiredCamPos, alpha);
+    this.smoothCamLook.lerp(this.desiredCamLook, alpha);
+    this.rideCamSmoothUp.lerp(this.rideCamUp, camBlend * Math.min(1, safeDt * 6)).normalize();
+
+    camera.position.copy(this.smoothCamPos);
+    camera.up.copy(this.rideCamSmoothUp);
+    camera.lookAt(this.smoothCamLook);
+
+    this.hudAccum += dt;
+    if (this.hudAccum >= 0.08) {
+      this.hudAccum = 0;
+      this.currentNearby = null;
+      this.pushHudSnapshot();
+    }
+  }
+
+  private updateRidingOnVehicle(
+    safeDt: number,
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    rideId: RideId
+  ) {
+    this.animElapsed += safeDt;
+    const hasSeat = this.cb.sampleRideSeatPose?.(rideId, this.rideSeatScratch) ?? false;
+    if (!hasSeat) return;
+    const seat = this.rideSeatScratch;
+
+    // Sync world coordinates so dynamic lighting, compass & zone label follow the ride
+    this.state.x = seat.position.x;
+    this.state.y = seat.position.y;
+    this.state.z = seat.position.z;
+    this.state.vx = 0;
+    this.state.vy = 0;
+    this.state.vz = 0;
+    this.state.yaw = Math.atan2(-seat.forward.x, -seat.forward.z);
+    this.state.stamina = Math.min(100, this.state.stamina + 30 * safeDt);
+
+    // Mount the 3D Explorer Avatar directly into the live moving ride seat with expressive seated kinematics
+    this.avatar.root.visible = this.cameraMode === 'third';
+    this.avatar.root.position.copy(seat.position);
+    this.avatar.root.quaternion.copy(seat.quaternion);
+    this.avatar.root.scale.setScalar(seat.scale);
+    this.avatar.shadow.visible = false;
+    this.avatar.body.rotation.y = 0;
+    this.avatar.body.scale.set(1, 1, 1);
+    this.avatar.body.position.y = -0.74;
+
+    const thrill = seat.thrill;
+    const brace = seat.brace;
+    const wave = Math.sin(this.animElapsed * 8.5);
+    const cheer = THREE.MathUtils.clamp((thrill - 0.42) / 0.48, 0, 1) * (1 - brace * 0.55);
+
+    // Seated torso lean & head look tracking player's free-look
+    const spinePitch = -0.06 - cheer * 0.14 + brace * 0.16;
+    this.avatar.upperBody.rotation.set(spinePitch, this.rideLookYaw * 0.18, 0, 'YXZ');
+    this.avatar.head.rotation.set(
+      THREE.MathUtils.clamp(-this.rideLookPitch * 0.55 - cheer * 0.12, -0.45, 0.45),
+      THREE.MathUtils.clamp(this.rideLookYaw * 0.55, -0.75, 0.75),
+      0,
+      'YXZ'
+    );
+
+    // Bent seated hips & knees (with saddle straddle on Grand Carousel creatures)
+    const straddleZ = seat.straddle ? 0.28 : 0.04;
+    this.avatar.leftLeg.rotation.set(-1.42, 0, -straddleZ);
+    this.avatar.rightLeg.rotation.set(-1.42, 0, straddleZ);
+    this.avatar.leftCalf.rotation.x = seat.straddle ? 1.15 : 1.38;
+    this.avatar.rightCalf.rotation.x = seat.straddle ? 1.15 : 1.38;
+
+    // Hands grip the lap bar / saddle reins at calm speeds and raise overhead on big thrills!
+    const armLiftX = THREE.MathUtils.lerp(-0.92, -2.65, cheer);
+    const armOutZ = THREE.MathUtils.lerp(0.12, 0.44, cheer) + wave * 0.08 * cheer;
+    const elbowBendX = THREE.MathUtils.lerp(-0.95, -0.28, cheer);
+    this.avatar.leftArm.rotation.set(armLiftX + wave * 0.09 * cheer, 0, -armOutZ);
+    this.avatar.rightArm.rotation.set(armLiftX - wave * 0.09 * cheer, 0, armOutZ);
+    this.avatar.leftForearm.rotation.x = elbowBendX;
+    this.avatar.rightForearm.rotation.x = elbowBendX;
+
+    // On-Ride Walk Mode Camera (supports both 3rd-Person chase view AND 1st-Person rider eyes + free mouse look!)
+    const useFullRoll = rideId === 'bakunawa';
+    this.rideCamUp
+      .copy(seat.up)
+      .lerp(this.rideCamWorldUp, useFullRoll ? 0.08 : 0.65)
+      .normalize();
+    if (!this.rideCamInitialized) {
+      this.rideCamSmoothUp.copy(this.rideCamUp);
+    } else {
+      this.rideCamSmoothUp.lerp(this.rideCamUp, 1 - Math.exp(-9.5 * safeDt)).normalize();
+    }
+
+    // Apply player's free mouse look around the seat forward axis
+    this.rideCamFwd.copy(seat.forward).normalize();
+    this.rideCamQuat.setFromAxisAngle(seat.up, this.rideLookYaw);
+    this.rideCamFwd.applyQuaternion(this.rideCamQuat).normalize();
+    this.rideCamRight.crossVectors(this.rideCamFwd, seat.up);
+    if (this.rideCamRight.lengthSq() > 1e-5) {
+      this.rideCamRight.normalize();
+      this.rideCamQuat.setFromAxisAngle(this.rideCamRight, this.rideLookPitch);
+      this.rideCamFwd.applyQuaternion(this.rideCamQuat).normalize();
+    }
+
+    if (this.cameraMode === 'first') {
+      this.desiredCamPos
+        .copy(seat.position)
+        .addScaledVector(seat.up, 0.78 * seat.scale)
+        .addScaledVector(seat.forward, 0.14 * seat.scale);
+      this.desiredCamLook.copy(this.desiredCamPos).addScaledVector(this.rideCamFwd, 16);
+    } else {
+      // 3rd-Person chase view framing the explorer riding the live vehicle
+      const headAnchorX = seat.position.x + seat.up.x * (0.65 * seat.scale);
+      const headAnchorY = seat.position.y + seat.up.y * (0.65 * seat.scale);
+      const headAnchorZ = seat.position.z + seat.up.z * (0.65 * seat.scale);
+
+      this.desiredCamPos.set(
+        headAnchorX - this.rideCamFwd.x * seat.camBackDist + this.rideCamSmoothUp.x * seat.camUpOffset,
+        headAnchorY - this.rideCamFwd.y * seat.camBackDist + this.rideCamSmoothUp.y * seat.camUpOffset,
+        headAnchorZ - this.rideCamFwd.z * seat.camBackDist + this.rideCamSmoothUp.z * seat.camUpOffset
+      );
+      const camFloor = Math.max(0, this.groundY(this.desiredCamPos.x, this.desiredCamPos.z, 0)) + 0.55;
+      if (this.desiredCamPos.y < camFloor) {
+        this.desiredCamPos.y = camFloor;
+      }
+      this.desiredCamLook.set(
+        headAnchorX + this.rideCamFwd.x * 4.5,
+        headAnchorY + this.rideCamFwd.y * 4.5,
+        headAnchorZ + this.rideCamFwd.z * 4.5
+      );
+    }
+
+    if (!this.rideCamInitialized) {
+      this.smoothCamPos.copy(this.desiredCamPos);
+      this.smoothCamLook.copy(this.desiredCamLook);
+      this.rideCamInitialized = true;
+    } else {
+      const camAlpha = 1 - Math.exp(-(this.cameraMode === 'first' ? 28 : 14) * safeDt);
+      this.smoothCamPos.lerp(this.desiredCamPos, camAlpha);
+      this.smoothCamLook.lerp(this.desiredCamLook, camAlpha);
+    }
+
+    const targetFov = Math.min(82, this.walkFov + 3 + thrill * 8);
+    this.rideCamFov = THREE.MathUtils.lerp(this.rideCamFov, targetFov, Math.min(1, safeDt * 4.5));
+    if (Math.abs(camera.fov - this.rideCamFov) > 0.1) {
+      camera.fov = this.rideCamFov;
+      camera.updateProjectionMatrix();
+    }
+
+    camera.position.copy(this.smoothCamPos);
+    camera.up.copy(this.rideCamSmoothUp);
+    camera.lookAt(this.smoothCamLook);
+
+    this.hudAccum += dt;
+    if (this.hudAccum >= 0.1) {
+      this.hudAccum = 0;
+      this.currentNearby = null;
+      this.pushHudSnapshot();
+    }
   }
 
   public update(dt: number, camera: THREE.PerspectiveCamera, paused: boolean) {
@@ -867,6 +1709,172 @@ export class PlayerWalkController {
     if (paused) {
       this.clearInputs();
       return;
+    }
+
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+
+    // Handle active Walk Mode ride queue, boarding walk-in, and live on-ride experience
+    const activeRide = this.rideQueue.getActiveRide();
+    if (activeRide !== null) {
+      const cycle = this.cb.getRideCycleInfo?.(activeRide) ?? null;
+      const stepRes = this.rideQueue.step(safeDt, cycle);
+      this.currentRideHud = stepRes.hud;
+
+      if (stepRes.advancedWaveRide) {
+        this.cb.onRideQueueWave?.(stepRes.advancedWaveRide, stepRes.activity === 'queued');
+      }
+
+      if (stepRes.justBoarded) {
+        this.rideLookYaw = 0;
+        this.rideLookPitch = 0;
+        // Keep smoothCamPos & smoothCamLook seamlessly from the end of updateBoardingAnimation!
+        this.rideCamInitialized = true;
+        this.boardingActive = false;
+        this.boardingClimbStarted = false;
+        this.lastNotifiedRideActivity = 'riding';
+        this.cb.onRideActivityChange?.('riding', activeRide);
+        this.pushHudSnapshot();
+      } else if (stepRes.activity !== this.lastNotifiedRideActivity && !stepRes.justCompletedRide) {
+        this.lastNotifiedRideActivity = stepRes.activity;
+        this.cb.onRideActivityChange?.(stepRes.activity, stepRes.rideId);
+        this.pushHudSnapshot();
+      }
+
+      if (stepRes.justCompletedRide) {
+        // Trigger a smooth parabolic Hop-Off animation instead of hard-teleporting out of the ride seat!
+        this.disembarkActive = true;
+        this.disembarkProgress = 0;
+        this.disembarkStartPos.copy(this.avatar.root.position);
+        this.disembarkStartQuat.copy(this.avatar.root.quaternion);
+        this.disembarkStartScale = this.avatar.root.scale.x || 1;
+        this.disembarkStraddle = this.rideSeatScratch.straddle;
+        const exitGroundY = Math.max(0, this.groundY(stepRes.targetX, stepRes.targetZ, 0));
+        this.disembarkEndPos.set(stepRes.targetX, exitGroundY, stepRes.targetZ);
+        this.disembarkEndYaw = stepRes.targetYaw;
+        this.rideLookYaw = 0;
+        this.rideLookPitch = 0;
+        this.rideCamInitialized = false;
+        this.boardingActive = false;
+        this.boardingClimbStarted = false;
+        this.rideCamSmoothUp.set(0, 1, 0);
+        this.currentRideHud = null;
+        this.lastNotifiedRideActivity = 'walking';
+        camera.up.set(0, 1, 0);
+        camera.fov = this.walkFov;
+        this.rideCamFov = this.walkFov;
+        camera.updateProjectionMatrix();
+        this.cb.onRideActivityChange?.('walking', null);
+        this.pushHudSnapshot();
+        return;
+      } else if (stepRes.activity === 'queued') {
+        this.updateQueuedOrBoarding(
+          safeDt,
+          dt,
+          camera,
+          stepRes.targetX,
+          stepRes.targetZ,
+          stepRes.targetYaw,
+          false
+        );
+        return;
+      } else if (stepRes.activity === 'boarding') {
+        this.updateBoardingAnimation(
+          safeDt,
+          dt,
+          camera,
+          activeRide,
+          stepRes.boardingProgress,
+          stepRes.targetX,
+          stepRes.targetZ
+        );
+        return;
+      } else if (stepRes.activity === 'riding') {
+        this.updateRidingOnVehicle(safeDt, dt, camera, activeRide);
+        return;
+      }
+    }
+
+    // Smooth parabolic Hop-Off disembark animation before handing full WASD control back to the player
+    if (this.disembarkActive) {
+      this.disembarkProgress = Math.min(1, this.disembarkProgress + safeDt / 0.82);
+      const u = this.disembarkProgress;
+      const su = u * u * (3 - 2 * u);
+      const hopArc = u < 0.78 ? 4 * (u / 0.78) * (1 - u / 0.78) : 0;
+      const landDip = u >= 0.78 ? Math.sin(((u - 0.78) / 0.22) * Math.PI) * 0.11 : 0;
+
+      const cx = THREE.MathUtils.lerp(this.disembarkStartPos.x, this.disembarkEndPos.x, su);
+      const cy =
+        THREE.MathUtils.lerp(this.disembarkStartPos.y, this.disembarkEndPos.y, su) +
+        hopArc * 0.55;
+      const cz = THREE.MathUtils.lerp(this.disembarkStartPos.z, this.disembarkEndPos.z, su);
+
+      this.state.x = cx;
+      this.state.y = cy;
+      this.state.z = cz;
+      this.state.bodyYaw = this.disembarkEndYaw;
+      this.state.yaw = this.disembarkEndYaw;
+      this.state.pitch = -0.06;
+      this.prevBodyYaw = this.disembarkEndYaw;
+
+      this.boardingStandQuat.setFromAxisAngle(this.rideCamWorldUp, this.disembarkEndYaw);
+      this.avatar.root.visible = this.cameraMode === 'third';
+      this.avatar.root.position.set(cx, cy, cz);
+      this.avatar.root.quaternion.copy(this.disembarkStartQuat).slerp(this.boardingStandQuat, su);
+      this.avatar.root.scale.setScalar(THREE.MathUtils.lerp(this.disembarkStartScale, 1, su));
+      this.avatar.shadow.visible = u > 0.72;
+      this.avatar.body.rotation.y = 0;
+      this.avatar.body.position.y = THREE.MathUtils.lerp(-0.74, 0, su) - landDip;
+
+      const splay = THREE.MathUtils.lerp(this.disembarkStraddle ? 0.28 : 0.04, 0, su);
+      const hipBase = THREE.MathUtils.lerp(-1.42, 0, su) - landDip * 2.2;
+      const kneeBase = THREE.MathUtils.lerp(1.3, 0, su) + landDip * 3.6;
+      this.avatar.upperBody.rotation.set(hopArc * 0.16 + landDip * 1.4, 0, 0, 'YXZ');
+      this.avatar.head.rotation.set(hopArc * 0.08, 0, 0, 'YXZ');
+      this.avatar.leftLeg.rotation.set(hipBase - hopArc * 0.3, 0, -splay);
+      this.avatar.rightLeg.rotation.set(hipBase + hopArc * 0.2, 0, splay);
+      this.avatar.leftCalf.rotation.x = kneeBase + hopArc * 0.35;
+      this.avatar.rightCalf.rotation.x = kneeBase;
+      const armX = THREE.MathUtils.lerp(-0.92, -0.06, su) - hopArc * 0.35;
+      this.avatar.leftArm.rotation.set(armX, 0, -0.14 - hopArc * 0.2);
+      this.avatar.rightArm.rotation.set(armX, 0, 0.14 + hopArc * 0.2);
+      this.avatar.leftForearm.rotation.x = THREE.MathUtils.lerp(-0.95, -0.18, su);
+      this.avatar.rightForearm.rotation.x = THREE.MathUtils.lerp(-0.95, -0.18, su);
+
+      this.computeCameraTargets(this.desiredCamPos, this.desiredCamLook);
+      const camAlpha = 1 - Math.exp(-8.5 * safeDt);
+      this.smoothCamPos.lerp(this.desiredCamPos, camAlpha);
+      this.smoothCamLook.lerp(this.desiredCamLook, camAlpha);
+      camera.up.set(0, 1, 0);
+      camera.position.copy(this.smoothCamPos);
+      camera.lookAt(this.smoothCamLook);
+
+      if (this.disembarkProgress >= 1) {
+        this.disembarkActive = false;
+        this.resetAvatarStandingTransforms();
+        this.state.x = this.disembarkEndPos.x;
+        this.state.y = this.disembarkEndPos.y;
+        this.state.z = this.disembarkEndPos.z;
+        this.state.vx = 0;
+        this.state.vy = 0;
+        this.state.vz = 0;
+        this.state.grounded = true;
+        this.landingCrouch = 0.25;
+        this.cb.onLand?.();
+        this.currentNearby = findNearbyInteractable(
+          this.state.x,
+          this.state.z,
+          10.5,
+          this.cb.isScanGateOpen
+        );
+        this.pushHudSnapshot();
+      }
+      return;
+    }
+
+    camera.up.set(0, 1, 0);
+    if (Math.abs(camera.fov - this.walkFov) > 0.1) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, this.walkFov, Math.min(1, safeDt * 7));
+      camera.updateProjectionMatrix();
     }
 
     const forward =
@@ -883,7 +1891,6 @@ export class PlayerWalkController {
     const jumpJustPressed = this.jumpQueued;
     this.jumpQueued = false;
 
-    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
     const preX = this.state.x;
     const preZ = this.state.z;
     const preGaitDist = this.state.gaitDist;
@@ -899,8 +1906,28 @@ export class PlayerWalkController {
       this.speedMultiplier
     );
 
-    // Solid-body collision against buildings, benches, stools, tables, rooftop railings, ticket booths & ride bases
-    const hitObstacle = this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS, this.state.y);
+    // Solid-body collision with anti-tunneling micro-substepping (<= 0.14m per step) so sprinting
+    // can never pass through thin 3.6cm closed glass speed-gate wings while still sliding seamlessly
+    const targetX = this.state.x;
+    const targetZ = this.state.z;
+    const moveDisp = Math.hypot(targetX - preX, targetZ - preZ);
+    const substeps = Math.max(1, Math.ceil(moveDisp / 0.14));
+    let hitObstacle = false;
+    if (substeps === 1) {
+      hitObstacle = this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS, this.state.y, true);
+    } else {
+      const stepDx = (targetX - preX) / substeps;
+      const stepDz = (targetZ - preZ) / substeps;
+      this.state.x = preX;
+      this.state.z = preZ;
+      for (let s = 0; s < substeps; s++) {
+        this.state.x += stepDx;
+        this.state.z += stepDz;
+        if (this.collisionWorld.resolveAgent2D(this.state, PLAYER_RADIUS, this.state.y, true)) {
+          hitObstacle = true;
+        }
+      }
+    }
 
     // Keep player out of deep lagoon water (walk safely up to shoreline/boardwalk)
     let hitLake = false;
@@ -1031,7 +2058,12 @@ export class PlayerWalkController {
     this.hudAccum += dt;
     if (this.hudAccum >= 0.1) {
       this.hudAccum = 0;
-      this.currentNearby = findNearbyInteractable(this.state.x, this.state.z);
+      this.currentNearby = findNearbyInteractable(
+        this.state.x,
+        this.state.z,
+        10.5,
+        this.cb.isScanGateOpen
+      );
       this.pushHudSnapshot();
     }
   }

@@ -423,36 +423,50 @@ function makeWindowFacadePair(
 
 function makeHighwaySignTexture(topLine: string, subLine: string, maxAniso: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 144;
+  c.width = 1024;
+  c.height = 224;
   const ctx = c.getContext('2d')!;
 
   // Iconic reflective Philippine SLEX emerald green
   ctx.fillStyle = '#0d6e3a';
-  ctx.fillRect(0, 0, 512, 144);
+  ctx.fillRect(0, 0, 1024, 224);
 
   // Crisp white reflective border
   ctx.strokeStyle = '#f4f8f5';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, 496, 128);
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, 1000, 200);
 
   // Header highway shield badge
   ctx.fillStyle = '#f4c430';
-  ctx.fillRect(24, 24, 78, 34);
+  ctx.fillRect(38, 34, 134, 58);
   ctx.fillStyle = '#0e1a12';
-  ctx.font = 'bold 21px sans-serif';
+  ctx.font = 'bold 36px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SLEX', 63, 48);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SLEX', 105, 64);
 
-  // Main destination copy
+  // Main destination copy — auto-fitted so long highway names never clip off the right border
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 31px sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(topLine, 118, 54);
+  ctx.textBaseline = 'middle';
+  const topAvailW = 1024 - 198 - 44;
+  let topSize = 56;
+  while (topSize > 34) {
+    ctx.font = `bold ${topSize}px sans-serif`;
+    if (ctx.measureText(topLine).width <= topAvailW) break;
+    topSize -= 2;
+  }
+  ctx.fillText(topLine, 198, 66, topAvailW);
 
   ctx.fillStyle = '#e4f7ea';
-  ctx.font = '600 24px sans-serif';
-  ctx.fillText(subLine, 28, 108);
+  const subAvailW = 1024 - 44 - 44;
+  let subSize = 40;
+  while (subSize > 24) {
+    ctx.font = `600 ${subSize}px sans-serif`;
+    if (ctx.measureText(subLine).width <= subAvailW) break;
+    subSize -= 2;
+  }
+  ctx.fillText(subLine, 44, 156, subAvailW);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -462,22 +476,29 @@ function makeHighwaySignTexture(topLine: string, subLine: string, maxAniso: numb
 }
 
 function makeMallSignTexture(title: string, accentHex: string, maxAniso: number): THREE.CanvasTexture {
+  // 1024 x 176 (5.82:1) matches the 12.8m x 2.2m (5.82:1) commercial fascia signboard 1:1
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 96;
+  c.width = 1024;
+  c.height = 176;
   const ctx = c.getContext('2d')!;
 
   ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, 512, 96);
+  ctx.fillRect(0, 0, 1024, 176);
   ctx.strokeStyle = '#f6d47e';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(6, 6, 500, 84);
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 1004, 156);
 
+  const availW = 940;
+  let fontSize = 68;
+  while (fontSize > 38) {
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    if (ctx.measureText(title).width <= availW) break;
+    fontSize -= 2;
+  }
   ctx.fillStyle = '#fff9eb';
-  ctx.font = 'bold 34px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, 50);
+  ctx.fillText(title, 512, 90, availW);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -948,10 +969,36 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   root.add(jersey);
 
   // SLEX Overhead Reflective Green Highway Gantries (3 iconic portals)
-  const gantrySpecs: { x: number; top: string; sub: string }[] = [
-    { x: -34, top: 'SAN PEDRO EXIT 500M', sub: 'TANDANG MYTHOS PARKWAY  ↗   |   ALABANG / MANILA  ←' },
-    { x: 34, top: 'SLEX SOUTHBOUND', sub: 'STA. ROSA  •  BIÑAN  •  CALAMBA  →' },
-    { x: 132, top: 'TANDANG MYTHOS', sub: 'PARK ENTRANCE AHEAD  ↙   |   SAN PEDRO TOWN CENTER' },
+  // +X face is read by Westbound (-X) drivers (Parkway north -Z is on their RIGHT ↗);
+  // -X face is read by Eastbound (+X) drivers (Parkway north -Z is on their LEFT ↖).
+  const gantrySpecs: {
+    x: number;
+    eastFaceTop: string;
+    eastFaceSub: string;
+    westFaceTop: string;
+    westFaceSub: string;
+  }[] = [
+    {
+      x: -34,
+      eastFaceTop: 'SLEX NORTHBOUND',
+      eastFaceSub: 'ALABANG  •  MUNTINLUPA  •  MANILA  ↑',
+      westFaceTop: 'SAN PEDRO EXIT 500M',
+      westFaceSub: '↖  TANDANG MYTHOS PARKWAY   |   STA. ROSA  ↑',
+    },
+    {
+      x: 34,
+      eastFaceTop: 'SAN PEDRO EXIT 500M',
+      eastFaceSub: 'TANDANG MYTHOS PARKWAY  ↗   |   ALABANG  ↑',
+      westFaceTop: 'SLEX SOUTHBOUND',
+      westFaceSub: 'STA. ROSA  •  BIÑAN  •  CALAMBA  ↑',
+    },
+    {
+      x: 132,
+      eastFaceTop: 'TANDANG MYTHOS AHEAD',
+      eastFaceSub: 'PARK ENTRANCE  ↗   |   SAN PEDRO TOWN CENTER',
+      westFaceTop: 'SLEX SOUTHBOUND',
+      westFaceSub: 'BIÑAN  •  STA. ROSA  •  CALAMBA  ↑',
+    },
   ];
   for (const gs of gantrySpecs) {
     const gGrp = new THREE.Group();
@@ -973,19 +1020,28 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     botBeam.position.set(0, 6.85, 0);
     gGrp.add(botBeam);
 
-    // Backlit double-sided green reflective SLEX highway sign board
-    const signTex = makeHighwaySignTexture(gs.top, gs.sub, maxAniso);
-    const signMat = new THREE.MeshStandardMaterial({
-      map: signTex,
+    // Backlit double-sided green reflective SLEX highway sign board (0.68m deep so both faces sit cleanly OUTSIDE the 0.55m truss beams!)
+    const eastSignTex = makeHighwaySignTexture(gs.eastFaceTop, gs.eastFaceSub, maxAniso);
+    const westSignTex = makeHighwaySignTexture(gs.westFaceTop, gs.westFaceSub, maxAniso);
+    const eastSignMat = new THREE.MeshStandardMaterial({
+      map: eastSignTex,
       emissive: 0xffffff,
-      emissiveMap: signTex,
+      emissiveMap: eastSignTex,
       emissiveIntensity: 0.42,
       roughness: 0.42,
       metalness: 0.12,
     });
-    const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.35, 11.4), [
-      signMat,
-      signMat,
+    const westSignMat = new THREE.MeshStandardMaterial({
+      map: westSignTex,
+      emissive: 0xffffff,
+      emissiveMap: westSignTex,
+      emissiveIntensity: 0.42,
+      roughness: 0.42,
+      metalness: 0.12,
+    });
+    const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.35, 11.4), [
+      eastSignMat,
+      westSignMat,
       steelMat,
       steelMat,
       steelMat,
@@ -1207,7 +1263,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: Math.abs(x) < 190,
     });
   }
-  // Outer shoulder cantilevered lamps along SLEX tree-lined verges (warmly backlighting roadside trees & lanes)
+  // Outer shoulder cantilevered lamps along SLEX tree-lined verges (directly opposite symmetric pairs)
   for (let x = -162; x <= 162; x += 36) {
     if (Math.abs(x) < 15 || Math.abs(x - OVERPASS_X) < 14) continue;
     singleLampSpots.push({
@@ -1222,7 +1278,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: Math.abs(x) < 140,
     });
     singleLampSpots.push({
-      x: x + 18,
+      x,
       y: 0.35,
       z: SLEX_Z + 12.15,
       yaw: Math.PI, // reaches -Z over Eastbound outer lane & bathes South shoulder trees
@@ -1230,7 +1286,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       roadY: 0.25,
       roadPitch: 0,
       isOverpass: false,
-      halo: Math.abs(x + 18) < 140,
+      halo: Math.abs(x) < 140,
     });
   }
 
@@ -1250,7 +1306,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: z > -145 && z < 190,
     });
   }
-  // Elevated viaduct outer parapet accent lamps across the iconic flyover arch (z in [36, 160])
+  // Elevated viaduct outer parapet accent lamps across the iconic flyover arch (opposite symmetric pairs)
   for (let z = 44; z <= 152; z += 27) {
     const deckY = overpassElevationAt(z);
     const pitch = -Math.atan(overpassSlopeAt(z));
@@ -1265,25 +1321,23 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       isOverpass: true,
       halo: true,
     });
-    const z2 = z + 13.5;
-    const deckY2 = overpassElevationAt(z2);
     singleLampSpots.push({
       x: OVERPASS_X - 7.45,
-      y: deckY2 + 0.82,
-      z: z2,
+      y: deckY + 0.82,
+      z,
       yaw: Math.PI / 2, // reaches +X over Southbound overpass deck
       scaleY: 0.84,
-      roadY: deckY2,
-      roadPitch: -Math.atan(overpassSlopeAt(z2)),
+      roadY: deckY,
+      roadPitch: pitch,
       isOverpass: true,
       halo: true,
     });
   }
 
-  // 3C. Tandang Mythos Parkway Access Avenue (flanking the tropical palm entrance boulevard)
-  for (let z = 69; z <= 83; z += 7) {
+  // 3C. Tandang Mythos Parkway Access Avenue (cleanly on outer grass verges — 100% clear of sidewalks, Lot A/B driveways, crosswalks & toll columns)
+  for (const z of [72.75, 86.4]) {
     singleLampSpots.push({
-      x: -6.75,
+      x: -7.75,
       y: 0.28,
       z,
       yaw: Math.PI / 2,
@@ -1294,7 +1348,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: true,
     });
     singleLampSpots.push({
-      x: 6.75,
+      x: 7.75,
       y: 0.28,
       z,
       yaw: -Math.PI / 2,
@@ -1306,10 +1360,10 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     });
   }
 
-  // 3D. East & North Suburban Perimeter Boulevards (staggered single-arm cantilevered lamps every 20m)
+  // 3D. East & North Suburban Perimeter Boulevards (directly opposite symmetric pairs at outer curb ±7.60m)
   for (let z = -80; z <= 78; z += 20) {
     singleLampSpots.push({
-      x: EAST_BLVD_X - 6.85,
+      x: EAST_BLVD_X - 7.6,
       y: 0.28,
       z,
       yaw: Math.PI / 2,
@@ -1320,9 +1374,9 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: true,
     });
     singleLampSpots.push({
-      x: EAST_BLVD_X + 6.85,
+      x: EAST_BLVD_X + 7.6,
       y: 0.28,
-      z: z + 10,
+      z,
       yaw: -Math.PI / 2,
       scaleY: 0.92,
       roadY: 0.23,
@@ -1333,10 +1387,21 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   }
   for (let z = 118; z <= 202; z += 22) {
     singleLampSpots.push({
-      x: EAST_BLVD_X - 6.85,
+      x: EAST_BLVD_X - 7.6,
       y: 0.28,
       z,
       yaw: Math.PI / 2,
+      scaleY: 0.92,
+      roadY: 0.23,
+      roadPitch: 0,
+      isOverpass: false,
+      halo: z < 175,
+    });
+    singleLampSpots.push({
+      x: EAST_BLVD_X + 7.6,
+      y: 0.28,
+      z,
+      yaw: -Math.PI / 2,
       scaleY: 0.92,
       roadY: 0.23,
       roadPitch: 0,
@@ -1348,7 +1413,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
     singleLampSpots.push({
       x,
       y: 0.28,
-      z: NORTH_BLVD_Z + 6.85,
+      z: NORTH_BLVD_Z + 7.6,
       yaw: Math.PI,
       scaleY: 0.92,
       roadY: 0.23,
@@ -1357,15 +1422,15 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       halo: Math.abs(x) < 145,
     });
     singleLampSpots.push({
-      x: x + 11,
+      x,
       y: 0.28,
-      z: NORTH_BLVD_Z - 6.85,
+      z: NORTH_BLVD_Z - 7.6,
       yaw: 0,
       scaleY: 0.92,
       roadY: 0.23,
       roadPitch: 0,
       isOverpass: false,
-      halo: Math.abs(x + 11) < 145,
+      halo: Math.abs(x) < 145,
     });
   }
 
@@ -1817,9 +1882,16 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
           emissive: 0xffffff,
           emissiveMap: sTex,
           emissiveIntensity: 0.7,
-          roughness: 0.38,
+          roughness: 0.42,
         });
-        const signBoard = new THREE.Mesh(new THREE.BoxGeometry(12.8, 2.2, 0.35), sMat);
+        const signBoard = new THREE.Mesh(new THREE.BoxGeometry(12.8, 2.2, 0.35), [
+          steelMat,
+          steelMat,
+          steelMat,
+          steelMat,
+          sMat,
+          sMat,
+        ]);
         signBoard.position.set(0, p.h + 0.82, -p.d * 0.5 - 0.25);
         bGrp.add(signBoard);
       }
@@ -1913,7 +1985,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
         const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 3.4, 5), steelMat);
         mast.position.set(-p.w * 0.12, p.h + 6.4, 0);
         bGrp.add(mast);
-        const beacon = glow(root, p.x, gy + p.h + 8.2, p.z, 2.8, gFire, false);
+        const beacon = glow(bGrp, -p.w * 0.12, p.h + 8.15, 0, 2.8, gFire, false);
         aviationBeacons.push({ sp: beacon, ph: i * 0.91 });
       }
     } else if (p.kind === 'office') {
@@ -2088,7 +2160,7 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       bGrp.add(spireCap);
 
       if (p.h >= 44) {
-        const beacon = glow(root, p.x, gy + p.h + 6.4, p.z, 3.2, gFire, true);
+        const beacon = glow(bGrp, 0, p.h + 8.95, 0, 3.2, gFire, true);
         aviationBeacons.push({ sp: beacon, ph: i * 1.37 });
       }
     }
@@ -2220,16 +2292,16 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
   const roadSprigMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: subFoliageTex.leafSprigMap,
-    alphaTest: 0.42,
+    alphaTest: 0.36,
     side: THREE.DoubleSide,
     vertexColors: true,
-    roughness: 0.74,
+    roughness: 0.76,
   });
   applyTreeWindShader(roadSprigMat, windUniforms, {
     baseY: 0,
-    heightSpan: 6.0,
+    heightSpan: 6.8,
     swayAmp: 0.41,
-    flutterAmp: 0.135,
+    flutterAmp: 0.14,
     tag: 'suburban-tree-sprig',
   });
   applyStreetlampTreeBounceShader(roadSprigMat, 'suburban-tree-sprig', 1.35);
@@ -2255,8 +2327,8 @@ export function buildSuburbanHorizon(opts: SuburbanHorizonOptions): SuburbanHori
       const idx = i + seedOffset;
       const leanX = (((idx * 29) % 11) - 5) * 0.01;
       const leanZ = (((idx * 43) % 11) - 5) * 0.01;
-      const wScale = tr.s * (0.9 + ((idx * 19) % 5) * 0.055);
-      const hScale = tr.s * (0.94 + ((idx * 31) % 5) * 0.05);
+      const wScale = tr.s * (0.86 + ((idx * 19) % 5) * 0.05);
+      const hScale = tr.s * (1.02 + ((idx * 31) % 5) * 0.055);
 
       dummy.position.set(tr.x, tr.y, tr.z);
       dummy.rotation.set(leanX, idx * 0.83, leanZ);

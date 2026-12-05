@@ -646,13 +646,16 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
     parent.add(tieBeam);
   };
 
+  const BAKUNAWA_SHIFT_X = -9.5;
+  const BAKUNAWA_SHIFT_Z = 1.5;
+
   // Place A-frame supports at high-G pullouts & loop flanks (strictly audited clear of all crossing rails!)
   addAFrameSupport(0.185, 2.4, 0.3); // Lift hill crest
   addAFrameSupport(0.285, 1.85, 0.0); // First drop pullout
   // Loop East entry shoulder anchored strictly North of the loop exit climb (>1.87m track clearance) & clear of station/walkway
   addAFrameSupport(0.358, 0, 0, [
-    [-24.6, -1.15],
-    [-22.6, -1.15],
+    [-24.6 + BAKUNAWA_SHIFT_X, -1.15 + BAKUNAWA_SHIFT_Z],
+    [-22.6 + BAKUNAWA_SHIFT_X, -1.15 + BAKUNAWA_SHIFT_Z],
   ]);
   addAFrameSupport(0.535, 2.1, 0.6); // Loop West descending shoulder (angled South-West clear of entry rail)
   addAFrameSupport(0.625, 2.0, 0.0); // Loop exit climb
@@ -675,11 +678,11 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
       if (p.y > maxLY) maxLY = p.y;
     }
   }
-  // Centered at z = 2.04 (balanced midpoint between entry rail at z=0.53 and banked exit rider envelope at z=3.55)
+  // Centered at z = 2.04 + shift (balanced midpoint between entry rail and banked exit rider envelope)
   const moonCenter = new THREE.Vector3(
     (minLX + maxLX) * 0.5,
     (minLY + maxLY) * 0.5 + 0.15,
-    2.04
+    2.04 + BAKUNAWA_SHIFT_Z
   );
 
   const eclipseGroup = new THREE.Group();
@@ -787,8 +790,8 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
   // =========================================================================
   // 4A. Elevated Coaster Loading Platform on the East side of the straight Station run (x = -47.6, z = -9.6..-3.6)
   const platGroup = new THREE.Group();
-  const platX = -44.95; // inner edge at -46.15 -> 1.45m from rail center (-47.6), clearing ±0.64m chariot wings cleanly!
-  const platZ = -6.5;
+  const platX = -44.95 + BAKUNAWA_SHIFT_X; // inner edge clears ±0.64m chariot wings cleanly!
+  const platZ = -6.5 + BAKUNAWA_SHIFT_Z;
   const platY = 4.18;
   const platW = 2.4;
   const platL = 8.4;
@@ -875,15 +878,31 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
 
   // Sloped Heritage Timber Stairway descending East from Loading Platform toward Bakunawa Station Pavilion
   const stairSteps = 10;
+  const stairTopX = platX + 1.3;
+  const stairBotX = platX + 5.6;
+  const stairTopY = platY - 0.1;
+  const stairBotY = groundY(stairBotX, platZ) + 0.14;
   for (let s = 0; s < stairSteps; s++) {
     const sf = s / (stairSteps - 1);
-    const sx = THREE.MathUtils.lerp(platX + 1.3, platX + 5.6, sf);
-    const sy = THREE.MathUtils.lerp(platY - 0.1, groundY(platX + 5.6, platZ) + 0.2, sf);
+    const sx = THREE.MathUtils.lerp(stairTopX, stairBotX, sf);
+    const sy = THREE.MathUtils.lerp(stairTopY, stairBotY, sf);
     const step = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 1.85), timberMat);
     step.position.set(sx, sy, platZ);
     platGroup.add(step);
   }
   for (const sz of [-0.95, 0.95]) {
+    // Structural sloped steel stringer beam supporting all stair treads solidly to ground
+    const strTop = new THREE.Vector3(stairTopX - 0.1, stairTopY - 0.12, platZ + sz * 0.92);
+    const strBot = new THREE.Vector3(stairBotX + 0.15, stairBotY - 0.22, platZ + sz * 0.92);
+    const strDir = new THREE.Vector3().subVectors(strBot, strTop);
+    const stringer = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, strDir.length(), 0.22),
+      darkIronM
+    );
+    stringer.position.lerpVectors(strTop, strBot, 0.5);
+    stringer.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), strDir.clone().normalize());
+    platGroup.add(stringer);
+
     const sTop = new THREE.Vector3(platX + 1.2, platY + 0.9, platZ + sz);
     const sBot = new THREE.Vector3(platX + 5.7, groundY(platX + 5.7, platZ) + 1.0, platZ + sz);
     const sDir = new THREE.Vector3().subVectors(sBot, sTop);
@@ -894,19 +913,32 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
     handrail.position.lerpVectors(sTop, sBot, 0.5);
     handrail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sDir.normalize());
     platGroup.add(handrail);
+
+    // 4 Vertical stanchion posts anchoring each handrail down onto the sloped stringer
+    for (let k = 0; k < 4; k++) {
+      const f = k / 3;
+      const topPt = new THREE.Vector3().lerpVectors(sTop, sBot, f);
+      const botPt = new THREE.Vector3().lerpVectors(strTop, strBot, f);
+      const postH = Math.max(0.5, topPt.y - botPt.y);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, postH, 6), darkIronM);
+      post.position.set(topPt.x, botPt.y + postH * 0.5, platZ + sz);
+      platGroup.add(post);
+    }
   }
   addGlow(platGroup, platX, platY + 2.75, platZ, 6.2, gFire, true);
   parent.add(platGroup);
 
   // 4B. Volcanic Magma Lakefront Basalt Crags, Glowing Lava Fissures & Ceremonial Flame Braziers
-  const shoreCrags: [number, number, number, number][] = [
-    [-44.5, 9.6, 2.2, 1.8],
-    [-39.2, 8.8, 1.9, 1.5],
-    [-33.8, 7.6, 2.3, 1.7],
-    [-27.8, 7.2, 2.4, 2.0],
-    [-22.6, 6.6, 2.0, 1.6],
-    [-48.6, 4.8, 2.1, 1.9],
-  ];
+  const shoreCrags: [number, number, number, number][] = (
+    [
+      [-44.5, 9.6, 2.2, 1.8],
+      [-39.2, 8.8, 1.9, 1.5],
+      [-33.8, 7.6, 2.3, 1.7],
+      [-27.8, 7.2, 2.4, 2.0],
+      [-22.6, 6.6, 2.0, 1.6],
+      [-48.6, 4.8, 2.1, 1.9],
+    ] as [number, number, number, number][]
+  ).map(([cx, cz, sx, sy]) => [cx + BAKUNAWA_SHIFT_X, cz + BAKUNAWA_SHIFT_Z, sx, sy]);
   for (let i = 0; i < shoreCrags.length; i++) {
     const [cx, cz, sx, sy] = shoreCrags[i];
     const gy = groundY(cx, cz);
@@ -927,12 +959,14 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
   }
 
   // 4 Ceremonial Iron & Gold Flame Braziers flanking the Vertical Loop Lakefront
-  const brazierCoords: [number, number][] = [
-    [-34.6, 6.2],
-    [-29.8, 6.4],
-    [-24.6, 6.2],
-    [-42.2, 9.2],
-  ];
+  const brazierCoords: [number, number][] = (
+    [
+      [-34.6, 6.2],
+      [-29.8, 6.4],
+      [-24.6, 6.2],
+      [-42.2, 9.2],
+    ] as [number, number][]
+  ).map(([bx, bz]) => [bx + BAKUNAWA_SHIFT_X, bz + BAKUNAWA_SHIFT_Z]);
   const brazierFlames: { inner: THREE.Mesh; outer: THREE.Mesh; halo: THREE.Sprite; ph: number }[] = [];
   const flameOuterM = new THREE.MeshBasicMaterial({
     color: 0xff6b1a,

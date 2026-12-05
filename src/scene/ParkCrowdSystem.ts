@@ -18,6 +18,38 @@ import {
   getHumanContactShadowMaterial,
 } from './RealisticHumanBuilder';
 import { SARIMANOK_MASCOT_SPEC } from './SarimanokMascotBuilder';
+import { RIDE_QUEUE_LIST } from './RideQueueSystem';
+import {
+  buildRideBoardingWaypoints,
+  computePolylineLength,
+  ELEVATED_PLATFORM_STAGING,
+  evaluateHopOffRidePose,
+  evaluateHopOnRidePose,
+  getRideDeckReferencePoint,
+  HopPoseOutput,
+  PolylineSample,
+  samplePolylineAtDistance,
+  Waypoint3D,
+} from './RideBoardingKinematics';
+import type { NpcSeatAppearance, RideStationSeatTarget } from './RidePassengersSystem';
+import type { RideId } from '../data/parkData';
+
+export interface CrowdRideBoardingBridge {
+  findNearestStationSeat(
+    rideId: RideId,
+    refX: number,
+    refZ: number,
+    excludeBusySeats?: boolean
+  ): RideStationSeatTarget | null;
+  sampleSeatWorldPose(
+    riderIdx: number,
+    outPos: THREE.Vector3,
+    outQuat: THREE.Quaternion,
+    outForward?: THREE.Vector3
+  ): boolean;
+  setNpcSeatBoarding(riderIdx: number, hidden: boolean, appearance?: NpcSeatAppearance): void;
+  getSeatAppearance(riderIdx: number): NpcSeatAppearance | null;
+}
 
 export type GuestState =
   | 'walk'
@@ -28,6 +60,14 @@ export type GuestState =
   | 'bench'
   | 'queueWait'
   | 'queueStep'
+  | 'queueBoard'
+  | 'queueHopIn'
+  | 'queueHopOut'
+  | 'queueDeckWait'
+  | 'queueClimbStairs'
+  | 'queueExitWalk'
+  | 'ridingHidden'
+  | 'queueArrive'
   | 'routineWalk'
   | 'routineAct';
 
@@ -83,8 +123,15 @@ interface RoutineDef {
 }
 
 interface RideQueueDef {
-  id: 'carousel' | 'tower' | 'bakunawa' | 'diwata' | 'ticketWest' | 'ticketEast';
+  id: 'carousel' | 'tower' | 'bakunawa' | 'sarimanok' | 'diwata' | 'ticketWest' | 'ticketEast';
+  rideId?: RideId;
   slots: [number, number][];
+  /** Number of NPC guests seeded in this queue (for rides, leaves the tail slot open for Walk Mode player!) */
+  npcCount: number;
+  /** World point inside the boarding arch / platform where Slot 0 guests walk when loading */
+  boardPoint: [number, number];
+  /** Vertical step rise (m) as guests walk onto the ride loading platform */
+  boardLiftY: number;
   lookX: number;
   lookZ: number;
   lookY: number;
@@ -101,6 +148,7 @@ interface GuestAgent {
   ox: number;
   oz: number;
   x: number;
+  y: number;
   z: number;
   yaw: number;
   targetYaw: number;
@@ -111,6 +159,10 @@ interface GuestAgent {
   headgear: HeadgearKind;
   hasBackpack: boolean;
   prop: PropKind;
+  shirtHex: number;
+  pantsHex: number;
+  skinHex: number;
+  hairHex: number;
   state: GuestState;
   stateTimer: number;
   cooldown: number;
@@ -122,9 +174,23 @@ interface GuestAgent {
   seatYaw: number;
   queueIdx: number;
   queueSlot: number;
+  isPlatformStager: boolean;
+  platformStageSlot: number;
+  boardPath: Waypoint3D[];
+  boardPathDist: number;
+  boardPathLen: number;
+  boardSeatIdx: number;
+  boardSeatPos: Waypoint3D;
+  boardSeatYaw: number;
+  boardSeatStraddle: boolean;
+  boardDeckPos: Waypoint3D;
+  boardHopU: number;
+  boardDelay: number;
   stepFromX: number;
+  stepFromY: number;
   stepFromZ: number;
   stepToX: number;
+  stepToY: number;
   stepToZ: number;
   stepProgress: number;
   routineIdx: number;
@@ -136,6 +202,10 @@ interface GuestAgent {
   gaitDist: number;
   moveBlend: number;
   curLegSwing: number;
+  curLeftLegX: number;
+  curRightLegX: number;
+  curHipY: number;
+  hopSeatedBlend: number;
   curLeftArmX: number;
   curLeftArmZ: number;
   curRightArmX: number;
@@ -154,69 +224,28 @@ interface GuestAgent {
 const AGENT_COLLISION_RADIUS = 0.36;
 
 const RIDE_QUEUES: RideQueueDef[] = [
-  {
-    // Grand Carousel southwest spoke -> Carousel Entry Arch at (19.2, 9.73)
-    id: 'carousel',
-    slots: [
-      [18.2, 9.1],
-      [17.34, 8.56],
-      [16.48, 8.02],
-      [15.62, 7.48],
-      [14.76, 6.94],
-      [13.9, 6.4],
-    ],
-    lookX: 26,
-    lookZ: 14,
-    lookY: 5.0,
-    interval: 5.8,
-  },
-  {
-    // Tore ng Gintong Susi Drop Tower spoke -> Boarding Arch at (13.9, -29.1) (synced to BOARDING!)
-    id: 'tower',
-    slots: [
-      [13.45, -27.8],
-      [13.03, -26.84],
-      [12.61, -25.88],
-      [12.19, -24.92],
-      [11.77, -23.96],
-      [11.35, -23.0],
-    ],
-    lookX: 16,
-    lookZ: -34,
-    lookY: 22.0,
-    interval: 8.0,
-    syncToTower: true,
-  },
-  {
-    // Tilaok Laban sa Bakunawa Coaster spoke -> Bakunawa Boarding Station Arch at (-25.9, -4.4)
-    id: 'bakunawa',
-    slots: [
-      [-24.8, -4.3],
-      [-23.85, -4.21],
-      [-22.9, -4.11],
-      [-21.95, -4.02],
-      [-21.0, -3.93],
-      [-20.05, -3.83],
-    ],
-    lookX: -28.4,
-    lookZ: -4.65,
-    lookY: 7.5,
-    interval: 5.2,
-  },
-  {
-    // Agos ng Diwata Rapids spoke -> Timber Raft Dock & Lantern Arch at (23.2, -10.0)
-    id: 'diwata',
-    slots: [
-      [21.8, -9.53],
-      [20.8, -9.19],
-      [19.8, -8.86],
-      [18.8, -8.52],
-    ],
-    lookX: 26.5,
-    lookZ: -11.0,
-    lookY: 3.4,
-    interval: 6.2,
-  },
+  ...RIDE_QUEUE_LIST.map((spec) => {
+    const front = spec.slots[0];
+    const bp = spec.boardPoint;
+    const bdx = bp[0] - front[0];
+    const bdz = bp[1] - front[1];
+    const bLen = Math.hypot(bdx, bdz) || 1;
+    // Extend slightly deeper past the boarding arch toward the stopped vehicle platform
+    const extraDepth = spec.rideId === 'carousel' ? 1.55 : spec.rideId === 'diwata' ? 1.45 : 1.1;
+    return {
+      id: spec.crowdQueueId,
+      rideId: spec.rideId,
+      slots: spec.slots.map(([x, z]): [number, number] => [x, z]),
+      npcCount: Math.max(1, spec.slots.length - 1), // 3 NPCs in slots 0..2, leaving slot 3 open as the LINE UP mat!
+      boardPoint: [bp[0] + (bdx / bLen) * extraDepth, bp[1] + (bdz / bLen) * extraDepth] as [number, number],
+      boardLiftY: spec.rideId === 'carousel' ? 0.55 : spec.rideId === 'diwata' ? 0.72 : 0.42,
+      lookX: spec.lookX,
+      lookZ: spec.lookZ,
+      lookY: spec.lookY,
+      interval: spec.rideId === 'gintongsusi' ? 8.0 : 5.4,
+      syncToTower: spec.rideId === 'gintongsusi',
+    };
+  }),
   {
     // West Takilya Ticket Kiosk South Teller Window Queue (inside velvet-rope stanchions)
     id: 'ticketWest',
@@ -226,6 +255,9 @@ const RIDE_QUEUES: RideQueueDef[] = [
       [-5.5, 60.0],
       [-5.5, 61.25],
     ],
+    npcCount: 4,
+    boardPoint: [-7.0, 56.3],
+    boardLiftY: 0,
     lookX: -5.6,
     lookZ: 55.2,
     lookY: 2.1,
@@ -241,6 +273,9 @@ const RIDE_QUEUES: RideQueueDef[] = [
       [5.5, 60.0],
       [5.5, 61.25],
     ],
+    npcCount: 4,
+    boardPoint: [7.0, 56.3],
+    boardLiftY: 0,
     lookX: 5.6,
     lookZ: 55.2,
     lookY: 2.1,
@@ -460,11 +495,11 @@ const BUILDING_ROUTINES: RoutineDef[] = [
   {
     initialProp: 'none',
     points: [
-      { x: 33.2, z: 18.4 },
-      { x: 33.95, z: 19.15, action: 'wc', faceX: 36.6, faceZ: 20.5, duration: 3.5 },
-      { x: 33.2, z: 18.4 },
-      { x: 34.4, z: 15.2 },
-      { x: 33.9, z: 17.3 },
+      { x: 48.2, z: 22.4 },
+      { x: 48.95, z: 23.15, action: 'wc', faceX: 51.6, faceZ: 24.5, duration: 3.5 },
+      { x: 48.2, z: 22.4 },
+      { x: 49.4, z: 19.2 },
+      { x: 48.9, z: 21.3 },
     ],
   },
   // 10: Meet Sari! Front-Left Shoulder-to-Shoulder Mascot Selfie Loop (Welcome Arch Court NE, 1.46m clear of Sari & 1.41m clear of lamp)
@@ -515,12 +550,12 @@ const LANDMARK_TARGETS: LandmarkTarget[] = [
   { x: 0, y: 6.5, z: 44, radius: 13.5, kind: 'photo' },
   { x: SARIMANOK_MASCOT_SPEC.x, y: 1.65, z: SARIMANOK_MASCOT_SPEC.z, radius: 7.2, kind: 'photo' },
   { x: 0, y: 6.0, z: -24, radius: 15.0, kind: 'photo' },
-  { x: 26, y: 5.5, z: 14, radius: 13.5, kind: 'photo' },
+  { x: 41, y: 5.5, z: 18, radius: 13.5, kind: 'photo' },
   { x: 0, y: 4.5, z: -2, radius: 11.5, kind: 'photo' },
-  { x: 34, y: 5.0, z: -14, radius: 16.0, kind: 'photo' },
-  { x: -34, y: 14.0, z: -4, radius: 18.0, kind: 'cheer' },
-  { x: -24, y: 17.5, z: -26, radius: 20.0, kind: 'cheer' },
-  { x: 16, y: 24.0, z: -34, radius: 22.0, kind: 'cheer' },
+  { x: 37.2, y: 5.0, z: -20.0, radius: 16.0, kind: 'photo' },
+  { x: -43.5, y: 14.0, z: -2.5, radius: 18.0, kind: 'cheer' },
+  { x: -32, y: 17.5, z: -30.5, radius: 20.0, kind: 'cheer' },
+  { x: 23, y: 24.0, z: -38.5, radius: 22.0, kind: 'cheer' },
 ];
 
 // Obstacle-safe strolling paths (stay strictly centered on active cobblestone walkways & real-life sidewalks)
@@ -562,7 +597,7 @@ const WALK_PATHS: PathDef[] = [
   },
   {
     // Northwest Spoke -> Sarimanok Sky-Station Entrance (aligned strictly to NW cobblestone avenue centerline)
-    fn: (t, o) => o.set(THREE.MathUtils.lerp(-10.4, -18.6, t), 0, THREE.MathUtils.lerp(-11.2, -20.1, t)),
+    fn: (t, o) => o.set(THREE.MathUtils.lerp(-10.4, -22.8, t), 0, THREE.MathUtils.lerp(-11.2, -21.7, t)),
     closed: false,
     zone: 'sunrise',
   },
@@ -591,7 +626,7 @@ const WALK_PATHS: PathDef[] = [
         o.set(Math.cos(a) * r, 0, Math.sin(a) * r);
       } else {
         const u = (t - 0.74) / 0.26;
-        o.set(THREE.MathUtils.lerp(12.0, 18.6, u), 0, THREE.MathUtils.lerp(5.2, 9.4, u));
+        o.set(THREE.MathUtils.lerp(12.0, 28.8, u), 0, THREE.MathUtils.lerp(5.2, 11.74, u));
       }
     },
     closed: false,
@@ -688,15 +723,21 @@ export class ParkCrowdSystem {
 
   private strollerCount = 48;
   private routineCount = 30;
-  private queuerCount = 30;
+  private queuerCount =
+    RIDE_QUEUES.reduce((acc, q) => acc + q.npcCount, 0) +
+    Object.values(ELEVATED_PLATFORM_STAGING).reduce((acc, slots) => acc + (slots?.length ?? 0), 0) +
+    RIDE_QUEUES.filter((q) => Boolean(q.rideId)).length;
   private benchCount = 14;
   private dinerCount = getDapAyStools().length;
-  private totalCount = 138;
+  private totalCount = 142;
   private eco = false;
 
-  // Queue advance clocks
-  private queueTimers = [0, 0, 0, 0, 0, 0];
-  private prevTowerBoarding = false;
+  // Queue advance clocks & Walk Mode player queue synchronization
+  private queueTimers = RIDE_QUEUES.map(() => 0);
+  private prevRideBoarding: Partial<Record<RideId, boolean>> = {};
+  private rideStopWaveTimers: Partial<Record<RideId, number>> = {};
+  private playerQueuedRide: RideId | null = null;
+  private activeRideBridge: CrowdRideBoardingBridge | undefined;
 
   // Articulated InstancedMeshes
   private torsoMesh!: THREE.InstancedMesh;
@@ -752,6 +793,44 @@ export class ParkCrowdSystem {
   private _scale = new THREE.Vector3();
   private _color = new THREE.Color();
   private _gaitScratch: GaitStepResult = { gaitDist: 0, moveBlend: 0, actualSpeed: 0 };
+  private _polyScratch: PolylineSample = {
+    x: 0,
+    y: 0,
+    z: 0,
+    dirX: 0,
+    dirY: 0,
+    dirZ: 1,
+    yaw: 0,
+    isClimbingStairs: false,
+  };
+  private _hopScratch: HopPoseOutput = {
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    hipY: 0.82,
+    useSeatedLegs: false,
+    leftLegX: 0,
+    rightLegX: 0,
+    leftLegZ: 0,
+    rightLegZ: 0,
+    leftKneeX: 0,
+    rightKneeX: 0,
+    leftArmX: 0,
+    rightArmX: 0,
+    leftArmZ: 0.08,
+    rightArmZ: -0.08,
+    leftElbowX: 0,
+    rightElbowX: 0,
+    torsoPitch: 0,
+    torsoRoll: 0,
+    headPitch: 0,
+    headYaw: 0,
+    airborneFactor: 0,
+  };
+  private _seatPosTmp = new THREE.Vector3();
+  private _seatQuatTmp = new THREE.Quaternion();
+  private _seatFwdTmp = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
@@ -770,7 +849,7 @@ export class ParkCrowdSystem {
     this.buildDiningProps();
     this.buildCrowdMeshes(glowGoldMat, glowWhiteMat);
     this.seedAgents();
-    this.update(0.016, 0, false);
+    this.update(0.016, 0, {});
     markDynamicSubtree(this.group);
     this.scene.add(this.group);
   }
@@ -1182,6 +1261,7 @@ export class ParkCrowdSystem {
       ox: partial.ox ?? 0,
       oz: partial.oz ?? 0,
       x: partial.x ?? 0,
+      y: partial.y ?? (partial.role === 'diner' ? FEAST_HALL_SPEC.courtyardPad.floorY : 0.12),
       z: partial.z ?? 0,
       yaw: partial.yaw ?? 0,
       targetYaw: partial.targetYaw ?? partial.yaw ?? 0,
@@ -1192,6 +1272,10 @@ export class ParkCrowdSystem {
       headgear: partial.headgear ?? headgear,
       hasBackpack: partial.hasBackpack ?? (i % 5 < 2),
       prop: partial.prop ?? 'none',
+      shirtHex: SHIRT_COLORS[i % SHIRT_COLORS.length],
+      pantsHex: PANTS_COLORS[(i * 3) % PANTS_COLORS.length],
+      skinHex: SKIN_COLORS[(i * 5) % SKIN_COLORS.length],
+      hairHex: HAIR_COLORS[(i * 7) % HAIR_COLORS.length],
       state: partial.state,
       stateTimer: partial.stateTimer ?? 0,
       cooldown: partial.cooldown ?? (2.0 + Math.random() * 6.5),
@@ -1203,9 +1287,23 @@ export class ParkCrowdSystem {
       seatYaw: partial.seatYaw ?? 0,
       queueIdx: partial.queueIdx ?? -1,
       queueSlot: partial.queueSlot ?? 0,
+      isPlatformStager: partial.isPlatformStager ?? false,
+      platformStageSlot: partial.platformStageSlot ?? -1,
+      boardPath: [],
+      boardPathDist: 0,
+      boardPathLen: 0,
+      boardSeatIdx: -1,
+      boardSeatPos: { x: partial.x ?? 0, y: partial.y ?? 0.12, z: partial.z ?? 0 },
+      boardSeatYaw: partial.yaw ?? 0,
+      boardSeatStraddle: false,
+      boardDeckPos: { x: partial.x ?? 0, y: partial.y ?? 0.12, z: partial.z ?? 0 },
+      boardHopU: 0,
+      boardDelay: 0,
       stepFromX: partial.x ?? 0,
+      stepFromY: partial.y ?? 0.12,
       stepFromZ: partial.z ?? 0,
       stepToX: partial.x ?? 0,
+      stepToY: partial.y ?? 0.12,
       stepToZ: partial.z ?? 0,
       stepProgress: 1,
       routineIdx: partial.routineIdx ?? -1,
@@ -1217,6 +1315,10 @@ export class ParkCrowdSystem {
       gaitDist: (i * 0.73) % 6.28,
       moveBlend: partial.role === 'stroller' || partial.role === 'routine' ? 0.6 : 0,
       curLegSwing: 0,
+      curLeftLegX: 0,
+      curRightLegX: 0,
+      curHipY: 0.82,
+      hopSeatedBlend: 0,
       curLeftArmX: -0.06,
       curLeftArmZ: 0.08,
       curRightArmX: -0.06,
@@ -1323,9 +1425,10 @@ export class ParkCrowdSystem {
       });
     });
 
-    // 3. Ride & Ticket Queue Guests
+    // 3. Ride & Ticket Queue Guests (ground slots + elevated platform staging + 1 active-rider disembarker per ride)
     RIDE_QUEUES.forEach((q, qIdx) => {
-      q.slots.forEach(([sx, sz], slotIdx) => {
+      for (let slotIdx = 0; slotIdx < q.npcCount; slotIdx++) {
+        const [sx, sz] = q.slots[slotIdx];
         const yaw = Math.atan2(q.lookX - sx, q.lookZ - sz);
         this.pushBaseAgent({
           role: 'queuer',
@@ -1333,14 +1436,57 @@ export class ParkCrowdSystem {
           queueIdx: qIdx,
           queueSlot: slotIdx,
           x: sx,
+          y: 0.12,
           z: sz,
           yaw,
           targetYaw: yaw,
           lookTargetY: q.lookY,
-          prop: slotIdx === 3 && qIdx === 0 ? 'balloon' : 'none',
+          prop: slotIdx === 2 && qIdx === 0 ? 'balloon' : 'none',
           hasBackpack: slotIdx % 2 === 0,
         });
-      });
+      }
+
+      if (q.rideId) {
+        // Elevated station rides keep 2 guests staged right behind the air-gates so they step out & hop straight into seats
+        const stageSlots = ELEVATED_PLATFORM_STAGING[q.rideId];
+        if (stageSlots) {
+          stageSlots.forEach((st, stIdx) => {
+            this.pushBaseAgent({
+              role: 'queuer',
+              state: 'queueDeckWait',
+              queueIdx: qIdx,
+              queueSlot: q.npcCount - 1,
+              isPlatformStager: true,
+              platformStageSlot: stIdx,
+              x: st.x,
+              y: st.y,
+              z: st.z,
+              yaw: st.yaw,
+              targetYaw: st.yaw,
+              lookTargetY: q.lookY,
+              prop: 'none',
+              hasBackpack: stIdx === 0,
+            });
+          });
+        }
+
+        // 1 conserved rider slot currently seated inside RidePassengersSystem, ready to visibly hop OFF at the next station stop
+        const ref = getRideDeckReferencePoint(q.rideId);
+        this.pushBaseAgent({
+          role: 'queuer',
+          state: 'ridingHidden',
+          queueIdx: qIdx,
+          queueSlot: q.npcCount - 1,
+          x: ref.x,
+          y: ref.y,
+          z: ref.z,
+          yaw: 0,
+          targetYaw: 0,
+          lookTargetY: q.lookY,
+          prop: 'none',
+          hasBackpack: false,
+        });
+      }
     });
 
     // 4. Park Bench Sitters (14 guests seated across 8 timber & gold benches)
@@ -1455,6 +1601,41 @@ export class ParkCrowdSystem {
     this.balloonMesh.setColorAt(i, col);
   }
 
+  private applyAgentAppearance(i: number, g: GuestAgent, app: NpcSeatAppearance) {
+    g.shirtHex = app.shirtHex;
+    g.pantsHex = app.pantsHex;
+    g.skinHex = app.skinHex;
+    g.hairHex = app.hairHex;
+
+    this._color.setHex(app.shirtHex);
+    this.torsoMesh.setColorAt(i, this._color);
+    this.leftArmMesh.setColorAt(i, this._color);
+    this.rightArmMesh.setColorAt(i, this._color);
+    if (this.torsoMesh.instanceColor) this.torsoMesh.instanceColor.needsUpdate = true;
+    if (this.leftArmMesh.instanceColor) this.leftArmMesh.instanceColor.needsUpdate = true;
+    if (this.rightArmMesh.instanceColor) this.rightArmMesh.instanceColor.needsUpdate = true;
+
+    this._color.setHex(app.pantsHex);
+    this.leftLegMesh.setColorAt(i, this._color);
+    this.rightLegMesh.setColorAt(i, this._color);
+    this.seatedLeftLegMesh.setColorAt(i, this._color);
+    this.seatedRightLegMesh.setColorAt(i, this._color);
+    if (this.leftLegMesh.instanceColor) this.leftLegMesh.instanceColor.needsUpdate = true;
+    if (this.rightLegMesh.instanceColor) this.rightLegMesh.instanceColor.needsUpdate = true;
+    if (this.seatedLeftLegMesh.instanceColor) this.seatedLeftLegMesh.instanceColor.needsUpdate = true;
+    if (this.seatedRightLegMesh.instanceColor) this.seatedRightLegMesh.instanceColor.needsUpdate = true;
+
+    this._color.setHex(app.skinHex);
+    this.headMesh.setColorAt(i, this._color);
+    if (this.headMesh.instanceColor) this.headMesh.instanceColor.needsUpdate = true;
+
+    this._color.setHex(app.hairHex);
+    this.hairMesh.setColorAt(i, this._color);
+    this.hairFullMesh.setColorAt(i, this._color);
+    if (this.hairMesh.instanceColor) this.hairMesh.instanceColor.needsUpdate = true;
+    if (this.hairFullMesh.instanceColor) this.hairFullMesh.instanceColor.needsUpdate = true;
+  }
+
   private crowdVisible = true;
   private ecoDtAccum = 0;
 
@@ -1506,47 +1687,317 @@ export class ParkCrowdSystem {
 
   private isAgentVisible(i: number, g: GuestAgent): boolean {
     if (!this.crowdVisible) return false;
+    if (g.state === 'ridingHidden') return false;
     if (!this.eco) return true;
     if (g.role === 'stroller') return i < Math.floor(this.strollerCount * 0.45);
-    if (g.role === 'queuer') return g.queueSlot < 4;
+    if (g.role === 'queuer') return g.isPlatformStager || g.queueSlot < 4;
     if (g.role === 'diner' || g.role === 'bench') return i % 2 === 0;
     return i % 2 === 0;
   }
 
-  private advanceRideQueue(qIdx: number) {
+  /**
+   * Synchronizes the crowd queue for a ride when the Walk Mode player joins or leaves line.
+   */
+  public setPlayerQueuedRide(rideId: RideId | null) {
+    const prev = this.playerQueuedRide;
+    this.playerQueuedRide = rideId;
+    if (prev && prev !== rideId) {
+      // Compact NPCs back into slots 0..npcCount-1 cleanly whenever the player leaves line
+      const qIdx = RIDE_QUEUES.findIndex((q) => q.rideId === prev);
+      if (qIdx >= 0) {
+        const def = RIDE_QUEUES[qIdx];
+        let next = 0;
+        for (let i = 0; i < this.agents.length; i++) {
+          const g = this.agents[i];
+          if (
+            g.role !== 'queuer' ||
+            g.queueIdx !== qIdx ||
+            g.isPlatformStager ||
+            g.state === 'ridingHidden' ||
+            g.state === 'queueDeckWait' ||
+            g.state === 'queueClimbStairs'
+          ) {
+            continue;
+          }
+          const targetSlot = Math.min(def.npcCount - 1, next++);
+          if (
+            g.state === 'queueBoard' ||
+            g.state === 'queueHopIn' ||
+            g.state === 'queueHopOut' ||
+            g.state === 'queueExitWalk'
+          ) {
+            // Let guest finish their boarding/exiting motion, then settle into compacted tail slot
+            g.queueSlot = targetSlot;
+            continue;
+          }
+          if (g.queueSlot !== targetSlot) {
+            const target = def.slots[targetSlot];
+            g.queueSlot = targetSlot;
+            g.stepFromX = g.x;
+            g.stepFromY = g.y;
+            g.stepFromZ = g.z;
+            g.stepToX = target[0];
+            g.stepToY = 0.12;
+            g.stepToZ = target[1];
+            g.stepProgress = 0;
+            g.state = 'queueStep';
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Advances a specific ride's NPC queue by one exact wave in lockstep with the Walk Mode player.
+   */
+  public advanceRideQueueByRideId(rideId: RideId, playerActiveInQueue: boolean) {
+    const qIdx = RIDE_QUEUES.findIndex((q) => q.rideId === rideId);
+    if (qIdx < 0) return;
+    this.queueTimers[qIdx] = 0;
+    this.advanceRideQueue(qIdx, playerActiveInQueue, this.activeRideBridge);
+  }
+
+  private buildGroundExitPath(
+    rideId: RideId,
+    fromDeck: Waypoint3D,
+    tailPos: [number, number]
+  ): Waypoint3D[] {
+    // Trace the grounded stair/gangway path in reverse from deck down to queue entrance, then around stanchions to tail
+    const upPath = buildRideBoardingWaypoints(
+      rideId,
+      { x: tailPos[0], y: 0.12, z: tailPos[1] },
+      fromDeck,
+      false
+    );
+    const rev: Waypoint3D[] = [{ x: fromDeck.x, y: fromDeck.y, z: fromDeck.z }];
+    for (let k = upPath.length - 1; k >= 0; k--) {
+      const p = upPath[k];
+      const prev = rev[rev.length - 1];
+      if (Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) > 0.15) {
+        rev.push({ x: p.x, y: p.y, z: p.z });
+      }
+    }
+    const last = rev[rev.length - 1];
+    if (Math.hypot(tailPos[0] - last.x, tailPos[1] - last.z) > 0.15) {
+      rev.push({ x: tailPos[0], y: 0.12, z: tailPos[1] });
+    }
+    return rev;
+  }
+
+  private advanceRideQueue(
+    qIdx: number,
+    includeTailSlot = false,
+    rideBridge?: CrowdRideBoardingBridge
+  ) {
     const def = RIDE_QUEUES[qIdx];
-    const slotCount = def.slots.length;
+    const tailSlot = includeTailSlot ? def.slots.length - 1 : def.npcCount - 1;
+
+    // 1. Ticket window queues (simple ground walk around booth — no ride vehicles or shrinking)
+    if (!def.rideId) {
+      for (let i = 0; i < this.agents.length; i++) {
+        const g = this.agents[i];
+        if (g.role !== 'queuer' || g.queueIdx !== qIdx) continue;
+        if (g.state === 'queueBoard') {
+          g.queueSlot = tailSlot;
+          continue;
+        }
+        if (g.queueSlot === 0) {
+          g.queueSlot = tailSlot;
+          g.stepFromX = g.x;
+          g.stepFromY = g.y;
+          g.stepFromZ = g.z;
+          g.stepToX = def.boardPoint[0];
+          g.stepToY = 0.12;
+          g.stepToZ = def.boardPoint[1];
+          g.stepProgress = 0;
+          g.state = 'queueBoard';
+        } else {
+          const nextSlot = g.queueSlot - 1;
+          const target = def.slots[nextSlot];
+          g.queueSlot = nextSlot;
+          g.stepFromX = g.x;
+          g.stepFromY = g.y;
+          g.stepFromZ = g.z;
+          g.stepToX = target[0];
+          g.stepToY = 0.12;
+          g.stepToZ = target[1];
+          g.stepProgress = 0;
+          g.state = 'queueStep';
+        }
+      }
+      return;
+    }
+
+    // 2. Ride queues — Conserved Hop-Out + Grounded Stair/Deck Walk + Parabolic Hop-In!
+    const rideId = def.rideId;
+    const stageSlots = ELEVATED_PLATFORM_STAGING[rideId];
+    const isElevated = Boolean(stageSlots && stageSlots.length > 0);
+    const deckRef = getRideDeckReferencePoint(rideId);
+
+    // Find the physically nearest available seat on the stopped ride vehicle
+    const liveSeat = rideBridge?.findNearestStationSeat(rideId, deckRef.x, deckRef.z, true) ?? null;
+    const seatIdx = liveSeat ? liveSeat.riderIdx : -1;
+    const seatPos: Waypoint3D = liveSeat
+      ? { x: liveSeat.position.x, y: liveSeat.position.y, z: liveSeat.position.z }
+      : { x: deckRef.x, y: deckRef.y + 0.55, z: deckRef.z };
+    const seatYaw = liveSeat
+      ? Math.atan2(liveSeat.forward.x, liveSeat.forward.z)
+      : Math.atan2(def.lookX - deckRef.x, def.lookZ - deckRef.z);
+    const seatStraddle = liveSeat ? liveSeat.straddle : false;
+
+    // Identify the specific agents participating in this station boarding exchange
+    let boarderIdx = -1;
+    let stagerBackIdx = -1;
+    let groundFrontIdx = -1;
+    let disembarkerIdx = -1;
+
     for (let i = 0; i < this.agents.length; i++) {
       const g = this.agents[i];
       if (g.role !== 'queuer' || g.queueIdx !== qIdx) continue;
-      if (g.queueSlot === 0) {
-        // Front guest cycles seamlessly to the back of the line as a fresh guest arriving
-        const tailSlot = slotCount - 1;
-        const tailPos = def.slots[tailSlot];
-        g.queueSlot = tailSlot;
-        g.x = tailPos[0];
-        g.z = tailPos[1];
-        g.prevX = tailPos[0];
-        g.prevZ = tailPos[1];
-        g.stepFromX = tailPos[0];
-        g.stepFromZ = tailPos[1];
-        g.stepToX = tailPos[0];
-        g.stepToZ = tailPos[1];
-        g.stepProgress = 1;
-        g.state = 'queueWait';
-        const lookYaw = Math.atan2(def.lookX - g.x, def.lookZ - g.z);
-        g.yaw = lookYaw;
-        g.targetYaw = lookYaw;
-        g.moveBlend = 0;
-        g.curLegSwing = 0;
-      } else {
-        // Everyone else steps forward smoothly by one slot
+      if (g.state === 'ridingHidden' && disembarkerIdx < 0) {
+        disembarkerIdx = i;
+      } else if (isElevated && g.isPlatformStager && g.state === 'queueDeckWait') {
+        if (g.platformStageSlot === 0 && boarderIdx < 0) boarderIdx = i;
+        else if (g.platformStageSlot === 1 && stagerBackIdx < 0) stagerBackIdx = i;
+      } else if (!g.isPlatformStager && g.state === 'queueWait' && g.queueSlot === 0) {
+        groundFrontIdx = i;
+      }
+    }
+
+    if (!isElevated) {
+      boarderIdx = groundFrontIdx;
+    }
+
+    // Require an available boarder before running a seat swap so no seat stays empty
+    if (boarderIdx < 0) return;
+
+    const boarder = this.agents[boarderIdx];
+    const boardPath = buildRideBoardingWaypoints(
+      rideId,
+      { x: boarder.x, y: boarder.y, z: boarder.z },
+      seatPos,
+      isElevated
+    );
+    const deckStandPos =
+      boardPath.length > 0
+        ? { ...boardPath[boardPath.length - 1] }
+        : { x: deckRef.x, y: deckRef.y, z: deckRef.z };
+
+    // A) Disembark Hop-Off: previous rider visibly hops OUT of the exact seat before the new guest hops IN!
+    let disembarkStarted = false;
+    if (disembarkerIdx >= 0) {
+      const dis = this.agents[disembarkerIdx];
+      if (seatIdx >= 0 && rideBridge) {
+        const seatApp = rideBridge.getSeatAppearance(seatIdx);
+        if (seatApp) {
+          this.applyAgentAppearance(disembarkerIdx, dis, seatApp);
+        }
+        rideBridge.setNpcSeatBoarding(seatIdx, true);
+      }
+      const tailPos = def.slots[tailSlot];
+      dis.queueSlot = tailSlot;
+      dis.isPlatformStager = false;
+      dis.platformStageSlot = -1;
+      dis.boardSeatIdx = -1; // Incoming boarder owns seatIdx now
+      dis.boardSeatPos = { ...seatPos };
+      dis.boardSeatYaw = seatYaw;
+      dis.boardSeatStraddle = seatStraddle;
+      dis.boardDeckPos = { ...deckStandPos };
+      dis.boardHopU = 0;
+      dis.x = seatPos.x;
+      dis.y = seatPos.y;
+      dis.z = seatPos.z;
+      dis.prevX = seatPos.x;
+      dis.prevZ = seatPos.z;
+      dis.yaw = seatYaw;
+      dis.targetYaw = seatYaw;
+      dis.curHipY = 0.45;
+      dis.hopSeatedBlend = 1;
+      dis.boardPath = this.buildGroundExitPath(rideId, deckStandPos, tailPos);
+      dis.boardPathDist = 0;
+      dis.boardPathLen = computePolylineLength(dis.boardPath);
+      dis.state = 'queueHopOut';
+      disembarkStarted = true;
+    } else if (seatIdx >= 0 && rideBridge) {
+      rideBridge.setNpcSeatBoarding(seatIdx, true);
+    }
+
+    // B) Boarder walks across deck / up gangway and prepares parabolic hop into the exact seat
+    boarder.queueSlot = tailSlot;
+    boarder.isPlatformStager = false;
+    boarder.platformStageSlot = -1;
+    boarder.boardSeatIdx = seatIdx;
+    boarder.boardSeatPos = { ...seatPos };
+    boarder.boardSeatYaw = seatYaw;
+    boarder.boardSeatStraddle = seatStraddle;
+    boarder.boardDeckPos = { ...deckStandPos };
+    boarder.boardPath = boardPath;
+    boarder.boardPathDist = 0;
+    boarder.boardPathLen = computePolylineLength(boardPath);
+    boarder.boardHopU = 0;
+    boarder.boardDelay = disembarkStarted ? (isElevated ? 0.36 : 0.16) : 0;
+    boarder.state = 'queueBoard';
+
+    // C) Elevated platform back stager steps forward into front air-gate slot 0
+    if (isElevated && stagerBackIdx >= 0 && stageSlots && stageSlots[0]) {
+      const back = this.agents[stagerBackIdx];
+      back.platformStageSlot = 0;
+      back.stepFromX = back.x;
+      back.stepFromY = back.y;
+      back.stepFromZ = back.z;
+      back.stepToX = stageSlots[0].x;
+      back.stepToY = stageSlots[0].y;
+      back.stepToZ = stageSlots[0].z;
+      back.stepProgress = 0;
+      back.state = 'queueStep';
+    }
+
+    // D) Elevated rides: Ground Slot 0 guest walks UP the real staircase to replenish Platform Slot 1!
+    if (isElevated && groundFrontIdx >= 0 && stageSlots) {
+      const targetStageIdx = stagerBackIdx >= 0 ? Math.min(1, stageSlots.length - 1) : 0;
+      const targetStage = stageSlots[targetStageIdx];
+      const climber = this.agents[groundFrontIdx];
+      const stairPath = buildRideBoardingWaypoints(
+        rideId,
+        { x: climber.x, y: climber.y, z: climber.z },
+        { x: targetStage.x, y: targetStage.y, z: targetStage.z },
+        false
+      );
+      // Trim the last segment cleanly onto the staging slot itself
+      const lastP = stairPath[stairPath.length - 1];
+      if (!lastP || Math.hypot(lastP.x - targetStage.x, lastP.z - targetStage.z) > 0.25) {
+        stairPath.push({ x: targetStage.x, y: targetStage.y, z: targetStage.z });
+      }
+      climber.isPlatformStager = true;
+      climber.platformStageSlot = targetStageIdx;
+      climber.boardPath = stairPath;
+      climber.boardPathDist = 0;
+      climber.boardPathLen = computePolylineLength(stairPath);
+      climber.state = 'queueClimbStairs';
+    }
+
+    // E) Remaining ground queuers step smoothly forward by 1 slot
+    for (let i = 0; i < this.agents.length; i++) {
+      const g = this.agents[i];
+      if (
+        g.role !== 'queuer' ||
+        g.queueIdx !== qIdx ||
+        g.isPlatformStager ||
+        i === boarderIdx ||
+        i === disembarkerIdx ||
+        i === groundFrontIdx
+      ) {
+        continue;
+      }
+      if (g.state === 'queueWait' && g.queueSlot > 0) {
         const nextSlot = g.queueSlot - 1;
         const target = def.slots[nextSlot];
         g.queueSlot = nextSlot;
         g.stepFromX = g.x;
+        g.stepFromY = g.y;
         g.stepFromZ = g.z;
         g.stepToX = target[0];
+        g.stepToY = 0.12;
         g.stepToZ = target[1];
         g.stepProgress = 0;
         g.state = 'queueStep';
@@ -1623,10 +2074,12 @@ export class ParkCrowdSystem {
   public update(
     dt: number,
     t: number,
-    towerBoarding: boolean,
+    rideBoardingFlags: Partial<Record<RideId, boolean>>,
     collisionWorld?: ParkCollisionWorld,
-    ticketCb?: CrowdTicketCallbacks
+    ticketCb?: CrowdTicketCallbacks,
+    rideBridge?: CrowdRideBoardingBridge
   ) {
+    this.activeRideBridge = rideBridge;
     if (!this.crowdVisible) return;
 
     // In Eco / Performance mode, accumulate dt and update 21 instanced guest meshes at 30Hz
@@ -1644,25 +2097,48 @@ export class ParkCrowdSystem {
 
     const safeDt = stepDt > 0.0005 ? Math.min(stepDt, 0.08) : 0.016;
 
-    // Advance ride & Takilya ticket window queues
+    // Advance ride queues ONLY when that ride has physically stopped at its station to load guests!
+    // (When player is queued at a ride, RideQueueStateMachine drives its lockstep waves.)
     for (let qIdx = 0; qIdx < RIDE_QUEUES.length; qIdx++) {
       const q = RIDE_QUEUES[qIdx];
-      if (q.syncToTower) {
-        if (towerBoarding && !this.prevTowerBoarding) {
-          this.advanceRideQueue(qIdx);
+      if (q.rideId) {
+        const isStopped = Boolean(rideBoardingFlags[q.rideId]);
+        const wasStopped = Boolean(this.prevRideBoarding[q.rideId]);
+        this.prevRideBoarding[q.rideId] = isStopped;
+        if (q.rideId === this.playerQueuedRide) {
+          this.rideStopWaveTimers[q.rideId] = 0;
+          continue;
+        }
+        if (isStopped) {
+          if (!wasStopped) {
+            // Ride just pulled into the station -> disembark 1 rider & hop the next guest into that exact seat!
+            this.rideStopWaveTimers[q.rideId] = 0;
+            this.advanceRideQueue(qIdx, false, rideBridge);
+          } else {
+            // Second guest boards mid-stop while the ride remains safely halted at 0 km/h
+            const elapsed = (this.rideStopWaveTimers[q.rideId] ?? 0) + safeDt;
+            if (elapsed >= 2.25) {
+              this.rideStopWaveTimers[q.rideId] = -99; // max 2 boarding waves per stop
+              this.advanceRideQueue(qIdx, false, rideBridge);
+            } else {
+              this.rideStopWaveTimers[q.rideId] = elapsed;
+            }
+          }
+        } else {
+          this.rideStopWaveTimers[q.rideId] = 0;
         }
       } else {
+        // Ticket window queues run on their steady cashier service cadence
         this.queueTimers[qIdx] += safeDt;
         if (this.queueTimers[qIdx] >= q.interval) {
           this.queueTimers[qIdx] = 0;
-          this.advanceRideQueue(qIdx);
+          this.advanceRideQueue(qIdx, false, rideBridge);
           if (q.kioskIdx !== undefined) {
             ticketCb?.onCashierPay?.(q.kioskIdx);
           }
         }
       }
     }
-    this.prevTowerBoarding = towerBoarding;
 
     this.updateTick++;
     const seatedParity = this.updateTick & 1;
@@ -1684,9 +2160,216 @@ export class ParkCrowdSystem {
       } else if (g.role === 'queuer') {
         const qDef = RIDE_QUEUES[g.queueIdx];
         if (g.state === 'queueStep') {
-          g.stepProgress = Math.min(1, g.stepProgress + safeDt * 1.15);
+          g.stepProgress = Math.min(1, g.stepProgress + safeDt * 1.25);
           const smooth = g.stepProgress * g.stepProgress * (3 - 2 * g.stepProgress);
           g.x = THREE.MathUtils.lerp(g.stepFromX, g.stepToX, smooth);
+          g.y = THREE.MathUtils.lerp(g.stepFromY, g.stepToY, smooth);
+          g.z = THREE.MathUtils.lerp(g.stepFromZ, g.stepToZ, smooth);
+          const sdx = g.stepToX - g.stepFromX;
+          const sdz = g.stepToZ - g.stepFromZ;
+          if (sdx * sdx + sdz * sdz > 1e-6) {
+            g.targetYaw = Math.atan2(sdx, sdz);
+          }
+          g.isWalking = true;
+
+          if (g.stepProgress >= 1) {
+            if (g.isPlatformStager && qDef.rideId) {
+              g.state = 'queueDeckWait';
+              const stageSlot = ELEVATED_PLATFORM_STAGING[qDef.rideId]?.[g.platformStageSlot];
+              g.targetYaw = stageSlot ? stageSlot.yaw : Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
+            } else {
+              g.state = 'queueWait';
+              g.targetYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
+            }
+          }
+        } else if (g.state === 'queueBoard') {
+          if (!qDef.rideId) {
+            // Ticket kiosk walk-around (full scale, no shrinking)
+            g.stepProgress = Math.min(1, g.stepProgress + safeDt * 0.78);
+            const smooth = g.stepProgress * g.stepProgress * (3 - 2 * g.stepProgress);
+            g.x = THREE.MathUtils.lerp(g.stepFromX, g.stepToX, smooth);
+            g.y = 0.12;
+            g.z = THREE.MathUtils.lerp(g.stepFromZ, g.stepToZ, smooth);
+            const sdx = g.stepToX - g.stepFromX;
+            const sdz = g.stepToZ - g.stepFromZ;
+            if (sdx * sdx + sdz * sdz > 1e-6) g.targetYaw = Math.atan2(sdx, sdz);
+            g.isWalking = true;
+
+            if (g.stepProgress >= 1) {
+              const tailSlot = Math.min(g.queueSlot, qDef.slots.length - 1);
+              const tailPos = qDef.slots[tailSlot];
+              g.stepFromX = g.x;
+              g.stepFromY = 0.12;
+              g.stepFromZ = g.z;
+              g.stepToX = tailPos[0];
+              g.stepToY = 0.12;
+              g.stepToZ = tailPos[1];
+              g.stepProgress = 0;
+              g.state = 'queueArrive';
+            }
+          } else {
+            // Grounded 3D walk along stairs/gangway/deck to the live stopped ride seat
+            const rideStillStopped = Boolean(rideBoardingFlags[qDef.rideId]);
+            if (rideBridge && g.boardSeatIdx >= 0) {
+              if (rideBridge.sampleSeatWorldPose(g.boardSeatIdx, this._seatPosTmp, this._seatQuatTmp, this._seatFwdTmp)) {
+                g.boardSeatPos.x = this._seatPosTmp.x;
+                g.boardSeatPos.y = this._seatPosTmp.y;
+                g.boardSeatPos.z = this._seatPosTmp.z;
+                g.boardSeatYaw = Math.atan2(this._seatFwdTmp.x, this._seatFwdTmp.z);
+              }
+            }
+
+            if (g.boardDelay > 0) {
+              g.boardDelay = Math.max(0, g.boardDelay - safeDt);
+              g.targetYaw = Math.atan2(g.boardSeatPos.x - g.x, g.boardSeatPos.z - g.z);
+            } else {
+              const walkSpeed = 2.45;
+              g.boardPathDist = Math.min(g.boardPathLen, g.boardPathDist + safeDt * walkSpeed);
+              samplePolylineAtDistance(g.boardPath, g.boardPathDist, this._polyScratch);
+              g.x = this._polyScratch.x;
+              g.y = this._polyScratch.y;
+              g.z = this._polyScratch.z;
+              const horiz = Math.hypot(this._polyScratch.dirX, this._polyScratch.dirZ);
+              if (horiz > 1e-3) {
+                g.targetYaw = Math.atan2(this._polyScratch.dirX, this._polyScratch.dirZ);
+              }
+              g.isWalking = true;
+
+              const reachedDeck = g.boardPathDist >= g.boardPathLen - 0.02;
+              if (reachedDeck) {
+                // Transition smoothly from walking straight into Crouch -> Parabolic Hop -> Seat Settle!
+                g.boardDeckPos.x = g.x;
+                g.boardDeckPos.y = g.y;
+                g.boardDeckPos.z = g.z;
+                g.boardHopU = 0;
+                g.state = 'queueHopIn';
+                g.isWalking = false;
+              } else if (!rideStillStopped && g.boardPathLen - g.boardPathDist > 2.2) {
+                // Ride already departed while guest was still far down the ramp -> safely yield seat and walk back
+                if (g.boardSeatIdx >= 0 && rideBridge) {
+                  rideBridge.setNpcSeatBoarding(g.boardSeatIdx, false);
+                  g.boardSeatIdx = -1;
+                }
+                const tailPos = qDef.slots[Math.min(g.queueSlot, qDef.slots.length - 1)];
+                g.boardPath = this.buildGroundExitPath(qDef.rideId, { x: g.x, y: g.y, z: g.z }, tailPos);
+                g.boardPathDist = 0;
+                g.boardPathLen = computePolylineLength(g.boardPath);
+                g.state = 'queueExitWalk';
+              }
+            }
+          }
+        } else if (g.state === 'queueHopIn') {
+          // Articulated Crouch Anticipation -> Parabolic Hop Up & Over Sidewall/Saddle -> Seat Settle!
+          if (rideBridge && g.boardSeatIdx >= 0) {
+            if (rideBridge.sampleSeatWorldPose(g.boardSeatIdx, this._seatPosTmp, this._seatQuatTmp, this._seatFwdTmp)) {
+              g.boardSeatPos.x = this._seatPosTmp.x;
+              g.boardSeatPos.y = this._seatPosTmp.y;
+              g.boardSeatPos.z = this._seatPosTmp.z;
+              g.boardSeatYaw = Math.atan2(this._seatFwdTmp.x, this._seatFwdTmp.z);
+            }
+          }
+          const rideMoving = qDef.rideId ? !rideBoardingFlags[qDef.rideId] : false;
+          const hopDuration = rideMoving ? 0.65 : 1.08;
+          g.boardHopU = Math.min(1, g.boardHopU + safeDt / hopDuration);
+
+          evaluateHopOnRidePose(
+            g.boardHopU,
+            g.boardDeckPos,
+            g.boardSeatPos,
+            g.boardSeatYaw,
+            g.boardSeatStraddle,
+            this._hopScratch
+          );
+          g.x = this._hopScratch.x;
+          g.y = this._hopScratch.y;
+          g.z = this._hopScratch.z;
+          g.yaw = this._hopScratch.yaw;
+          g.targetYaw = this._hopScratch.yaw;
+          g.prevX = g.x;
+          g.prevZ = g.z;
+
+          if (g.boardHopU >= 1) {
+            // Seamless 1:1 color-matched handoff to RidePassengersSystem!
+            if (g.boardSeatIdx >= 0 && rideBridge) {
+              rideBridge.setNpcSeatBoarding(g.boardSeatIdx, false, {
+                shirtHex: g.shirtHex,
+                pantsHex: g.pantsHex,
+                skinHex: g.skinHex,
+                hairHex: g.hairHex,
+              });
+              g.boardSeatIdx = -1;
+            }
+            g.state = 'ridingHidden';
+          }
+        } else if (g.state === 'queueHopOut') {
+          // Visible Parabolic Hop-Off from Ride Seat -> Station Deck -> Landing Recovery!
+          g.boardHopU = Math.min(1, g.boardHopU + safeDt / 0.84);
+          evaluateHopOffRidePose(
+            g.boardHopU,
+            g.boardSeatPos,
+            g.boardDeckPos,
+            g.boardSeatYaw,
+            g.boardSeatStraddle,
+            this._hopScratch
+          );
+          g.x = this._hopScratch.x;
+          g.y = this._hopScratch.y;
+          g.z = this._hopScratch.z;
+          g.yaw = this._hopScratch.yaw;
+          g.targetYaw = this._hopScratch.yaw;
+          g.prevX = g.x;
+          g.prevZ = g.z;
+
+          if (g.boardHopU >= 1) {
+            g.state = 'queueExitWalk';
+            g.boardPathDist = 0;
+            g.curHipY = 0.82;
+            g.hopSeatedBlend = 0;
+          }
+        } else if (g.state === 'queueClimbStairs') {
+          // Ground queue Slot 0 guest visibly climbs the real station stairs up to the elevated air-gate deck
+          g.boardPathDist = Math.min(g.boardPathLen, g.boardPathDist + safeDt * 2.4);
+          samplePolylineAtDistance(g.boardPath, g.boardPathDist, this._polyScratch);
+          g.x = this._polyScratch.x;
+          g.y = this._polyScratch.y;
+          g.z = this._polyScratch.z;
+          const horiz = Math.hypot(this._polyScratch.dirX, this._polyScratch.dirZ);
+          if (horiz > 1e-3) {
+            g.targetYaw = Math.atan2(this._polyScratch.dirX, this._polyScratch.dirZ);
+          }
+          g.isWalking = true;
+
+          if (g.boardPathDist >= g.boardPathLen - 0.02) {
+            g.state = 'queueDeckWait';
+            if (qDef.rideId) {
+              const st = ELEVATED_PLATFORM_STAGING[qDef.rideId]?.[g.platformStageSlot];
+              if (st) g.targetYaw = st.yaw;
+            }
+          }
+        } else if (g.state === 'queueExitWalk') {
+          // Disembarked rider walks smoothly down the exit stairs / outer deck back to the queue tail
+          g.boardPathDist = Math.min(g.boardPathLen, g.boardPathDist + safeDt * 2.35);
+          samplePolylineAtDistance(g.boardPath, g.boardPathDist, this._polyScratch);
+          g.x = this._polyScratch.x;
+          g.y = this._polyScratch.y;
+          g.z = this._polyScratch.z;
+          const horiz = Math.hypot(this._polyScratch.dirX, this._polyScratch.dirZ);
+          if (horiz > 1e-3) {
+            g.targetYaw = Math.atan2(this._polyScratch.dirX, this._polyScratch.dirZ);
+          }
+          g.isWalking = true;
+
+          if (g.boardPathDist >= g.boardPathLen - 0.02) {
+            g.y = 0.12;
+            g.state = 'queueWait';
+            g.targetYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
+          }
+        } else if (g.state === 'queueArrive') {
+          // Ticket guest walks cleanly back into tail slot at full scale
+          g.stepProgress = Math.min(1, g.stepProgress + safeDt * 0.85);
+          const smooth = g.stepProgress * g.stepProgress * (3 - 2 * g.stepProgress);
+          g.x = THREE.MathUtils.lerp(g.stepFromX, g.stepToX, smooth);
+          g.y = 0.12;
           g.z = THREE.MathUtils.lerp(g.stepFromZ, g.stepToZ, smooth);
           const sdx = g.stepToX - g.stepFromX;
           const sdz = g.stepToZ - g.stepFromZ;
@@ -1921,9 +2604,10 @@ export class ParkCrowdSystem {
         }
       }
 
-      // 2B. Moving vs. Stationary (queuers, bench sitters, seated diners) — push ONLY moving walker
+      // 2B. Moving vs. Stationary (ground-level queuers, bench sitters, seated diners) — push ONLY moving walker
       for (let j = movingLimit; j < this.totalCount; j++) {
         const other = this.agents[j];
+        if (other.y > 1.1) continue; // Ignore elevated station platform guests 4m overhead
         const dx = g.x - other.x;
         if (dx > minStaticDist || dx < -minStaticDist) continue;
         const dz = g.z - other.z;
@@ -2041,48 +2725,104 @@ export class ParkCrowdSystem {
         targetSeatLegR = -0.04 + Math.cos(t * 0.45 + g.phase) * 0.08;
       } else if (g.role === 'queuer') {
         const qDef = RIDE_QUEUES[g.queueIdx];
-        if (g.state !== 'queueStep') {
-          const rideYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
-          const isTicketWindowFront =
-            (qDef.id === 'ticketWest' || qDef.id === 'ticketEast') && g.queueSlot === 0;
-          if (isTicketWindowFront) {
-            g.targetYaw = rideYaw;
-            const payActive = evaluateStaffDutyPulse(t, g.phase, 5.0, 0.56);
-            const payWave = Math.sin(t * 3.1 + g.phase);
-            targetRightArmX = -0.24 - payActive * (0.82 - payWave * 0.14);
-            targetRightArmZ = -0.1;
-            targetLeftArmX = -0.34 - payActive * 0.14;
-            targetHeadPitch = -0.05;
-            targetHeadYaw = Math.sin(t * 1.2 + g.phase) * 0.12;
+        const isHopping = g.state === 'queueHopIn' || g.state === 'queueHopOut';
+        if (isHopping) {
+          // Re-evaluate exact kinematic hop pose for this agent
+          if (g.state === 'queueHopIn') {
+            evaluateHopOnRidePose(
+              g.boardHopU,
+              g.boardDeckPos,
+              g.boardSeatPos,
+              g.boardSeatYaw,
+              g.boardSeatStraddle,
+              this._hopScratch
+            );
           } else {
-            const chatCycle = evaluateStaffDutyPulse(t, g.phase * 1.4, 11.0, 0.3);
-            if (chatCycle > 0.35 && g.queueSlot < qDef.slots.length - 1) {
-              g.targetYaw = rideYaw + (g.queueSlot % 2 === 0 ? 0.72 : -0.72);
-              targetRightArmX = -0.45 + Math.sin(t * 3.4 + g.phase) * 0.14;
-              targetHeadPitch = Math.sin(t * 2.6 + g.phase) * 0.07;
-              targetTorsoYaw = (g.queueSlot % 2 === 0 ? 0.12 : -0.12) * chatCycle;
-            } else {
-              g.targetYaw = rideYaw;
-              const lookUp =
-                qDef.id === 'tower'
-                  ? -0.32
-                  : qDef.id === 'bakunawa'
-                    ? -0.2
-                    : qDef.id === 'diwata'
-                      ? -0.1
-                      : -0.05;
-              targetHeadPitch = lookUp + Math.sin(t * 0.75 + g.phase) * 0.07;
-              targetHeadYaw = Math.sin(t * 0.55 + g.phase) * 0.2;
-              const checkWatch = evaluateStaffDutyPulse(t, g.phase * 2.1, 13.5, 0.2);
-              targetLeftArmX = -0.08 - checkWatch * 0.84 + Math.sin(t * 1.2 + g.phase) * 0.04;
-              targetLeftArmZ = 0.09 - checkWatch * 0.28;
-              targetRightArmX = -0.08 + Math.cos(t * 1.1 + g.phase) * 0.04;
-            }
+            evaluateHopOffRidePose(
+              g.boardHopU,
+              g.boardSeatPos,
+              g.boardDeckPos,
+              g.boardSeatYaw,
+              g.boardSeatStraddle,
+              this._hopScratch
+            );
           }
-          targetTorsoPitch = 0.015 + breath * 0.018;
-          targetTorsoRoll = sway * 0.025;
+          targetTorsoPitch = this._hopScratch.torsoPitch;
+          targetTorsoRoll = this._hopScratch.torsoRoll;
+          targetTorsoYaw = 0;
+          targetLeftArmX = this._hopScratch.leftArmX;
+          targetLeftArmZ = this._hopScratch.leftArmZ;
+          targetRightArmX = this._hopScratch.rightArmX;
+          targetRightArmZ = this._hopScratch.rightArmZ;
+          targetHeadPitch = this._hopScratch.headPitch;
+          targetHeadYaw = 0;
+          targetHopY = 0;
+          g.curLeftLegX = dampValue(g.curLeftLegX, this._hopScratch.leftLegX, 18.0, poseDt);
+          g.curRightLegX = dampValue(g.curRightLegX, this._hopScratch.rightLegX, 18.0, poseDt);
+          g.curHipY = dampValue(g.curHipY, this._hopScratch.hipY, 18.0, poseDt);
+          g.hopSeatedBlend = dampValue(
+            g.hopSeatedBlend,
+            this._hopScratch.useSeatedLegs ? 1 : 0,
+            18.0,
+            poseDt
+          );
+        } else {
+          g.curHipY = dampValue(g.curHipY, 0.82, 14.0, poseDt);
+          g.hopSeatedBlend = dampValue(g.hopSeatedBlend, 0, 14.0, poseDt);
+          if (
+            g.state === 'queueWait' ||
+            g.state === 'queueDeckWait'
+          ) {
+            const rideYaw = Math.atan2(qDef.lookX - g.x, qDef.lookZ - g.z);
+            const isTicketWindowFront =
+              (qDef.id === 'ticketWest' || qDef.id === 'ticketEast') && g.queueSlot === 0;
+            if (isTicketWindowFront) {
+              g.targetYaw = rideYaw;
+              const payActive = evaluateStaffDutyPulse(t, g.phase, 5.0, 0.56);
+              const payWave = Math.sin(t * 3.1 + g.phase);
+              targetRightArmX = -0.24 - payActive * (0.82 - payWave * 0.14);
+              targetRightArmZ = -0.1;
+              targetLeftArmX = -0.34 - payActive * 0.14;
+              targetHeadPitch = -0.05;
+              targetHeadYaw = Math.sin(t * 1.2 + g.phase) * 0.12;
+            } else if (g.state === 'queueDeckWait' && qDef.rideId) {
+              // Staged behind air-gates watching the vehicle pull in
+              const st = ELEVATED_PLATFORM_STAGING[qDef.rideId]?.[g.platformStageSlot];
+              g.targetYaw = st ? st.yaw : rideYaw;
+              targetHeadPitch = -0.04 + Math.sin(t * 1.1 + g.phase) * 0.05;
+              targetHeadYaw = Math.sin(t * 0.8 + g.phase) * 0.24;
+              targetLeftArmX = -0.14 + Math.sin(t * 1.3 + g.phase) * 0.05;
+              targetRightArmX = -0.14 + Math.cos(t * 1.2 + g.phase) * 0.05;
+            } else {
+              const chatCycle = evaluateStaffDutyPulse(t, g.phase * 1.4, 11.0, 0.3);
+              if (chatCycle > 0.35 && g.queueSlot < qDef.slots.length - 1) {
+                g.targetYaw = rideYaw + (g.queueSlot % 2 === 0 ? 0.72 : -0.72);
+                targetRightArmX = -0.45 + Math.sin(t * 3.4 + g.phase) * 0.14;
+                targetHeadPitch = Math.sin(t * 2.6 + g.phase) * 0.07;
+                targetTorsoYaw = (g.queueSlot % 2 === 0 ? 0.12 : -0.12) * chatCycle;
+              } else {
+                g.targetYaw = rideYaw;
+                const lookUp =
+                  qDef.id === 'tower'
+                    ? -0.32
+                    : qDef.id === 'bakunawa'
+                      ? -0.2
+                      : qDef.id === 'diwata'
+                        ? -0.1
+                        : -0.05;
+                targetHeadPitch = lookUp + Math.sin(t * 0.75 + g.phase) * 0.07;
+                targetHeadYaw = Math.sin(t * 0.55 + g.phase) * 0.2;
+                const checkWatch = evaluateStaffDutyPulse(t, g.phase * 2.1, 13.5, 0.2);
+                targetLeftArmX = -0.08 - checkWatch * 0.84 + Math.sin(t * 1.2 + g.phase) * 0.04;
+                targetLeftArmZ = 0.09 - checkWatch * 0.28;
+                targetRightArmX = -0.08 + Math.cos(t * 1.1 + g.phase) * 0.04;
+              }
+            }
+            targetTorsoPitch = 0.015 + breath * 0.018;
+            targetTorsoRoll = sway * 0.025;
+          }
+          g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 7.5));
         }
-        g.yaw = lerpAngle(g.yaw, g.targetYaw, Math.min(1, safeDt * 6.0));
       } else if (g.role === 'routine') {
         if (g.state === 'routineAct') {
           if (g.routineAction === 'ticket' || g.routineAction === 'turnstile') {
@@ -2274,16 +3014,23 @@ export class ParkCrowdSystem {
       g.headPitch = dampValue(g.headPitch, targetHeadPitch, 7.5, poseDt);
       g.headYaw = dampValue(g.headYaw, targetHeadYaw, 7.5, poseDt);
 
-      // Compute Root Transform & Grounded Contact Shadow
-      // Seated courtyard diners rest directly on the 0.025m flagstone patio (zero floating!)
-      const groundOffset = g.role === 'diner' ? FEAST_HALL_SPEC.courtyardPad.floorY : 0.12;
+      // Compute Root Transform & Grounded Contact Shadow (ZERO shrinking!)
+      const isHoppingPose = g.state === 'queueHopIn' || g.state === 'queueHopOut';
+      const groundOffset =
+        g.role === 'diner'
+          ? FEAST_HALL_SPEC.courtyardPad.floorY
+          : g.role === 'queuer'
+            ? g.y
+            : 0.12;
+      const effScale = g.scale;
       this._euler.set(0, g.yaw, 0, 'YXZ');
       this._quat.setFromEuler(this._euler);
-      this._scale.setScalar(g.scale);
+      this._scale.setScalar(effScale);
       this._pos.set(g.x, groundOffset + g.curHopY, g.z);
       this._rootM.compose(this._pos, this._quat, this._scale);
 
-      if (!isSeated) {
+      const showShadow = !isSeated && !isHoppingPose;
+      if (showShadow) {
         this._pos.set(g.x, groundOffset, g.z);
         this._handM.compose(this._pos, this._quat, this._scale);
         this.shadowMesh.setMatrixAt(i, this._handM);
@@ -2291,8 +3038,16 @@ export class ParkCrowdSystem {
         this.shadowMesh.setMatrixAt(i, this._zeroM);
       }
 
-      // Authentic sculpted human proportions (diner hips sit flush on 0.45m wooden chair seat, shoes on flagstone)
-      const hipY = g.role === 'diner' ? 0.435 : isSeated ? 0.47 : 0.82;
+      // Authentic sculpted human proportions (smooth hip drop during crouch/hop-in/seated transitions)
+      const useSeatedLegs = isSeated || (isHoppingPose && g.hopSeatedBlend >= 0.45);
+      const hipY =
+        g.role === 'diner'
+          ? 0.435
+          : isSeated
+            ? 0.47
+            : isHoppingPose
+              ? g.curHipY
+              : 0.82;
       const shoulderLocalY = 0.465;
       const headLocalY = 0.715;
 
@@ -2301,28 +3056,34 @@ export class ParkCrowdSystem {
       this._torsoM.multiplyMatrices(this._rootM, this._localM);
       this.torsoMesh.setMatrixAt(i, this._torsoM);
 
-      // 2. Sculpted Anatomical Legs + Sneakers (Bent-knee seated legs for diners/bench sitters!)
-      if (isSeated) {
+      // 2. Sculpted Anatomical Legs + Sneakers (Bent-knee seated legs for diners/bench sitters & hop-in touchdown!)
+      if (useSeatedLegs) {
         this.leftLegMesh.setMatrixAt(i, this._zeroM);
         this.rightLegMesh.setMatrixAt(i, this._zeroM);
         const seatedLegY = g.role === 'diner' ? hipY + 0.005 : hipY + 0.02;
+        const splay = isHoppingPose && g.boardSeatStraddle ? 0.24 : 0.07;
+        const latX = isHoppingPose && g.boardSeatStraddle ? 0.145 : 0.098;
 
-        this.composeLocal(0.098, seatedLegY, 0.04, g.curSeatLegL, 0.07, 0, 1.0, 1.0, 1.0);
+        this.composeLocal(latX, seatedLegY, 0.04, g.curSeatLegL, splay, 0, 1.0, 1.0, 1.0);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.seatedLeftLegMesh.setMatrixAt(i, this._partM);
 
-        this.composeLocal(-0.098, seatedLegY, 0.04, g.curSeatLegR, -0.07, 0, 1.0, 1.0, 1.0);
+        this.composeLocal(-latX, seatedLegY, 0.04, g.curSeatLegR, -splay, 0, 1.0, 1.0, 1.0);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.seatedRightLegMesh.setMatrixAt(i, this._partM);
       } else {
         this.seatedLeftLegMesh.setMatrixAt(i, this._zeroM);
         this.seatedRightLegMesh.setMatrixAt(i, this._zeroM);
 
-        this.composeLocal(0.102, hipY, 0, g.curLegSwing, 0, 0, 1, 1, 1);
+        const leftLegAngle = isHoppingPose ? g.curLeftLegX : g.curLegSwing;
+        const rightLegAngle = isHoppingPose ? g.curRightLegX : -g.curLegSwing;
+        const hopRoll = isHoppingPose && g.boardSeatStraddle ? 0.16 : 0;
+
+        this.composeLocal(0.102, hipY, 0, leftLegAngle, 0, hopRoll, 1, 1, 1);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.leftLegMesh.setMatrixAt(i, this._partM);
 
-        this.composeLocal(-0.102, hipY, 0, -g.curLegSwing, 0, 0, 1, 1, 1);
+        this.composeLocal(-0.102, hipY, 0, rightLegAngle, 0, -hopRoll, 1, 1, 1);
         this._partM.multiplyMatrices(this._rootM, this._localM);
         this.rightLegMesh.setMatrixAt(i, this._partM);
       }

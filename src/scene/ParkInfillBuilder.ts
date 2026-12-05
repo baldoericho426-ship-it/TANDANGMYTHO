@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createTextures, createWaterShader, makeRooster, mkTex } from './texturesAndShaders';
 import { applyLanternWindShader, applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
-import { markDynamicSubtree } from './SceneOptimizer';
+import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
 import {
   createRealisticPalmGeometries,
   getTreeBarkTextures,
@@ -67,6 +67,74 @@ export const INFILL_EXCLUSIONS: [number, number, number][] = [
   [13.0, 11.4, 2.2], // SE Hub Signpost
 ];
 
+export interface WayfinderBladeSpec {
+  label: string;
+  target: [number, number];
+}
+
+export interface WayfinderPostSpec {
+  x: number;
+  z: number;
+  blades: WayfinderBladeSpec[];
+}
+
+export const WAYFINDER_POST_SPECS: WayfinderPostSpec[] = [
+  {
+    x: -4.9,
+    z: 34.0,
+    blades: [
+      { label: 'AGIMAT SHOP', target: [-28, 33] },
+      { label: 'BAKUNAWA', target: [-37.9, -3.15] },
+      { label: 'FEAST HALL', target: [0, 0] },
+    ],
+  },
+  {
+    x: 4.9,
+    z: 34.0,
+    blades: [
+      { label: 'KLINIKA', target: [28, 33] },
+      { label: 'CAROUSEL', target: [41, 18] },
+      { label: 'SUNRISE HUB', target: [0, -24] },
+    ],
+  },
+  {
+    x: -9.2,
+    z: -14.8,
+    blades: [
+      { label: 'SARIMANOK', target: [-29.1, -27.35] },
+      { label: 'SUNRISE HUB', target: [0, -24] },
+      { label: 'BAKUNAWA', target: [-37.9, -3.15] },
+    ],
+  },
+  {
+    x: 13.0,
+    z: 11.4,
+    blades: [
+      { label: 'CAROUSEL', target: [41, 18] },
+      { label: 'DIWATA RAPIDS', target: [26.4, -16.0] },
+      { label: 'FEAST HALL', target: [0, 0] },
+    ],
+  },
+];
+
+/**
+ * Computes the exact Y rotation (`angle`) and side (`right`) for a directional
+ * wayfinder blade at `(postX, postZ)` so its tip physically points straight at
+ * `(targetX, targetZ)` in Three.js right-handed Y-up world coordinates.
+ */
+export function computeWayfinderBlade(
+  postX: number,
+  postZ: number,
+  targetX: number,
+  targetZ: number
+): { angle: number; right: boolean } {
+  const dx = targetX - postX;
+  const dz = targetZ - postZ;
+  const right = dx >= 0;
+  const angle = right ? Math.atan2(-dz, dx) : Math.atan2(dz, -dx);
+  return { angle, right };
+}
+
 function distToSegment(
   px: number,
   pz: number,
@@ -104,25 +172,41 @@ function createCanopyStripeTex(c1: string, c2: string): THREE.CanvasTexture {
 }
 
 function createWayfinderBladeTex(label: string, arrowRight: boolean): THREE.CanvasTexture {
-  return mkTex(512, 128, (ctx, w, h) => {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#5A311D');
-    g.addColorStop(0.5, '#3E2012');
-    g.addColorStop(1, '#2B140A');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
+  // 768 x 160 (4.8:1) matches the 1.46m x 0.30m (4.87:1) directional blade cleanly
+  return mkTex(
+    768,
+    160,
+    (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#5A311D');
+      g.addColorStop(0.5, '#3E2012');
+      g.addColorStop(1, '#2B140A');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#E0B850';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
+      ctx.strokeStyle = '#E0B850';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
 
-    ctx.fillStyle = '#FFE8A6';
-    ctx.font = '700 42px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const txt = arrowRight ? `${label}  ▸` : `◂  ${label}`;
-    ctx.fillText(txt, w / 2, h / 2 + 2);
-  });
+      const txt = arrowRight ? `${label}  ▸` : `◂  ${label}`;
+      const availW = w - 68;
+      let fontSize = 54;
+      while (fontSize > 30) {
+        ctx.font = `700 ${fontSize}px Georgia, serif`;
+        if (ctx.measureText(txt).width <= availW) break;
+        fontSize -= 2;
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillText(txt, w / 2 + 2, h / 2 + 4, availW);
+      ctx.fillStyle = '#FFE8A6';
+      ctx.fillText(txt, w / 2, h / 2 + 2, availW);
+    },
+    1,
+    1,
+    8
+  );
 }
 
 export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
@@ -943,32 +1027,27 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       }
     }
 
-    // Twin Lakeside Timber Benches inside Pier Lookout
+    // Twin Lakeside Timber Benches seated flush on the pier deck
     for (const bx of [-1.45, 1.45]) {
       const bench = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.42, 1.55), narraM);
-      bench.position.set(bx, 0.28, 0.35);
+      bench.position.set(bx, 0.26, 0.35);
       head.add(bench);
     }
 
-    // Stepped Octagonal Nipa-Thatch & Clay-Trimmed Roof + Hanging Capiz Chandelier
-    const eavesRing = new THREE.Mesh(new THREE.TorusGeometry(2.58, 0.11, 6, 8), darkTimberM);
+    // Single-Tier Octagonal Nipa-Thatch Roof + Hanging Capiz Chandelier
+    const eavesRing = new THREE.Mesh(new THREE.TorusGeometry(2.45, 0.11, 6, 8), darkTimberM);
     eavesRing.rotation.x = Math.PI / 2;
     eavesRing.rotation.z = Math.PI / 8;
     eavesRing.position.y = 2.98;
     head.add(eavesRing);
 
-    const roofLow = new THREE.Mesh(new THREE.ConeGeometry(3.45, 1.45, 8), nipaM);
-    roofLow.rotation.y = Math.PI / 8;
-    roofLow.position.y = 3.66;
-    roofLow.castShadow = true;
-    head.add(roofLow);
+    const pierRoof = new THREE.Mesh(new THREE.ConeGeometry(3.48, 1.85, 8), nipaM);
+    pierRoof.rotation.y = Math.PI / 8;
+    pierRoof.position.y = 2.98 + 0.925;
+    pierRoof.castShadow = true;
+    head.add(pierRoof);
 
-    const roofTop = new THREE.Mesh(new THREE.ConeGeometry(1.65, 0.85, 8), roofM);
-    roofTop.rotation.y = Math.PI / 8;
-    roofTop.position.y = 4.48;
-    head.add(roofTop);
-
-    addRoofFinial(head, 0, 4.9, 0, 0.85);
+    addRoofFinial(head, 0, 4.82, 0, 0.85);
     addHangingCapizLantern(head, 0, 3.05, 0, 1.08, 3.1);
 
     // Warm golden pier floor light pool + chandelier aura (flickers softly with hanging Capiz sway)
@@ -1061,9 +1140,10 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
         );
         lilyRing.rotation.x = -Math.PI / 2;
         lilyRing.position.y = 0.015;
+        markDynamicSubtree(lilyRing);
         lg.add(lilyRing);
       }
-      markDynamicSubtree(lg);
+      markLocalBatchRoot(lg);
       root.add(lg);
       lilyNodes.push({
         obj: lg,
@@ -1174,10 +1254,23 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     counter.position.y = 1.45;
     cart.add(counter);
 
-    // Decorative spoked heritage cart wheels on both sides
+    // Grounded spoked heritage cart wheels (resting flush on pad top y = 0.12) + axle & support legs
+    const wheelAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.66, 8), darkTimberM);
+    wheelAxle.rotation.z = Math.PI / 2;
+    wheelAxle.position.set(0, 0.635, 0);
+    cart.add(wheelAxle);
+
+    for (const lx of [-1.06, 1.06]) {
+      for (const lz of [-0.54, 0.54]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.1), darkTimberM);
+        leg.position.set(lx, 0.26, lz);
+        cart.add(leg);
+      }
+    }
+
     for (const sx of [-1.28, 1.28]) {
       const wheel = new THREE.Group();
-      wheel.position.set(sx, 0.56, 0);
+      wheel.position.set(sx, 0.635, 0);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.055, 6, 14), darkTimberM);
       rim.rotation.y = Math.PI / 2;
       wheel.add(rim);
@@ -1192,7 +1285,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       cart.add(wheel);
     }
 
-    // 4 Corner Canopy Posts + Striped Scalloped Fiesta Awning
+    // 4 Corner Canopy Posts + Perimeter Header Frame + Striped Scalloped Fiesta Awning
     for (const px of [-1.18, 1.18]) {
       for (const pz of [-0.62, 0.62]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 1.52, 6), darkTimberM);
@@ -1200,6 +1293,9 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
         cart.add(post);
       }
     }
+    const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.1, 0.1), darkTimberM);
+    frontHeader.position.set(0, 2.94, 0.62);
+    cart.add(frontHeader);
 
     const stripeMat = new THREE.MeshStandardMaterial({
       map: createCanopyStripeTex(stripeHex1, stripeHex2),
@@ -1214,16 +1310,20 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     cart.add(canopy);
     addRoofFinial(cart, 0, 3.71, 0, 0.55);
 
-    // Illuminated Signage Fascia Plaque facing front (+Z)
-    const signTex = tex.sign(title, stripeHex1, '#FFE8A6');
+    // Illuminated Signage Fascia Plaque mounted cleanly onto the front canopy header frame
+    const signTex = tex.sign(title, stripeHex1, '#FFE8A6', null, 2.1 / 0.46);
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
-      emissive: 0xffd98a,
-      emissiveIntensity: 0.65,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.62,
+      roughness: 0.44,
     });
-    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.48), signMat);
-    plaque.position.set(0, 2.74, 0.84);
+    const plaqueBack = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.52, 0.08), darkTimberM);
+    plaqueBack.position.set(0, 2.7, 0.66);
+    cart.add(plaqueBack);
+    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.46), signMat);
+    plaque.position.set(0, 2.7, 0.71);
     cart.add(plaque);
 
     // Warm Countertop Display Jars / Glow & Under-Canopy Capiz Lantern
@@ -1330,7 +1430,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       ray.rotation.z = ra - Math.PI / 2;
       haloSpin.add(ray);
     }
-    markDynamicSubtree(haloSpin);
+    markLocalBatchRoot(haloSpin);
     haloMount.add(haloSpin);
     addDetail(mon, haloMount);
 
@@ -1508,43 +1608,41 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
         panel.rotation.y = ry;
         gz.add(panel);
 
+        const benchGrp = new THREE.Group();
+        benchGrp.position.set(Math.cos(midA) * 2.34, 0, Math.sin(midA) * 2.34);
+        benchGrp.rotation.y = ry;
         const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.1, 0.46), narraM);
-        benchSeat.position.set(Math.cos(midA) * 2.25, 0.86, Math.sin(midA) * 2.25);
-        benchSeat.rotation.y = ry;
-        gz.add(benchSeat);
+        benchSeat.position.y = 0.86;
+        benchGrp.add(benchSeat);
+        for (const blx of [-0.66, 0.66]) {
+          const benchLeg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.36), darkTimberM);
+          benchLeg.position.set(blx, 0.62, 0);
+          benchGrp.add(benchLeg);
+        }
+        gz.add(benchGrp);
       }
     }
 
-    // Ring Eaves Beam + Double-Tiered Filipino Heritage Tiled Roof with Ventilated Clerestory
-    const beamRing = new THREE.Mesh(new THREE.TorusGeometry(2.78, 0.13, 6, 8), darkTimberM);
+    // Ring Eaves Beam + Single-Tier Filipino Heritage Octagonal Tiled Roof
+    const beamRing = new THREE.Mesh(new THREE.TorusGeometry(2.74, 0.13, 6, 8), darkTimberM);
     beamRing.rotation.x = Math.PI / 2;
     beamRing.rotation.z = Math.PI / 8;
     beamRing.position.y = 3.55;
     gz.add(beamRing);
 
-    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.86, 0.055, 6, 8), goldM);
+    const goldRing = new THREE.Mesh(new THREE.TorusGeometry(2.82, 0.055, 6, 8), goldM);
     goldRing.rotation.x = Math.PI / 2;
     goldRing.rotation.z = Math.PI / 8;
     goldRing.position.y = 3.68;
     gz.add(goldRing);
 
-    const lowerRoof = new THREE.Mesh(new THREE.ConeGeometry(3.98, 1.55, 8), roofM);
-    lowerRoof.rotation.y = Math.PI / 8;
-    lowerRoof.position.y = 4.35;
-    lowerRoof.castShadow = true;
-    gz.add(lowerRoof);
+    const gazeboRoof = new THREE.Mesh(new THREE.ConeGeometry(3.98, 1.88, 8), roofM);
+    gazeboRoof.rotation.y = Math.PI / 8;
+    gazeboRoof.position.y = 3.6 + 0.94;
+    gazeboRoof.castShadow = true;
+    gz.add(gazeboRoof);
 
-    // Glowing Capiz Clerestory Drum + Upper Crown Roof
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.28, 0.42, 8), capizGlowM);
-    drum.position.y = 5.05;
-    addDetail(gz, drum);
-
-    const upperRoof = new THREE.Mesh(new THREE.ConeGeometry(1.75, 0.85, 8), roofM);
-    upperRoof.rotation.y = Math.PI / 8;
-    upperRoof.position.y = 5.58;
-    gz.add(upperRoof);
-
-    addRoofFinial(gz, 0, 6.0, 0, 0.92);
+    addRoofFinial(gz, 0, 5.46, 0, 0.92);
     addHangingCapizLantern(gz, 0, 3.62, 0, 1.15, ph);
 
     // Warm golden pavilion floor glow pool + interior lantern aura (gentle candlelight shimmer)
@@ -1586,13 +1684,11 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   const buildWayfinder = (
     x: number,
     z: number,
-    yaw: number,
-    blades: { label: string; angle: number; right: boolean }[]
+    blades: { label: string; target: [number, number] }[]
   ) => {
     const wf = new THREE.Group();
     const gy = groundY(x, z);
     wf.position.set(x, gy, z);
-    wf.rotation.y = yaw;
 
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.42, 6), adobeM);
     base.position.y = 0.21;
@@ -1609,25 +1705,32 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     addRoofFinial(wf, 0, 3.42, 0, 0.62);
 
     blades.forEach((b, idx) => {
+      const { angle, right } = computeWayfinderBlade(x, z, b.target[0], b.target[1]);
       const bg = new THREE.Group();
       bg.position.y = 2.95 - idx * 0.44;
-      bg.rotation.y = b.angle;
+      bg.rotation.y = angle;
 
+      // Board inner edge sockets cleanly into the r=0.095 post (0.84 - 0.76 = 0.08m),
+      // while the 1.46m text plane starts at 0.86 - 0.73 = 0.13m (100% outside the timber post!)
       const board = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.34, 0.08), darkTimberM);
-      board.position.x = b.right ? 0.66 : -0.66;
+      board.position.x = right ? 0.84 : -0.84;
       bg.add(board);
 
-      const faceTex = createWayfinderBladeTex(b.label, b.right);
-      const faceMat = new THREE.MeshStandardMaterial({
-        map: faceTex,
-        emissiveMap: faceTex,
-        emissive: 0xffd585,
-        emissiveIntensity: 0.42,
-        roughness: 0.55,
-      });
-      for (const fz of [0.045, -0.045]) {
+      // Front face (+Z) arrow matches `right`; back face (-Z, rotated PI) matches `!right`
+      // so both sides point along the exact physical blade tip toward the real landmark.
+      const frontTex = createWayfinderBladeTex(b.label, right);
+      const backTex = createWayfinderBladeTex(b.label, !right);
+      for (const fz of [0.046, -0.046]) {
+        const faceTex = fz > 0 ? frontTex : backTex;
+        const faceMat = new THREE.MeshStandardMaterial({
+          map: faceTex,
+          emissiveMap: faceTex,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.52,
+          roughness: 0.48,
+        });
         const pl = new THREE.Mesh(new THREE.PlaneGeometry(1.46, 0.3), faceMat);
-        pl.position.set(b.right ? 0.66 : -0.66, 0, fz);
+        pl.position.set(right ? 0.86 : -0.86, 0, fz);
         if (fz < 0) pl.rotation.y = Math.PI;
         bg.add(pl);
       }
@@ -1641,169 +1744,34 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     collisionWorld?.addCylinder(x, z, 0.44, gy, gy + 3.4, true);
   };
 
-  buildWayfinder(-4.9, 34.0, 0, [
-    { label: 'AGIMAT SHOP', angle: 0.05, right: false },
-    { label: 'BAKUNAWA', angle: -0.45, right: false },
-    { label: 'FEAST HALL', angle: 1.52, right: false },
-  ]);
-  buildWayfinder(4.9, 34.0, 0, [
-    { label: 'KLINIKA', angle: -0.05, right: true },
-    { label: 'CAROUSEL', angle: 0.52, right: true },
-    { label: 'SUNRISE HUB', angle: -1.52, right: true },
-  ]);
-  buildWayfinder(-9.2, -14.8, 0.4, [
-    { label: 'SARIMANOK', angle: 0.35, right: false },
-    { label: 'SUNRISE HUB', angle: 0.15, right: true },
-    { label: 'BAKUNAWA', angle: -1.1, right: false },
-  ]);
-  buildWayfinder(13.0, 11.4, -0.3, [
-    { label: 'CAROUSEL', angle: -0.25, right: true },
-    { label: 'DIWATA RAPIDS', angle: 1.2, right: true },
-    { label: 'FEAST HALL', angle: -0.7, right: false },
-  ]);
+  for (const spec of WAYFINDER_POST_SPECS) {
+    buildWayfinder(spec.x, spec.z, spec.blades);
+  }
 
-  // Overhead Fiesta Banderitas (Pennant Garlands) framing Garden Courts & Festival Pockets
-  const banderitaSpans: [number, number, number, number][] = [
-    // West Entrance Garden Court
-    [-5.4, 21.8, -13.2, 22.8],
-    [-13.2, 22.8, -14.2, 31.8],
-    [-14.2, 31.8, -5.6, 32.4],
-    // East Entrance Garden Court
-    [5.4, 21.8, 13.2, 22.8],
-    [13.2, 22.8, 14.2, 31.8],
-    [14.2, 31.8, 5.6, 32.4],
-    // NE Fiesta Stall & SE Carousel Gazebo festive framing
-    [10.8, -15.8, 16.8, -12.4],
-    [23.1, 24.4, 30.2, 24.4],
-  ];
-
-  // Collect unique timber fiesta posts at span endpoints
-  const fiestaPostKeys = new Set<string>();
-  const fiestaPostCoords: [number, number][] = [];
-  banderitaSpans.forEach(([x1, z1, x2, z2]) => {
-    for (const [px, pz] of [
-      [x1, z1],
-      [x2, z2],
-    ]) {
-      const k = `${px.toFixed(1)},${pz.toFixed(1)}`;
-      if (!fiestaPostKeys.has(k)) {
-        fiestaPostKeys.add(k);
-        fiestaPostCoords.push([px, pz]);
-      }
-    }
-  });
-
-  // Build Instanced Fiesta Posts
-  const fpShaft = new THREE.CylinderGeometry(0.065, 0.095, 3.9, 6);
-  fpShaft.translate(0, 1.95, 0);
-  const fpCap = new THREE.SphereGeometry(0.12, 6, 5);
-  fpCap.translate(0, 3.98, 0);
-  const fpGeo = mergeGeometries([fpShaft, fpCap], false) || fpShaft;
-  fpShaft.dispose();
-  fpCap.dispose();
-  const fpMesh = new THREE.InstancedMesh(fpGeo, darkTimberM, fiestaPostCoords.length);
   const _d = new THREE.Object3D();
-  fiestaPostCoords.forEach(([px, pz], idx) => {
-    _d.position.set(px, groundY(px, pz), pz);
-    _d.rotation.set(0, 0, 0);
-    _d.scale.set(1, 1, 1);
-    _d.updateMatrix();
-    fpMesh.setMatrixAt(idx, _d.matrix);
-  });
-  fpMesh.instanceMatrix.needsUpdate = true;
-  root.add(fpMesh);
-
-  // Build Catenary String Geometry + Instanced Colorful Fiesta Pennant Triangles
-  const wireVerts: number[] = [];
-  const pennantData: { x: number; y: number; z: number; yaw: number; col: number; ph: number }[] = [];
-  const fiestaColors = [0xffc83b, 0xe83b4c, 0x2ec4e6, 0xff7b29, 0x35cc7a, 0xc75ce8];
-
-  banderitaSpans.forEach(([x1, z1, x2, z2], sIdx) => {
-    const a = new THREE.Vector3(x1, groundY(x1, z1) + 3.85, z1);
-    const b = new THREE.Vector3(x2, groundY(x2, z2) + 3.85, z2);
-    const m = a.clone().lerp(b, 0.5);
-    m.y -= 0.55;
-    const curve = new THREE.QuadraticBezierCurve3(a, m, b);
-    const pts = curve.getPoints(10);
-    for (let i = 0; i < pts.length - 1; i++) {
-      wireVerts.push(pts[i].x, pts[i].y, pts[i].z, pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
-    }
-    const spanYaw = Math.atan2(x2 - x1, z2 - z1);
-    const flags = Math.max(8, Math.round(a.distanceTo(b) * 1.45));
-    for (let f = 1; f < flags; f++) {
-      const pt = curve.getPoint(f / flags);
-      pennantData.push({
-        x: pt.x,
-        y: pt.y,
-        z: pt.z,
-        yaw: spanYaw + Math.PI / 2,
-        col: fiestaColors[(f + sIdx * 2) % fiestaColors.length],
-        ph: sIdx * 1.3 + f * 0.42,
-      });
-    }
-  });
-
-  const bandWireGeo = new THREE.BufferGeometry();
-  bandWireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireVerts, 3));
-  root.add(
-    new THREE.LineSegments(
-      bandWireGeo,
-      new THREE.LineBasicMaterial({ color: 0xb8965c, transparent: true, opacity: 0.5 })
-    )
-  );
-
-  // Scalloped Triangular Pennant Flag Geometry (origin at top rope attachment)
-  const flagShape = new THREE.Shape();
-  flagShape.moveTo(-0.18, 0);
-  flagShape.lineTo(0.18, 0);
-  flagShape.lineTo(0, -0.38);
-  flagShape.closePath();
-  const flagGeo = new THREE.ShapeGeometry(flagShape);
-  const pennantMesh = new THREE.InstancedMesh(
-    flagGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.65,
-      side: THREE.DoubleSide,
-    }),
-    pennantData.length
-  );
   const tmpCol = new THREE.Color();
-  pennantData.forEach((pd, idx) => {
-    _d.position.set(pd.x, pd.y, pd.z);
-    _d.rotation.set(0, pd.yaw, 0);
-    _d.scale.set(1, 1, 1);
-    _d.updateMatrix();
-    pennantMesh.setMatrixAt(idx, _d.matrix);
-    tmpCol.setHex(pd.col);
-    pennantMesh.setColorAt(idx, tmpCol);
-  });
-  pennantMesh.instanceMatrix.needsUpdate = true;
-  if (pennantMesh.instanceColor) pennantMesh.instanceColor.needsUpdate = true;
-  pennantMesh.frustumCulled = false;
-  markDynamicSubtree(pennantMesh);
-  root.add(pennantMesh);
 
   /* =====================================================================
      6. PARK-WIDE TROPICAL PALMS, MANICURED HEDGES, FLOWERS & FIREFLIES
      ===================================================================== */
-  // Helper verifying palm coordinates respect all paths, rides, queues, buildings & sightlines
+  // Helper verifying palm coordinates respect all expanded paths, rides, queues, buildings & sightlines
   const isPalmClear = (x: number, z: number): boolean => {
     if (
-      Math.hypot(x, z) < 16.5 ||
+      Math.hypot(x, z) < 17.5 ||
       (Math.abs(x) < 6.2 && z > 13 && z < 56) ||
       (Math.abs(x) < 7.2 && z < -11 && z > -29) ||
       Math.hypot(x + 36, z - 18) < 13.8 ||
-      (x > -52 && x < -18 && z > -25 && z < 10) ||
-      (x > 21.8 && x < 52 && z > -26 && z < 8) ||
-      Math.hypot(x - 26, z - 14) < 10.6 ||
-      Math.hypot(x - 16, z + 34) < 8.8 ||
+      (x > -62 && x < -26 && z > -24 && z < 13) ||
+      (x > 32 && x < 65 && z > -36 && z < 4) ||
+      Math.hypot(x - 41, z - 18) < 11.5 ||
+      Math.hypot(x - 23, z + 38.5) < 9.5 ||
       Math.hypot(x + 28, z - 33) < 7.4 ||
       Math.hypot(x - 28, z - 33) < 7.4 ||
       Math.hypot(x + 23.2, z - 35.6) < 6.2 ||
       Math.hypot(x - 23.2, z - 35.6) < 6.2 ||
       Math.hypot(x - 17.2, z - 3.4) < 4.5 ||
-      Math.hypot(x + 18.2, z - 2.2) < 4.5
+      Math.hypot(x + 18.2, z - 2.2) < 4.5 ||
+      Math.hypot(x - 51.6, z - 24.5) < 5.0
     ) {
       return false;
     }
@@ -1813,48 +1781,26 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     }
     for (let s = 0; s < spokes.length; s++) {
       const [x1, z1, x2, z2, w] = spokes[s];
-      if (distToSegment(x, z, x1, z1, x2, z2) < w * 0.5 + 2.1) return false;
+      if (distToSegment(x, z, x1, z1, x2, z2) < w * 0.5 + 2.4) return false;
     }
     return true;
   };
 
-  // Curated Framing Palm Clusters (Balanced density with clear ride sightlines)
+  // Lightly curated accent palms (trimmed interior trees for wide-open, sunlit ride plazas!)
   const palmCandidates: [number, number, number, number][] = [
-    // Flanking Entrance Avenue outer lawn corners
-    [-14.6, 20.6, 1.05, 0.5],
-    [-15.4, 32.8, 0.96, 1.4],
-    [-6.6, 19.6, 0.88, 2.2],
-    [14.6, 20.6, 1.08, 3.6],
-    [15.4, 32.8, 0.94, 4.1],
-    [6.6, 19.6, 0.86, 5.2],
-    // Lakeside Shoreline Framing Palms (around Twilight Lake)
-    [-22.8, 26.2, 1.12, 0.9],
-    [-26.2, 28.0, 0.95, 2.4],
-    [-33.5, 28.8, 1.15, 3.1],
-    [-41.8, 27.6, 1.08, 4.7],
-    [-47.8, 24.4, 1.14, 5.5],
-    [-51.4, 18.2, 1.04, 1.1],
-    [-49.5, 11.4, 1.08, 2.8],
-    [-21.4, 10.6, 0.92, 0.2],
-    // Hub-side Pocket Framing Palms
-    [-11.8, -19.2, 0.95, 1.6],
-    [-5.8, -21.8, 0.88, 3.8],
-    [6.8, -22.2, 0.92, 4.9],
-    [12.4, -19.2, 1.04, 0.7],
-    [19.2, -14.2, 0.96, 2.1],
-    [-16.2, 12.6, 0.92, 5.8],
-    // East Lawns Framing Gazebos, Carousel & Klinika
-    [17.6, -5.8, 0.94, 1.3],
-    [20.4, 2.6, 0.98, 2.9],
-    [21.6, 22.8, 0.92, 4.4],
-    [31.2, 25.8, 1.08, 5.1],
-    [31.8, 28.8, 0.96, 0.4],
-    [18.8, 29.8, 0.94, 2.3],
-    // South Welcome Arch Framing Clusters
-    [-12.2, 43.4, 1.1, 1.8],
-    [-14.8, 45.6, 0.96, 3.3],
-    [12.2, 43.4, 1.12, 4.6],
-    [14.8, 45.6, 0.94, 0.9],
+    // South Welcome Arch Flanking Palms
+    [-12.6, 43.8, 1.1, 1.8],
+    [12.6, 43.8, 1.12, 4.6],
+    // Lakeside Shoreline Framing Palms (around Twilight Lake south rim)
+    [-25.8, 28.2, 1.05, 0.9],
+    [-35.5, 29.2, 1.14, 3.1],
+    [-46.2, 26.2, 1.1, 5.2],
+    [-51.8, 18.6, 1.04, 1.1],
+    // Subtle outer lawn accent palms clear of all expanded ride vistas
+    [-15.2, 32.8, 0.96, 1.4],
+    [15.2, 32.8, 0.96, 4.1],
+    [33.5, 31.0, 1.04, 5.1],
+    [54.0, 10.5, 1.06, 2.3],
   ];
 
   const validPalms = palmCandidates.filter(([x, z]) => isPalmClear(x, z));
@@ -2182,8 +2128,10 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
   const _hlOff = new THREE.Vector3();
   const _hlWq = new THREE.Quaternion();
   const _wDir = new THREE.Vector2(1, 0);
+  let ambientTick = 0;
 
   const update = (t: number, _dt: number, eco: boolean) => {
+    ambientTick++;
     const wStr = windUniforms.uWindStrength.value;
     const wTime = windUniforms.uWindTime.value;
     if (windUniforms.uWindDir?.value) {
@@ -2311,6 +2259,8 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     }
 
     if (eco || isEcoMode) return;
+    // Pace secondary ambient motes/steam/fireflies/lantern-halo sync at 30Hz (full rate on frame 1) to cut per-frame CPU uploads in half
+    if (ambientTick > 2 && (ambientTick & 1) === 1) return;
 
     // 5. Sync gazebo/pier/cart Capiz lantern halo sprites to GPU vertex-shader pendulum sway
     for (let i = 0; i < hangingLanterns.length; i++) {
@@ -2373,26 +2323,7 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     monumentMoteMesh.instanceMatrix.needsUpdate = true;
     if (monumentMoteMesh.instanceColor) monumentMoteMesh.instanceColor.needsUpdate = true;
 
-    // 8. Traveling wind-gust wave on Fiesta Banderitas pennant garlands (primary billow + crisp fabric snap)
-    const flutterAmp = 0.14 + wStr * 0.32;
-    const snapAmp = 0.05 + wStr * 0.14;
-    const rollAmp = 0.06 + wStr * 0.15;
-    const windLean = 0.08 + wStr * 0.18;
-    for (let i = 0; i < pennantData.length; i++) {
-      const pd = pennantData[i];
-      const wave1 = Math.sin(wTime * 4.4 - pd.ph * 1.15);
-      const wave2 = Math.sin(wTime * 9.6 - pd.ph * 2.35);
-      const flutter = windLean + wave1 * flutterAmp + wave2 * snapAmp;
-      const roll = Math.cos(wTime * 3.1 - pd.ph) * rollAmp;
-      _d.position.set(pd.x, pd.y, pd.z);
-      _d.rotation.set(flutter, pd.yaw, roll);
-      _d.scale.set(1, 1, 1);
-      _d.updateMatrix();
-      pennantMesh.setMatrixAt(i, _d.matrix);
-    }
-    pennantMesh.instanceMatrix.needsUpdate = true;
-
-    // 9. Bioluminescent Fireflies: organic 3D Lissajous hover + realistic flash-linger-coast blink cycle
+    // 8. Bioluminescent Fireflies: organic 3D Lissajous hover + realistic flash-linger-coast blink cycle
     for (let i = 0; i < fireflies.length; i++) {
       const ff = fireflies[i];
       const fx =

@@ -56,6 +56,20 @@ export interface DynamicCylinderCollider {
   active: boolean;
 }
 
+export interface DynamicOrientedBoxCollider {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  cosY: number;
+  sinY: number;
+  minY: number;
+  maxY: number;
+  active: boolean;
+  pedestrianSolid: boolean;
+  playerOnly: boolean;
+}
+
 export interface ParkBenchDef {
   x: number;
   z: number;
@@ -127,6 +141,7 @@ export class ParkCollisionWorld {
 
   private dynSpheres: SphereCollider[] = [];
   private dynCylinders: DynamicCylinderCollider[] = [];
+  private dynOrientedBoxes: DynamicOrientedBoxCollider[] = [];
 
   constructor() {
     this.registerParkStaticColliders();
@@ -220,6 +235,50 @@ export class ParkCollisionWorld {
     c.x = x;
     c.y = y;
     c.z = z;
+  }
+
+  public allocDynamicOrientedBox(
+    cx: number,
+    cy: number,
+    cz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    yaw: number,
+    pedestrianSolid = true,
+    playerOnly = false
+  ): number {
+    const idx = this.dynOrientedBoxes.length;
+    this.dynOrientedBoxes.push({
+      cx,
+      cz,
+      halfW: sx * 0.5,
+      halfD: sz * 0.5,
+      cosY: Math.cos(yaw),
+      sinY: Math.sin(yaw),
+      minY: cy - sy * 0.5,
+      maxY: cy + sy * 0.5,
+      active: true,
+      pedestrianSolid,
+      playerOnly,
+    });
+    return idx;
+  }
+
+  public updateDynamicOrientedBox(
+    idx: number,
+    cx: number,
+    cz: number,
+    yaw: number,
+    active = true
+  ) {
+    const ob = this.dynOrientedBoxes[idx];
+    if (!ob) return;
+    ob.cx = cx;
+    ob.cz = cz;
+    ob.cosY = Math.cos(yaw);
+    ob.sinY = Math.sin(yaw);
+    ob.active = active;
   }
 
   private registerParkStaticColliders() {
@@ -449,7 +508,7 @@ export class ParkCollisionWorld {
     // 5. Three Restroom Pavilions (Central Plaza, Left Wing, Right Wing)
     this.addBox(17.2, 2.0, 3.4, 4.0, 4.0, 3.8, true);
     this.addBox(-18.2, 2.0, 2.2, 4.0, 4.0, 3.8, true);
-    this.addBox(36.6, 2.0, 20.5, 4.0, 4.0, 3.8, true);
+    this.addBox(51.6, 2.0, 24.5, 4.0, 4.0, 3.8, true);
 
     // 6. South Exit Gate Pillars (-22, 0, 42) — leaving gate opening clear
     this.addCylinder(-24.4, 42.0, 0.85, 0, 5.4, true);
@@ -473,14 +532,14 @@ export class ParkCollisionWorld {
       );
     }
 
-    // 8. Tore ng Gintong Susi Gyro-Drop Tower (16, 0, -34)
-    this.addCylinder(16, -34, 4.82, 0, 3.65, true); // Grounded stone-and-steel loading pavilion & fence
-    this.addCylinder(20.55, -36.55, 1.65, 0, 2.75, true); // Rear-east operator control booth & VFD cabinet
-    this.addCylinder(16, -34, 1.98, 0, 34.8, true); // Tubular steel mast, guide rails & copper brake fins
-    this.addCylinder(16, -34, 2.78, 34.4, 43.8, false); // Sheave house catwalk & vertical Golden Key spire
+    // 8. Tore ng Gintong Susi Gyro-Drop Tower (23, 0, -38.5)
+    this.addCylinder(23, -38.5, 4.82, 0, 3.65, true); // Grounded stone-and-steel loading pavilion & fence
+    this.addCylinder(27.55, -41.05, 1.65, 0, 2.75, true); // Rear-east operator control booth & VFD cabinet
+    this.addCylinder(23, -38.5, 1.98, 0, 34.8, true); // Tubular steel mast, guide rails & copper brake fins
+    this.addCylinder(23, -38.5, 2.78, 34.4, 43.8, false); // Sheave house catwalk & vertical Golden Key spire
 
-    // 9. Karwahe ng Kambal na Tandang Grand Carousel (26, 0, 14)
-    this.addCylinder(26, 14, 7.55, 0, 10.6, true); // Full carousel stage + marquee canopy
+    // 9. Karwahe ng Kambal na Tandang Grand Carousel (41, 0, 18)
+    this.addCylinder(41, 18, 7.55, 0, 10.6, true); // Full carousel stage + marquee canopy
 
     // 10. Agos ng Diwata Canyon Cliffs & Caves (Right Wing outer mountain massif — strictly clear of river!)
     for (const [x, y, z, r] of DIWATA_CLIFF_COLLIDERS) {
@@ -489,8 +548,8 @@ export class ParkCollisionWorld {
     }
 
     // 11. Bakunawa Cavern Mountain & Station Boarding Pavilion
-    this.addBox(-29.2, 2.6, -4.6, 4.8, 5.2, 5.6, true); // Station structure
-    this.addSphere(-34.0, 4.6, -15.0, 5.2); // Bakunawa cavern rock crest
+    this.addBox(-38.7, 2.6, -3.1, 4.8, 5.2, 5.6, true); // Station structure
+    this.addSphere(-43.5, 4.6, -13.5, 5.2); // Bakunawa cavern rock crest
 
     // 12. Lake Surface Basin (prevent ground pedestrians/rats from walking into deep lake water at (-36, 18))
     this.addCylinder(-36, 18, 12.2, -2, 0.35, true);
@@ -684,6 +743,45 @@ export class ParkCollisionWorld {
             pos.z += dz * push;
           }
         }
+
+        // E3. Dynamic Y-Rotated Oriented Boxes (motorized speed-gate glass wings)
+        for (let i = 0; i < this.dynOrientedBoxes.length; i++) {
+          const ob = this.dynOrientedBoxes[i];
+          if (!ob.active) continue;
+          if (pos.y + radius <= ob.minY || pos.y - radius >= ob.maxY) continue;
+          const rx = pos.x - ob.cx;
+          const rz = pos.z - ob.cz;
+          const lx = rx * ob.cosY - rz * ob.sinY;
+          const lz = rx * ob.sinY + rz * ob.cosY;
+          const clx = Math.max(-ob.halfW, Math.min(lx, ob.halfW));
+          const clz = Math.max(-ob.halfD, Math.min(lz, ob.halfD));
+          const cy = Math.max(ob.minY, Math.min(pos.y, ob.maxY));
+          const dlx = lx - clx;
+          const dy = pos.y - cy;
+          const dlz = lz - clz;
+          const dSq = dlx * dlx + dy * dy + dlz * dlz;
+          if (dSq < radius * radius) {
+            hitAny = true;
+            let pushLx = 0;
+            let pushLy = 0;
+            let pushLz = 0;
+            if (dSq > 1e-6) {
+              const d = Math.sqrt(dSq);
+              const k = (radius - d) / d;
+              pushLx = dlx * k;
+              pushLy = dy * k;
+              pushLz = dlz * k;
+            } else {
+              const penX = ob.halfW - Math.abs(lx);
+              const penZ = ob.halfD - Math.abs(lz);
+              if (penX <= penZ) pushLx = (lx >= 0 ? 1 : -1) * (penX + radius);
+              else pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius);
+            }
+            pos.x += pushLx * ob.cosY + pushLz * ob.sinY;
+            pos.y += pushLy;
+            pos.z += -pushLx * ob.sinY + pushLz * ob.cosY;
+          }
+        }
       }
     }
 
@@ -698,7 +796,12 @@ export class ParkCollisionWorld {
    * Height-aware via `agentY` so ground walkers clear overhead rooftop railings
    * while rooftop walkers clear ground-floor stone wings underneath them!
    */
-  public resolveAgent2D(pos: { x: number; z: number }, radius: number, agentY = 0): boolean {
+  public resolveAgent2D(
+    pos: { x: number; z: number },
+    radius: number,
+    agentY = 0,
+    isPlayer = false
+  ): boolean {
     let hitAny = false;
     const rSq = radius * radius;
     const minBodyY = agentY + 0.2;
@@ -750,6 +853,50 @@ export class ParkCollisionWorld {
         const rx = pos.x - ob.cx;
         const rz = pos.z - ob.cz;
         // Fast bounding-radius reject before trig transform
+        const maxExtent = ob.halfW + ob.halfD + radius;
+        if (rx > maxExtent || rx < -maxExtent || rz > maxExtent || rz < -maxExtent) continue;
+
+        const lx = rx * ob.cosY - rz * ob.sinY;
+        const lz = rx * ob.sinY + rz * ob.cosY;
+        const clx = Math.max(-ob.halfW, Math.min(lx, ob.halfW));
+        const clz = Math.max(-ob.halfD, Math.min(lz, ob.halfD));
+        const dlx = lx - clx;
+        const dlz = lz - clz;
+        const dSq = dlx * dlx + dlz * dlz;
+        if (dSq < rSq) {
+          hitPass = true;
+          hitAny = true;
+          let pushLx = 0;
+          let pushLz = 0;
+          const skin = 1e-5;
+          if (dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            const k = (radius + skin - d) / d;
+            pushLx = dlx * k;
+            pushLz = dlz * k;
+          } else {
+            const penX = ob.halfW - Math.abs(lx);
+            const penZ = ob.halfD - Math.abs(lz);
+            if (penX <= penZ) {
+              pushLx = (lx >= 0 ? 1 : -1) * (penX + radius + skin);
+            } else {
+              pushLz = (lz >= 0 ? 1 : -1) * (penZ + radius + skin);
+            }
+          }
+          pos.x += pushLx * ob.cosY + pushLz * ob.sinY;
+          pos.z += -pushLx * ob.sinY + pushLz * ob.cosY;
+        }
+      }
+
+      // 2B. Dynamic Y-rotated oriented boxes (exact rotating glass speed-gate wings)
+      for (let i = 0; i < this.dynOrientedBoxes.length; i++) {
+        const ob = this.dynOrientedBoxes[i];
+        if (!ob.active || !ob.pedestrianSolid) continue;
+        if (ob.playerOnly && !isPlayer) continue;
+        if (ob.minY > maxBodyY || ob.maxY < minBodyY) continue;
+
+        const rx = pos.x - ob.cx;
+        const rz = pos.z - ob.cz;
         const maxExtent = ob.halfW + ob.halfD + radius;
         if (rx > maxExtent || rx < -maxExtent || rz > maxExtent || rz < -maxExtent) continue;
 

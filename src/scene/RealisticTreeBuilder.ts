@@ -72,9 +72,9 @@ export function resetTreeTextureCaches(): void {
 export function getTreeBarkTextures(maxAniso = 4): BarkTextureSet {
   if (cachedBark) return cachedBark;
 
-  // 1. Furrowed Tropical Narra / Acacia Bark (Albedo + Bump)
-  const bw = 256;
-  const bh = 256;
+  // 1. High-Detail 512x512 Furrowed Tropical Narra / Acacia Bark (Albedo + Bump)
+  const bw = 512;
+  const bh = 512;
   const barkC = document.createElement('canvas');
   barkC.width = bw;
   barkC.height = bh;
@@ -85,33 +85,33 @@ export function getTreeBarkTextures(maxAniso = 4): BarkTextureSet {
   bumpC.height = bh;
   const bpCtx = bumpC.getContext('2d')!;
 
-  bCtx.fillStyle = '#473324';
+  bCtx.fillStyle = '#4c3a2c';
   bCtx.fillRect(0, 0, bw, bh);
-  bpCtx.fillStyle = '#707070';
+  bpCtx.fillStyle = '#6c6c6c';
   bpCtx.fillRect(0, 0, bw, bh);
 
-  // Organic vertical bark ridges & deep fissures
-  for (let i = 0; i < 95; i++) {
+  // Interlacing vertical tropical bark plates & deep weathered fissures
+  for (let i = 0; i < 190; i++) {
     const rx = hash2(i, 1.3) * bw;
-    const rw = 2 + hash2(i, 2.7) * 7.5;
+    const rw = 2.5 + hash2(i, 2.7) * 9.5;
     const isFissure = i % 3 === 0;
-    const tone = Math.floor(hash2(i, 4.1) * 26);
+    const tone = Math.floor(hash2(i, 4.1) * 34);
 
     bCtx.strokeStyle = isFissure
-      ? `rgb(${28 + tone * 0.4}, ${19 + tone * 0.3}, ${14 + tone * 0.2})`
-      : `rgb(${78 + tone}, ${57 + Math.floor(tone * 0.72)}, ${40 + Math.floor(tone * 0.5)})`;
+      ? `rgb(${26 + Math.floor(tone * 0.35)}, ${19 + Math.floor(tone * 0.28)}, ${15 + Math.floor(tone * 0.22)})`
+      : `rgb(${84 + tone}, ${66 + Math.floor(tone * 0.78)}, ${50 + Math.floor(tone * 0.62)})`;
     bCtx.lineWidth = rw;
     bCtx.lineCap = 'round';
 
-    bpCtx.strokeStyle = isFissure ? 'rgb(28,28,28)' : `rgb(${155 + tone * 2},${155 + tone * 2},${155 + tone * 2})`;
+    bpCtx.strokeStyle = isFissure ? 'rgb(20,20,20)' : `rgb(${155 + tone * 2},${155 + tone * 2},${155 + tone * 2})`;
     bpCtx.lineWidth = rw;
     bpCtx.lineCap = 'round';
 
     const drawRidge = (ctx: CanvasRenderingContext2D, ox: number) => {
       ctx.beginPath();
       ctx.moveTo(rx + ox, 0);
-      for (let y = 16; y <= bh; y += 24) {
-        const wobble = Math.sin(y * 0.045 + i * 1.9) * 5.2 + (hash2(i, y) - 0.5) * 3.0;
+      for (let y = 24; y <= bh; y += 32) {
+        const wobble = Math.sin(y * 0.028 + i * 1.9) * 7.5 + (hash2(i, y) - 0.5) * 4.5;
         ctx.lineTo(rx + ox + wobble, y);
       }
       ctx.stroke();
@@ -124,26 +124,33 @@ export function getTreeBarkTextures(maxAniso = 4): BarkTextureSet {
     drawRidge(bpCtx, bw);
   }
 
-  // Subtle tropical moss & lichen flecks
-  for (let m = 0; m < 65; m++) {
+  // Fine horizontal bark lenticel cracks & tropical moss/lichen dapples
+  for (let m = 0; m < 150; m++) {
     const mx = hash2(m, 9.1) * bw;
     const my = hash2(m, 11.4) * bh;
-    const mr = 2.5 + hash2(m, 13.7) * 5.5;
-    bCtx.fillStyle = m % 2 === 0 ? 'rgba(46, 76, 40, 0.34)' : 'rgba(110, 96, 78, 0.22)';
-    bCtx.beginPath();
-    bCtx.ellipse(mx, my, mr * 0.7, mr * 1.4, 0, 0, Math.PI * 2);
-    bCtx.fill();
+    if (m < 80) {
+      bCtx.fillStyle = m % 2 === 0 ? 'rgba(50, 78, 42, 0.28)' : 'rgba(128, 118, 98, 0.22)';
+      const mr = 3 + hash2(m, 13.7) * 7;
+      bCtx.beginPath();
+      bCtx.ellipse(mx, my, mr * 0.7, mr * 1.5, 0, 0, Math.PI * 2);
+      bCtx.fill();
+    } else {
+      bCtx.fillStyle = 'rgba(24, 17, 12, 0.36)';
+      bCtx.fillRect(mx, my, 8 + hash2(m, 15.1) * 14, 1.8);
+      bpCtx.fillStyle = 'rgba(22, 22, 22, 0.45)';
+      bpCtx.fillRect(mx, my, 8 + hash2(m, 15.1) * 14, 2.0);
+    }
   }
 
   const broadleafMap = new THREE.CanvasTexture(barkC);
   broadleafMap.wrapS = broadleafMap.wrapT = THREE.RepeatWrapping;
-  broadleafMap.repeat.set(2, 3);
+  broadleafMap.repeat.set(2, 3.2);
   broadleafMap.colorSpace = THREE.SRGBColorSpace;
   broadleafMap.anisotropy = Math.min(4, maxAniso);
 
   const broadleafBump = new THREE.CanvasTexture(bumpC);
   broadleafBump.wrapS = broadleafBump.wrapT = THREE.RepeatWrapping;
-  broadleafBump.repeat.set(2, 3);
+  broadleafBump.repeat.set(2, 3.2);
   broadleafBump.anisotropy = Math.min(4, maxAniso);
 
   // 2. Ringed Coconut Palm Bark (Albedo + Bump)
@@ -200,7 +207,7 @@ export function getTreeBarkTextures(maxAniso = 4): BarkTextureSet {
 export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
   if (cachedFoliage) return cachedFoliage;
 
-  // 1. Seamless Botanical Leaf-Mass Texture + Bump (replaces flat low-poly facets on crowns!)
+  // 1. Deep-Canopy Shadow Core Leaf-Mass Texture + Bump (compact interior shadow volume)
   const lw = 512;
   const lh = 512;
   const volC = document.createElement('canvas');
@@ -213,10 +220,9 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
   volB.height = lh;
   const vbCtx = volB.getContext('2d')!;
 
-  // Deep shaded canopy interior base (neutral-tinted so instanceColor controls exact foliage hue)
-  vCtx.fillStyle = '#3b4a3c';
+  vCtx.fillStyle = '#28362a';
   vCtx.fillRect(0, 0, lw, lh);
-  vbCtx.fillStyle = '#282828';
+  vbCtx.fillStyle = '#242424';
   vbCtx.fillRect(0, 0, lw, lh);
 
   const drawSingleLeaf = (
@@ -235,45 +241,42 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
     ctx.fillStyle = fill;
     ctx.beginPath();
     ctx.moveTo(-rx, 0);
-    ctx.quadraticCurveTo(0, -ry * 1.15, rx, 0);
-    ctx.quadraticCurveTo(0, ry * 1.15, -rx, 0);
+    ctx.quadraticCurveTo(-rx * 0.15, -ry * 1.18, rx, 0);
+    ctx.quadraticCurveTo(-rx * 0.15, ry * 1.18, -rx, 0);
     ctx.closePath();
     ctx.fill();
     if (veinColor) {
       ctx.strokeStyle = veinColor;
-      ctx.lineWidth = Math.max(0.8, ry * 0.14);
+      ctx.lineWidth = Math.max(0.7, ry * 0.12);
       ctx.beginPath();
-      ctx.moveTo(-rx * 0.8, 0);
+      ctx.moveTo(-rx * 0.82, 0);
       ctx.lineTo(rx * 0.78, 0);
       ctx.stroke();
     }
     ctx.restore();
   };
 
-  // Paint 440 layered overlapping leaves in 3 depth tiers (shadow -> mid -> bright top tips)
-  // Using bright neutral-green luminance values (130..245) so instanceColor tints them cleanly!
   for (let tier = 0; tier < 3; tier++) {
-    const count = tier === 0 ? 150 : tier === 1 ? 160 : 130;
+    const count = tier === 0 ? 180 : tier === 1 ? 190 : 160;
     for (let i = 0; i < count; i++) {
       const seed = tier * 500 + i;
       const x = hash2(seed, 1.7) * lw;
       const y = hash2(seed, 2.9) * lh;
-      const rx = (11 + hash2(seed, 3.5) * 14) * (1.08 - tier * 0.12);
-      const ry = rx * (0.42 + hash2(seed, 4.8) * 0.18);
+      const rx = (9 + hash2(seed, 3.5) * 11) * (1.06 - tier * 0.1);
+      const ry = rx * (0.38 + hash2(seed, 4.8) * 0.16);
       const rot = hash2(seed, 5.4) * Math.PI * 2;
       const jitter = hash2(seed, 6.2);
 
-      const baseLum = tier === 0 ? 115 + jitter * 35 : tier === 1 ? 168 + jitter * 42 : 212 + jitter * 38;
-      const r = Math.min(255, Math.round(baseLum * (0.88 + jitter * 0.12)));
+      const baseLum = tier === 0 ? 85 + jitter * 30 : tier === 1 ? 132 + jitter * 38 : 178 + jitter * 36;
+      const r = Math.min(255, Math.round(baseLum * (0.86 + jitter * 0.12)));
       const g = Math.min(255, Math.round(baseLum * 1.04));
-      const b = Math.min(255, Math.round(baseLum * 0.86));
+      const b = Math.min(255, Math.round(baseLum * 0.84));
       const fill = `rgb(${r},${g},${b})`;
-      const vein = tier === 2 ? `rgba(255,255,230,0.28)` : undefined;
+      const vein = tier === 2 ? `rgba(248,255,220,0.24)` : undefined;
 
-      const bumpVal = Math.min(255, Math.round(70 + tier * 72 + jitter * 45));
+      const bumpVal = Math.min(255, Math.round(64 + tier * 72 + jitter * 45));
       const bFill = `rgb(${bumpVal},${bumpVal},${bumpVal})`;
 
-      // Tile cleanly across edges for seamless wrapping
       for (const ox of [-lw, 0, lw]) {
         if (x + ox < -rx * 1.5 || x + ox > lw + rx * 1.5) continue;
         for (const oy of [-lh, 0, lh]) {
@@ -287,99 +290,148 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
 
   const leafVolumeMap = new THREE.CanvasTexture(volC);
   leafVolumeMap.wrapS = leafVolumeMap.wrapT = THREE.RepeatWrapping;
-  leafVolumeMap.repeat.set(2.4, 2.4);
+  leafVolumeMap.repeat.set(2.8, 2.8);
   leafVolumeMap.colorSpace = THREE.SRGBColorSpace;
   leafVolumeMap.anisotropy = Math.min(4, maxAniso);
 
   const leafVolumeBump = new THREE.CanvasTexture(volB);
   leafVolumeBump.wrapS = leafVolumeBump.wrapT = THREE.RepeatWrapping;
-  leafVolumeBump.repeat.set(2.4, 2.4);
+  leafVolumeBump.repeat.set(2.8, 2.8);
   leafVolumeBump.anisotropy = Math.min(4, maxAniso);
 
-  // 2. Alpha-Tested Outer Leaf-Sprig Card Texture (512x512) for Crisp Leafy Silhouette Edges
+  // 2. Airy Feathery Compound Tropical Leaf-Bough Card Texture (512x512, alpha-tested)
+  //    Draws delicate forked branches fanning into 160+ fine compound leaflets with natural sky gaps
+  //    so tree crowns look genuinely botanical, lacy, and volumetric (never solid blobby spheres!).
   const spC = document.createElement('canvas');
   spC.width = 512;
   spC.height = 512;
   const sCtx = spC.getContext('2d')!;
   sCtx.clearRect(0, 0, 512, 512);
 
-  // Subtle dark woody central twig
-  sCtx.strokeStyle = '#5c4632';
-  sCtx.lineWidth = 7;
-  sCtx.lineCap = 'round';
-  sCtx.beginPath();
-  sCtx.moveTo(256, 470);
-  sCtx.quadraticCurveTo(250, 310, 258, 120);
-  sCtx.stroke();
-  // Lateral twiglets
-  sCtx.lineWidth = 4.5;
-  const twigBranches: [number, number, number, number][] = [
-    [255, 370, 145, 290],
-    [255, 355, 368, 275],
-    [254, 260, 130, 180],
-    [256, 248, 385, 175],
-    [256, 175, 175, 100],
-    [257, 170, 342, 95],
-  ];
-  twigBranches.forEach(([x0, y0, x1, y1]) => {
+  // Delicate forked woody central stem & lateral leaf-shoot twigs
+  const drawTwig = (x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, w: number) => {
+    sCtx.strokeStyle = '#5a4936';
+    sCtx.lineWidth = w;
+    sCtx.lineCap = 'round';
     sCtx.beginPath();
     sCtx.moveTo(x0, y0);
-    sCtx.lineTo(x1, y1);
+    sCtx.quadraticCurveTo(cx, cy, x1, y1);
     sCtx.stroke();
-  });
+  };
+  drawTwig(256, 488, 250, 320, 260, 82, 6.5);
+  const subStems: [number, number, number, number, number, number][] = [
+    [254, 412, 185, 368, 92, 304],
+    [256, 396, 330, 355, 424, 294],
+    [253, 316, 170, 260, 68, 198],
+    [257, 304, 344, 252, 446, 188],
+    [255, 224, 184, 158, 114, 96],
+    [258, 216, 332, 154, 404, 92],
+    [258, 152, 232, 92, 196, 46],
+    [258, 148, 292, 90, 326, 44],
+  ];
+  subStems.forEach(([x0, y0, cx, cy, x1, y1]) => drawTwig(x0, y0, cx, cy, x1, y1, 3.6));
 
-  // 42 crisp individual radiating tropical leaves forming an airy natural bouquet silhouette
-  const sprigLeaves: [number, number, number, number, number, number][] = [];
-  // Inner dense leaf cluster
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2 + hash2(i, 21.1) * 0.25;
-    const rad = 36 + hash2(i, 22.3) * 95;
-    const lx = 256 + Math.cos(a) * rad * 1.05;
-    const ly = 248 + Math.sin(a) * rad * 1.02;
-    const rx = 44 + hash2(i, 23.7) * 24;
-    const ry = rx * 0.48;
-    const lum = 155 + hash2(i, 24.9) * 55;
-    sprigLeaves.push([lx, ly, rx, ry, a + (hash2(i, 25.4) - 0.5) * 0.55, lum]);
-  }
-  // Outer silhouette-breaking serrated leaves
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2 + 0.14;
-    const rad = 115 + hash2(i, 31.1) * 68;
-    const lx = 256 + Math.cos(a) * rad * 1.04;
-    const ly = 244 + Math.sin(a) * rad * 1.06;
-    const rx = 38 + hash2(i, 32.5) * 24;
-    const ry = rx * 0.44;
-    const lum = 195 + hash2(i, 33.8) * 52;
-    sprigLeaves.push([lx, ly, rx, ry, a + (hash2(i, 34.2) - 0.5) * 0.42, lum]);
-  }
-  // Top crown center filler leaves
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const lx = 256 + Math.cos(a) * 28;
-    const ly = 235 + Math.sin(a) * 32;
-    sprigLeaves.push([lx, ly, 46, 23, a + 0.3, 218 + (i % 3) * 12]);
-  }
+  // Paint delicate pinnate compound leaflet sprays along every branch shoot
+  const paintCompoundSpray = (
+    x0: number,
+    y0: number,
+    cx: number,
+    cy: number,
+    x1: number,
+    y1: number,
+    pairs: number,
+    seedBase: number,
+    baseLum: number
+  ) => {
+    for (let p = 0; p < pairs; p++) {
+      const t = 0.18 + (p / Math.max(1, pairs - 1)) * 0.84;
+      const omt = 1 - t;
+      const bx = omt * omt * x0 + 2 * omt * t * cx + t * t * x1;
+      const by = omt * omt * y0 + 2 * omt * t * cy + t * t * y1;
+      const dx = 2 * omt * (cx - x0) + 2 * t * (x1 - cx);
+      const dy = 2 * omt * (cy - y0) + 2 * t * (y1 - cy);
+      const stemAng = Math.atan2(dy, dx);
 
-  sprigLeaves.forEach(([lx, ly, rx, ry, rot, lum]) => {
-    const r = Math.min(255, Math.round(lum * 0.9));
-    const g = Math.min(255, Math.round(lum * 1.05));
-    const b = Math.min(255, Math.round(lum * 0.85));
-    drawSingleLeaf(sCtx, lx, ly, rx, ry, rot, `rgb(${r},${g},${b})`, 'rgba(248,255,220,0.34)');
+      const env = Math.sin(Math.min(1, t) * Math.PI * 0.88) * 0.72 + 0.35;
+      for (const side of [-1, 1]) {
+        const sIdx = seedBase + p * 7 + (side > 0 ? 1 : 0);
+        const leafAng = stemAng + side * (0.68 + (hash2(sIdx, 1.9) - 0.5) * 0.36);
+        const rx = (17 + hash2(sIdx, 2.7) * 14) * env;
+        const ry = rx * (0.36 + hash2(sIdx, 3.5) * 0.14);
+        const lx = bx + Math.cos(leafAng) * rx * 0.86;
+        const ly = by + Math.sin(leafAng) * rx * 0.86;
+
+        const lum = Math.min(252, baseLum + t * 56 + (hash2(sIdx, 4.3) - 0.3) * 44);
+        const warm = hash2(sIdx, 5.1) * 0.12;
+        const r = Math.min(255, Math.round(lum * (0.86 + warm)));
+        const g = Math.min(255, Math.round(lum * 1.06));
+        const b = Math.min(255, Math.round(lum * (0.80 - warm * 0.4)));
+
+        drawSingleLeaf(
+          sCtx,
+          lx,
+          ly,
+          rx,
+          ry,
+          leafAng,
+          `rgb(${r},${g},${b})`,
+          lum > 185 ? 'rgba(250,255,220,0.32)' : undefined
+        );
+      }
+    }
+    // Terminal tip leaflet
+    const tipAng = Math.atan2(y1 - cy, x1 - cx);
+    const tipLum = Math.min(254, baseLum + 68);
+    drawSingleLeaf(
+      sCtx,
+      x1 + Math.cos(tipAng) * 10,
+      y1 + Math.sin(tipAng) * 10,
+      20,
+      8.5,
+      tipAng,
+      `rgb(${Math.round(tipLum * 0.92)},${Math.round(tipLum * 1.06)},${Math.round(tipLum * 0.78)})`,
+      'rgba(252,255,224,0.38)'
+    );
+  };
+
+  // Shaded inner backdrop leaflet sprays first (depth), then crisp sunlit outer sprays on top
+  subStems.forEach(([x0, y0, cx, cy, x1, y1], idx) => {
+    paintCompoundSpray(x0, y0, cx, cy, x1, y1, 7, idx * 41, 138);
   });
+  paintCompoundSpray(256, 450, 252, 260, 260, 62, 10, 420, 162);
+
+  // Fine sunlit top-canopy accent leaflet clusters with natural airy gaps around perimeter
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2 + hash2(i, 61.1) * 0.25;
+    const rad = 52 + hash2(i, 62.7) * 145;
+    const lx = 256 + Math.cos(a) * rad;
+    const ly = 248 + Math.sin(a) * rad * 0.96;
+    const rx = 18 + hash2(i, 63.4) * 14;
+    const ry = rx * 0.42;
+    const lum = 192 + hash2(i, 64.9) * 56;
+    drawSingleLeaf(
+      sCtx,
+      lx,
+      ly,
+      rx,
+      ry,
+      a + (hash2(i, 65.2) - 0.5) * 0.65,
+      `rgb(${Math.min(255, Math.round(lum * 0.92))},${Math.min(255, Math.round(lum * 1.06))},${Math.min(255, Math.round(lum * 0.78))})`,
+      'rgba(250,255,220,0.34)'
+    );
+  }
 
   const leafSprigMap = new THREE.CanvasTexture(spC);
   leafSprigMap.colorSpace = THREE.SRGBColorSpace;
   leafSprigMap.anisotropy = Math.min(4, maxAniso);
 
   // 3. Feathered Pinnate Tropical Palm Frond Texture (512x512, alpha-tested)
-  // U runs width across leaflets (0..1), V runs base (0) to frond tip (1)
   const pfC = document.createElement('canvas');
   pfC.width = 512;
   pfC.height = 512;
   const fCtx = pfC.getContext('2d')!;
   fCtx.clearRect(0, 0, 512, 512);
 
-  // Central arching woody-green rachis spine (bottom y=506 -> tip y=14)
   const rachisGrad = fCtx.createLinearGradient(256, 510, 256, 12);
   rachisGrad.addColorStop(0, '#a8b068');
   rachisGrad.addColorStop(0.45, '#b8cf7a');
@@ -392,12 +444,10 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
   fCtx.lineTo(256, 18);
   fCtx.stroke();
 
-  // 34 pairs of slender, curved pinnate palm leaflets along both sides of the rachis
   const pairs = 34;
   for (let p = 0; p < pairs; p++) {
-    const t = p / (pairs - 1); // 0 = base, 1 = tip
+    const t = p / (pairs - 1);
     const py = 486 - t * 458;
-    // Envelope width: narrow at petiole base, widest in mid-frond, graceful pointed taper at tip
     const env = Math.sin(Math.pow(t, 0.72) * Math.PI);
     const bladeLen = 42 + env * 198;
     const bladeW = 7.5 + env * 5.2;
@@ -423,7 +473,6 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
       fCtx.closePath();
       fCtx.fill();
 
-      // Subtle central leaflet highlight rib
       fCtx.strokeStyle = 'rgba(245, 255, 210, 0.26)';
       fCtx.lineWidth = 1.2;
       fCtx.beginPath();
@@ -446,7 +495,7 @@ export function getTreeFoliageTextures(maxAniso = 4): FoliageTextureSet {
  * -------------------------------------------------------------------------- */
 
 /** Builds a curved tapered wooden limb along a CatmullRomCurve3 with clean UVs & organic bark wobble */
-function buildOrganicBranchSegment(
+export function buildOrganicBranchSegment(
   pts: THREE.Vector3[],
   rBottom: number,
   rTop: number,
@@ -474,16 +523,15 @@ function buildOrganicBranchSegment(
     N.copy(frames.normals[i]);
     B.copy(frames.binormals[i]);
 
-    // Natural root flare near bottom if base is near y=0
-    const rootFlare = P.y < 0.75 ? Math.pow(Math.max(0, 1 - P.y / 0.75), 2.0) * 0.42 : 0;
-    const baseR = THREE.MathUtils.lerp(rBottom, rTop, Math.pow(t, 0.82)) * (1 + rootFlare);
+    // Natural graceful root flare near bottom (slender & organic, never bulbous!)
+    const rootFlare = P.y < 0.85 ? Math.pow(Math.max(0, 1 - P.y / 0.85), 2.1) * 0.28 : 0;
+    const baseR = THREE.MathUtils.lerp(rBottom, rTop, Math.pow(t, 0.78)) * (1 + rootFlare);
 
     for (let j = 0; j <= radialSegs; j++) {
       const u = j / radialSegs;
       const theta = u * Math.PI * 2;
-      // Buttress flute ridges near root collar + gentle bark irregularity
-      const rootFlute = rootFlare > 0.01 ? Math.sin(theta * 4 + wobbleSeed) * rootFlare * 0.24 : 0;
-      const gnarl = 1 + rootFlute + Math.sin(theta * 3 + t * 5 + wobbleSeed) * 0.055;
+      const rootFlute = rootFlare > 0.01 ? Math.sin(theta * 5 + wobbleSeed) * rootFlare * 0.24 : 0;
+      const gnarl = 1 + rootFlute + Math.sin(theta * 3 + t * 5.2 + wobbleSeed) * 0.048;
       const rad = baseR * gnarl;
 
       const cosT = Math.cos(theta);
@@ -494,7 +542,7 @@ function buildOrganicBranchSegment(
       positions[vi++] = P.z + rad * (cosT * N.z + sinT * B.z);
 
       uvs[ui++] = u;
-      uvs[ui++] = t * 1.6;
+      uvs[ui++] = t * 1.8;
     }
   }
 
@@ -518,7 +566,7 @@ function buildOrganicBranchSegment(
   return geo;
 }
 
-/** Builds an organically sculpted foliage lobe with multi-frequency vertex noise & baked AO vertex colors */
+/** Builds a compact, flattened inner canopy shadow core (tucked inside leaf-card tiers for rich depth) */
 function buildSculptedFoliageLobe(
   cx: number,
   cy: number,
@@ -530,7 +578,7 @@ function buildSculptedFoliageLobe(
   crownCenterY: number,
   crownHalfH: number
 ): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(1.0, 2);
+  const g = new THREE.IcosahedronGeometry(1.0, 1);
   const pos = g.attributes.position;
   const colors = new Float32Array(pos.count * 3);
 
@@ -539,29 +587,23 @@ function buildSculptedFoliageLobe(
     const ny = pos.getY(i);
     const nz = pos.getZ(i);
 
-    // Multi-frequency organic botanical billow displacement (zero spherical look!)
     const n1 = Math.sin(nx * 3.1 + seed) * Math.cos(ny * 2.7 - seed * 0.7) * Math.sin(nz * 3.3 + seed * 1.3);
-    const n2 = Math.sin((nx + nz) * 5.4 + seed * 2.1) * Math.cos(ny * 4.8 + seed);
-    // Flatten underside slightly like real tropical umbrella boughs
-    const undersideFlat = ny < -0.15 ? 0.84 : 1.0;
-    const disp = 1.0 + n1 * 0.2 + n2 * 0.09;
+    const undersideFlat = ny < -0.1 ? 0.68 : 1.0;
+    const disp = 1.0 + n1 * 0.22;
 
     const vx = cx + nx * rx * disp;
     const vy = cy + ny * ry * disp * undersideFlat;
     const vz = cz + nz * rz * disp;
     pos.setXYZ(i, vx, vy, vz);
 
-    // Baked Canopy Ambient Occlusion + Moonlight/Twilight Top-Rim Gradient
+    // Deep interior shadow occlusion so the outer airy leaf-cards pop vibrantly in front of the core
     const localHeightT = THREE.MathUtils.clamp((vy - (crownCenterY - crownHalfH)) / (crownHalfH * 2), 0, 1);
-    const radialDist = Math.hypot(vx, vz);
-    const outerBoost = THREE.MathUtils.clamp(radialDist * 0.08, 0, 0.2);
-    const lobeBottomShade = THREE.MathUtils.clamp(ny * 0.45 + 0.55, 0, 1);
-    const ao = 0.42 + localHeightT * 0.48 + lobeBottomShade * 0.24 + outerBoost;
+    const lobeBottomShade = THREE.MathUtils.clamp(ny * 0.45 + 0.52, 0, 1);
+    const ao = 0.34 + localHeightT * 0.36 + lobeBottomShade * 0.20;
 
-    // Slight cool-deep shade underneath, warm luminous emerald-olive on upper leaf tips
-    colors[i * 3 + 0] = THREE.MathUtils.clamp(ao * (0.86 + localHeightT * 0.22), 0.28, 1.24);
-    colors[i * 3 + 1] = THREE.MathUtils.clamp(ao * (0.98 + localHeightT * 0.14), 0.36, 1.28);
-    colors[i * 3 + 2] = THREE.MathUtils.clamp(ao * (0.94 - localHeightT * 0.08), 0.34, 1.12);
+    colors[i * 3 + 0] = THREE.MathUtils.clamp(ao * (0.84 + localHeightT * 0.18), 0.24, 1.02);
+    colors[i * 3 + 1] = THREE.MathUtils.clamp(ao * (0.96 + localHeightT * 0.12), 0.30, 1.08);
+    colors[i * 3 + 2] = THREE.MathUtils.clamp(ao * (0.92 - localHeightT * 0.06), 0.28, 0.96);
   }
 
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -569,8 +611,12 @@ function buildSculptedFoliageLobe(
   return g;
 }
 
-/** Builds an angled curved outer leaf-sprig card with baked crown AO vertex colors */
-function buildLeafSprigCard(
+/**
+ * Builds an angled, gently cupped botanical leaf-bough card with SPHERICAL CROWN NORMALS
+ * (computed radially outward & upward from the crown center) so crossed alpha-tested cards
+ * shade seamlessly like lush 3D sunlit foliage instead of harsh flat billboards!
+ */
+export function buildLeafSprigCard(
   x: number,
   y: number,
   z: number,
@@ -579,16 +625,18 @@ function buildLeafSprigCard(
   pitch: number,
   roll: number,
   crownCenterY: number,
-  crownHalfH: number
+  crownHalfH: number,
+  crownCenterX = 0,
+  crownCenterZ = 0
 ): THREE.BufferGeometry {
-  // 2x2 subdivided gently cupped leaf bouquet quad (4 triangles) for volumetric curvature
+  // Gently cupped 2x2 botanical foliage card (gives organic 3D curvature from every viewing angle)
   const g = new THREE.PlaneGeometry(size, size, 2, 2);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
     const py = pos.getY(i);
     const dist = Math.hypot(px, py) / (size * 0.72);
-    pos.setZ(i, -dist * dist * size * 0.14);
+    pos.setZ(i, -dist * dist * size * 0.16);
   }
 
   const m = new THREE.Matrix4();
@@ -596,103 +644,208 @@ function buildLeafSprigCard(
   m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
   g.applyMatrix4(m);
 
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
+  const count = pos.count;
+  const colors = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+
+  for (let i = 0; i < count; i++) {
+    const vx = pos.getX(i);
     const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+
+    // Spherical dome-biased normal from crown center -> seamless soft sunlit-to-shaded 3D volume!
+    const dx = vx - crownCenterX;
+    const dy = (vy - crownCenterY) * 1.15 + crownHalfH * 0.48;
+    const dz = vz - crownCenterZ;
+    const invL = 1 / Math.max(0.001, Math.hypot(dx, dy, dz));
+    normals[i * 3 + 0] = dx * invL;
+    normals[i * 3 + 1] = dy * invL;
+    normals[i * 3 + 2] = dz * invL;
+
+    // Rich vertical & radial crown ambient occlusion gradient
     const hT = THREE.MathUtils.clamp((vy - (crownCenterY - crownHalfH)) / (crownHalfH * 2), 0, 1);
-    const ao = 0.62 + hT * 0.56;
-    colors[i * 3 + 0] = THREE.MathUtils.clamp(ao * (0.9 + hT * 0.18), 0.45, 1.26);
-    colors[i * 3 + 1] = THREE.MathUtils.clamp(ao * 1.05, 0.55, 1.3);
-    colors[i * 3 + 2] = THREE.MathUtils.clamp(ao * (0.92 - hT * 0.08), 0.45, 1.1);
+    const rad = Math.hypot(dx, dz);
+    const outerRim = THREE.MathUtils.clamp(rad * 0.09, 0, 0.24);
+    const ao = 0.54 + hT * 0.56 + outerRim;
+
+    colors[i * 3 + 0] = THREE.MathUtils.clamp(ao * (0.88 + hT * 0.22), 0.40, 1.32);
+    colors[i * 3 + 1] = THREE.MathUtils.clamp(ao * (1.02 + hT * 0.10), 0.48, 1.36);
+    colors[i * 3 + 2] = THREE.MathUtils.clamp(ao * (0.86 - hT * 0.10), 0.36, 1.12);
   }
+
+  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  g.computeVertexNormals();
   return g;
 }
 
+/** Adds a pair of crossed angled botanical leaf cards at a branch tip for rich 3D fullness from all angles */
+function pushCrossedFoliageBouquet(
+  out: THREE.BufferGeometry[],
+  x: number,
+  y: number,
+  z: number,
+  size: number,
+  seed: number,
+  crownCenterY: number,
+  crownHalfH: number,
+  crownCenterX = 0,
+  crownCenterZ = 0
+) {
+  const baseYaw = Math.atan2(x - crownCenterX, z - crownCenterZ) + (hash2(seed, 1.1) - 0.5) * 0.65;
+  const tiltA = -0.58 + (hash2(seed, 2.3) - 0.5) * 0.34; // Gently sloped umbrella leaf fan
+  const tiltB = -0.18 + (hash2(seed, 3.7) - 0.5) * 0.32; // Slightly steeper cross-card for side volume
+  out.push(
+    buildLeafSprigCard(
+      x,
+      y,
+      z,
+      size,
+      baseYaw,
+      tiltA,
+      (hash2(seed, 4.1) - 0.5) * 0.45,
+      crownCenterY,
+      crownHalfH,
+      crownCenterX,
+      crownCenterZ
+    ),
+    buildLeafSprigCard(
+      x + (hash2(seed, 5.2) - 0.5) * 0.24,
+      y + 0.12,
+      z + (hash2(seed, 6.4) - 0.5) * 0.24,
+      size * 0.92,
+      baseYaw + Math.PI * 0.52,
+      tiltB,
+      (hash2(seed, 7.3) - 0.5) * 0.45,
+      crownCenterY,
+      crownHalfH,
+      crownCenterX,
+      crownCenterZ
+    )
+  );
+}
+
 /* ----------------------------------------------------------------------------
- *  SPECIES A: SPREADING TROPICAL ACACIA / RAIN TREE (NARRA)
- *  Wide natural boughs, flared roots, multi-lobe sculpted canopy + leafy edge sprigs
+ *  SPECIES A: GRACEFUL SPREADING PHILIPPINE ACACIA / RAIN TREE (SAMANEA SAMAN)
+ *  Slender sculpted trunk, visible spreading umbrella boughs & airy layered leaf canopy
  * -------------------------------------------------------------------------- */
 
 export function createAcaciaTreeGeometries(): BroadleafTreeGeometries {
   const trunkParts: THREE.BufferGeometry[] = [];
 
-  // Organic slightly S-curved main trunk grounded slightly below y=0 (-0.15) with buttress root flare
+  // Slender, dignified S-curved main trunk (grounded at -0.15, graceful 0.27 -> 0.15 taper!)
   trunkParts.push(
     buildOrganicBranchSegment(
       [
         new THREE.Vector3(0, -0.15, 0),
-        new THREE.Vector3(0.08, 0.95, -0.05),
-        new THREE.Vector3(-0.06, 2.05, 0.08),
-        new THREE.Vector3(0.05, 3.05, 0.02),
+        new THREE.Vector3(0.06, 1.15, -0.04),
+        new THREE.Vector3(-0.05, 2.35, 0.06),
+        new THREE.Vector3(0.03, 3.55, 0.01),
       ],
-      0.42,
-      0.24,
-      7,
+      0.27,
+      0.15,
+      8,
       8,
       1.2
     )
   );
 
-  // 4 Primary spreading boughs reaching out into the asymmetric tropical umbrella crown
+  // 5 Gracefully arching primary umbrella limbs reaching high & wide so dark structure peeks beneath leaves
   const boughs: [number, number, number, number][] = [
     // [azimuth, reach, topY, startY]
-    [0.35, 1.75, 4.45, 2.45],
-    [1.92, 1.55, 4.3, 2.55],
-    [3.55, 1.85, 4.5, 2.35],
-    [5.05, 1.48, 4.2, 2.6],
+    [0.25, 2.45, 5.10, 2.75],
+    [1.52, 2.25, 4.95, 2.95],
+    [2.78, 2.55, 5.18, 2.68],
+    [4.05, 2.30, 4.92, 2.90],
+    [5.35, 2.15, 5.05, 3.05],
   ];
+
+  const sprigParts: THREE.BufferGeometry[] = [];
+  const crownCenterY = 5.35;
+  const crownHalfH = 1.45;
+
   boughs.forEach(([az, reach, topY, startY], bi) => {
     const cx = Math.cos(az);
     const cz = Math.sin(az);
+    const midX = cx * reach * 0.54;
+    const midY = (startY + topY) * 0.54;
+    const midZ = cz * reach * 0.54;
+    const tipX = cx * reach;
+    const tipZ = cz * reach;
+
     trunkParts.push(
       buildOrganicBranchSegment(
         [
-          new THREE.Vector3(cx * 0.06, startY, cz * 0.06),
-          new THREE.Vector3(cx * reach * 0.55, (startY + topY) * 0.52, cz * reach * 0.55),
-          new THREE.Vector3(cx * reach, topY, cz * reach),
+          new THREE.Vector3(cx * 0.05, startY, cz * 0.05),
+          new THREE.Vector3(midX, midY, midZ),
+          new THREE.Vector3(tipX, topY, tipZ),
         ],
-        0.18,
-        0.065,
-        4,
+        0.115,
+        0.038,
+        5,
         6,
         3.7 + bi * 1.9
       )
     );
-    // Secondary upward fork twig
-    const subAz = az + (bi % 2 === 0 ? 0.58 : -0.58);
-    trunkParts.push(
-      buildOrganicBranchSegment(
-        [
-          new THREE.Vector3(cx * reach * 0.52, (startY + topY) * 0.5, cz * reach * 0.52),
-          new THREE.Vector3(
-            cx * reach * 0.68 + Math.cos(subAz) * 0.72,
-            topY + 0.35,
-            cz * reach * 0.68 + Math.sin(subAz) * 0.72
-          ),
-        ],
-        0.1,
-        0.045,
-        2,
-        5,
-        7.1 + bi
-      )
+
+    // Two slender upward/outward secondary twigs fanning off each primary limb
+    for (const side of [-1, 1]) {
+      const subAz = az + side * 0.52;
+      const sx = midX + Math.cos(subAz) * (0.95 + (bi % 2) * 0.22);
+      const sy = topY + (side > 0 ? 0.55 : 0.22);
+      const sz = midZ + Math.sin(subAz) * (0.95 + (bi % 2) * 0.22);
+      trunkParts.push(
+        buildOrganicBranchSegment(
+          [
+            new THREE.Vector3(midX, midY, midZ),
+            new THREE.Vector3((midX + sx) * 0.52, (midY + sy) * 0.52, (midZ + sz) * 0.52),
+            new THREE.Vector3(sx, sy, sz),
+          ],
+          0.062,
+          0.024,
+          3,
+          5,
+          7.1 + bi * 2 + side
+        )
+      );
+
+      // Layered leafy bouquet seated cleanly at each secondary twig crown
+      pushCrossedFoliageBouquet(
+        sprigParts,
+        sx * 1.06,
+        sy + 0.18,
+        sz * 1.06,
+        1.95 + (bi % 2) * 0.22,
+        100 + bi * 13 + side * 5,
+        crownCenterY,
+        crownHalfH
+      );
+    }
+
+    // Outer sweeping umbrella leaf bouquet at each primary limb tip
+    pushCrossedFoliageBouquet(
+      sprigParts,
+      tipX * 1.08,
+      topY + 0.15,
+      tipZ * 1.08,
+      2.15 + (bi % 3) * 0.18,
+      20 + bi * 17,
+      crownCenterY,
+      crownHalfH
     );
   });
 
-  // 3 Grounded surface root spurs gripping the earth
-  for (let r = 0; r < 3; r++) {
-    const ra = r * 2.12 + 0.45;
+  // 4 Grounded slender surface root spurs gripping the earth naturally
+  for (let r = 0; r < 4; r++) {
+    const ra = r * (Math.PI * 0.5) + 0.42 + (r % 2) * 0.18;
     trunkParts.push(
       buildOrganicBranchSegment(
         [
-          new THREE.Vector3(Math.cos(ra) * 0.16, 0.55, Math.sin(ra) * 0.16),
-          new THREE.Vector3(Math.cos(ra) * 0.52, 0.12, Math.sin(ra) * 0.52),
-          new THREE.Vector3(Math.cos(ra) * 0.82, -0.14, Math.sin(ra) * 0.82),
+          new THREE.Vector3(Math.cos(ra) * 0.11, 0.55, Math.sin(ra) * 0.11),
+          new THREE.Vector3(Math.cos(ra) * 0.38, 0.12, Math.sin(ra) * 0.38),
+          new THREE.Vector3(Math.cos(ra) * 0.64, -0.14, Math.sin(ra) * 0.64),
         ],
-        0.16,
-        0.055,
+        0.10,
+        0.032,
         3,
         5,
         12.4 + r
@@ -702,123 +855,155 @@ export function createAcaciaTreeGeometries(): BroadleafTreeGeometries {
 
   const trunkGeo = safeMergeGeometries(trunkParts);
 
-  // Sculpted 7-lobe asymmetric umbrella foliage canopy
-  const crownCenterY = 4.65;
-  const crownHalfH = 1.65;
+  // Compact flattened inner shadow pads tucked deep inside branch forks (zero fat-potato silhouette!)
   const lobeSpecs: [number, number, number, number, number, number, number][] = [
-    // [x, y, z, rx, ry, rz, seed]
-    [0.05, 4.95, -0.05, 1.95, 1.28, 1.85, 1.1], // Central high crown
-    [1.62, 4.35, 0.58, 1.52, 0.96, 1.42, 2.3],  // East spreading bough
-    [-0.55, 4.42, 1.48, 1.46, 0.94, 1.38, 3.7], // South spreading bough
-    [-1.68, 4.48, -0.62, 1.56, 0.98, 1.44, 4.9],// West spreading bough
-    [0.52, 4.28, -1.45, 1.42, 0.92, 1.36, 6.1], // North spreading bough
-    [0.72, 5.55, -0.42, 1.28, 0.88, 1.22, 7.4], // Upper sunlit tuft A
-    [-0.78, 5.42, 0.48, 1.18, 0.82, 1.16, 8.8], // Upper sunlit tuft B
+    [0.05, 5.45, -0.04, 1.32, 0.56, 1.26, 1.1],
+    [1.35, 5.02, 0.42, 0.98, 0.44, 0.92, 2.3],
+    [-1.32, 5.08, -0.45, 1.02, 0.46, 0.94, 4.9],
+    [-0.38, 5.05, 1.24, 0.94, 0.44, 0.90, 3.7],
+    [0.42, 4.98, -1.20, 0.92, 0.42, 0.88, 6.1],
   ];
   const canopyParts = lobeSpecs.map(([x, y, z, rx, ry, rz, seed]) =>
     buildSculptedFoliageLobe(x, y, z, rx, ry, rz, seed, crownCenterY, crownHalfH)
   );
   const canopyGeo = safeMergeGeometries(canopyParts);
 
-  // 14 Outer alpha-tested leaf-sprig cards breaking the crown silhouette into real leaves
-  const sprigParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + 0.18;
-    const rad = 2.35 + (i % 3) * 0.28;
-    const sy = 4.15 + (i % 2) * 0.62;
-    const sx = Math.cos(a) * rad;
-    const sz = Math.sin(a) * rad;
-    const cardSize = 1.75 + (i % 3) * 0.24;
-    // Outward-facing leafy fringe card + subtle pitch tilt
-    sprigParts.push(
-      buildLeafSprigCard(sx, sy, sz, cardSize, -a + Math.PI * 0.5, -0.25 + (i % 3) * 0.16, (i % 2 ? 0.2 : -0.2), crownCenterY, crownHalfH)
-    );
-  }
-  // 4 Upper crown-crest leafy tufts breaking the top skyline
-  for (let t = 0; t < 4; t++) {
-    const a = (t / 4) * Math.PI * 2 + 0.5;
-    sprigParts.push(
-      buildLeafSprigCard(
-        Math.cos(a) * 1.1,
-        5.85 + (t % 2) * 0.25,
-        Math.sin(a) * 1.1,
-        1.7,
-        a,
-        -0.55,
-        0.25,
-        crownCenterY,
-        crownHalfH
-      )
-    );
-  }
+  // Upper sunlit umbrella crown crest bouquets (6 crossed pairs = 12 cards) completing an airy dome skyline
+  const crestPoints: [number, number, number, number][] = [
+    [0.08, 6.28, -0.05, 2.25],
+    [1.08, 6.05, 0.52, 2.02],
+    [-1.12, 6.02, 0.48, 1.98],
+    [0.45, 5.98, -1.10, 1.95],
+    [-0.58, 6.08, -0.98, 1.92],
+    [0.02, 5.75, 1.05, 1.88],
+  ];
+  crestPoints.forEach(([cx, cy, cz, sz], ci) => {
+    pushCrossedFoliageBouquet(sprigParts, cx, cy, cz, sz, 240 + ci * 19, crownCenterY, crownHalfH);
+  });
+
+  // Total ~42 crossed cupped botanical leaf cards (with spherical dome normals!)
   const sprigGeo = safeMergeGeometries(sprigParts);
 
   return { trunkGeo, canopyGeo, sprigGeo };
 }
 
 /* ----------------------------------------------------------------------------
- *  SPECIES B: TALL LAYERED TROPICAL MAHOGANY / FOREST TREE
- *  Taller stately trunk, ascending multi-tier canopy for natural forest diversity
+ *  SPECIES B: TALL STATELY PHILIPPINE MAHOGANY / NARRA FOREST TREE
+ *  Slender vertical trunk, tiered ascending limbs & feathery layered spire crown
  * -------------------------------------------------------------------------- */
 
 export function createMahoganyTreeGeometries(): BroadleafTreeGeometries {
   const trunkParts: THREE.BufferGeometry[] = [];
 
+  // Tall, slender, subtly sinuous forest trunk (rBottom = 0.24 -> 0.10 over 5.3m)
   trunkParts.push(
     buildOrganicBranchSegment(
       [
         new THREE.Vector3(0, -0.15, 0),
-        new THREE.Vector3(-0.06, 1.35, 0.05),
-        new THREE.Vector3(0.05, 2.85, -0.04),
-        new THREE.Vector3(-0.02, 4.35, 0.02),
+        new THREE.Vector3(-0.05, 1.65, 0.04),
+        new THREE.Vector3(0.05, 3.45, -0.03),
+        new THREE.Vector3(-0.02, 5.30, 0.02),
       ],
-      0.38,
-      0.16,
+      0.24,
+      0.10,
       8,
       8,
       15.4
     )
   );
 
-  // 5 Ascending tiered branches
+  // 6 Ascending tiered branches with airy vertical spacing
   const limbs: [number, number, number, number][] = [
-    [0.2, 1.35, 4.25, 2.65],
-    [1.55, 1.3, 4.55, 2.95],
-    [2.85, 1.4, 4.4, 2.8],
-    [4.15, 1.25, 4.9, 3.25],
-    [5.4, 1.15, 5.2, 3.55],
+    [0.22, 1.75, 4.95, 3.35],
+    [1.38, 1.65, 5.35, 3.70],
+    [2.52, 1.80, 5.15, 3.50],
+    [3.68, 1.55, 5.80, 4.15],
+    [4.75, 1.42, 6.25, 4.60],
+    [5.72, 1.22, 6.68, 5.05],
   ];
+
+  const sprigParts: THREE.BufferGeometry[] = [];
+  const crownCenterY = 6.25;
+  const crownHalfH = 2.15;
+
   limbs.forEach(([az, reach, topY, startY], li) => {
     const cx = Math.cos(az);
     const cz = Math.sin(az);
+    const midX = cx * reach * 0.56;
+    const midY = (startY + topY) * 0.52;
+    const midZ = cz * reach * 0.56;
+    const tipX = cx * reach;
+    const tipZ = cz * reach;
+
     trunkParts.push(
       buildOrganicBranchSegment(
         [
-          new THREE.Vector3(cx * 0.05, startY, cz * 0.05),
-          new THREE.Vector3(cx * reach * 0.55, (startY + topY) * 0.5, cz * reach * 0.55),
-          new THREE.Vector3(cx * reach, topY, cz * reach),
+          new THREE.Vector3(cx * 0.04, startY, cz * 0.04),
+          new THREE.Vector3(midX, midY, midZ),
+          new THREE.Vector3(tipX, topY, tipZ),
         ],
-        0.15,
-        0.055,
-        3,
+        0.10,
+        0.032,
+        4,
         6,
         20.2 + li * 1.7
       )
     );
-  });
 
-  // 3 Flared root spurs
-  for (let r = 0; r < 3; r++) {
-    const ra = r * 2.09 + 1.05;
+    // Secondary ascending twig fork
+    const subAz = az + (li % 2 === 0 ? 0.55 : -0.55);
+    const sx = midX + Math.cos(subAz) * 0.85;
+    const sy = topY + 0.45;
+    const sz = midZ + Math.sin(subAz) * 0.85;
     trunkParts.push(
       buildOrganicBranchSegment(
         [
-          new THREE.Vector3(Math.cos(ra) * 0.14, 0.52, Math.sin(ra) * 0.14),
-          new THREE.Vector3(Math.cos(ra) * 0.48, 0.1, Math.sin(ra) * 0.48),
-          new THREE.Vector3(Math.cos(ra) * 0.74, -0.14, Math.sin(ra) * 0.74),
+          new THREE.Vector3(midX, midY, midZ),
+          new THREE.Vector3(sx, sy, sz),
         ],
-        0.14,
-        0.05,
+        0.055,
+        0.022,
+        2,
+        5,
+        31.4 + li
+      )
+    );
+
+    // Airy leafy bouquets at both primary limb tip & secondary ascending fork
+    pushCrossedFoliageBouquet(
+      sprigParts,
+      tipX * 1.08,
+      topY + 0.16,
+      tipZ * 1.08,
+      2.05 - li * 0.06,
+      300 + li * 19,
+      crownCenterY,
+      crownHalfH
+    );
+    pushCrossedFoliageBouquet(
+      sprigParts,
+      sx * 1.06,
+      sy + 0.14,
+      sz * 1.06,
+      1.78 - li * 0.04,
+      380 + li * 17,
+      crownCenterY,
+      crownHalfH
+    );
+  });
+
+  // 4 Slender flared surface roots
+  for (let r = 0; r < 4; r++) {
+    const ra = r * (Math.PI * 0.5) + 0.95;
+    trunkParts.push(
+      buildOrganicBranchSegment(
+        [
+          new THREE.Vector3(Math.cos(ra) * 0.10, 0.52, Math.sin(ra) * 0.10),
+          new THREE.Vector3(Math.cos(ra) * 0.36, 0.10, Math.sin(ra) * 0.36),
+          new THREE.Vector3(Math.cos(ra) * 0.58, -0.14, Math.sin(ra) * 0.58),
+        ],
+        0.09,
+        0.028,
         3,
         5,
         28.1 + r
@@ -828,58 +1013,30 @@ export function createMahoganyTreeGeometries(): BroadleafTreeGeometries {
 
   const trunkGeo = safeMergeGeometries(trunkParts);
 
-  const crownCenterY = 5.45;
-  const crownHalfH = 2.05;
+  // Compact slender vertical inner shadow core (zero bulky broccoli look!)
   const lobeSpecs: [number, number, number, number, number, number, number][] = [
-    [0.0, 5.1, 0.0, 1.75, 1.35, 1.72, 11.2],   // Lower-mid core
-    [1.35, 4.55, 0.42, 1.28, 0.92, 1.25, 12.5], // Lower tier E
-    [-1.25, 4.65, 0.65, 1.32, 0.94, 1.26, 13.8],// Lower tier SW
-    [-0.25, 4.62, -1.32, 1.26, 0.92, 1.24, 15.1],// Lower tier N
-    [0.78, 5.85, -0.58, 1.22, 0.95, 1.18, 16.4],// Mid-upper NE
-    [-0.72, 5.95, 0.48, 1.24, 0.96, 1.2, 17.7], // Mid-upper SW
-    [0.08, 6.82, -0.06, 1.18, 1.02, 1.14, 19.0],// High apical spire crown
+    [0.0, 5.45, 0.0, 1.08, 0.72, 1.04, 11.2],
+    [0.72, 5.92, -0.45, 0.86, 0.58, 0.84, 16.4],
+    [-0.68, 6.18, 0.44, 0.88, 0.60, 0.84, 17.7],
+    [0.06, 7.12, -0.04, 0.76, 0.66, 0.74, 19.0],
   ];
   const canopyParts = lobeSpecs.map(([x, y, z, rx, ry, rz, seed]) =>
     buildSculptedFoliageLobe(x, y, z, rx, ry, rz, seed, crownCenterY, crownHalfH)
   );
   const canopyGeo = safeMergeGeometries(canopyParts);
 
-  const sprigParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + 0.3;
-    const tierUp = i % 3;
-    const rad = 1.98 - tierUp * 0.34;
-    const sy = 4.45 + tierUp * 1.05;
-    sprigParts.push(
-      buildLeafSprigCard(
-        Math.cos(a) * rad,
-        sy,
-        Math.sin(a) * rad,
-        1.65,
-        -a + Math.PI * 0.5,
-        -0.32,
-        i % 2 ? 0.18 : -0.18,
-        crownCenterY,
-        crownHalfH
-      )
-    );
-  }
-  for (let t = 0; t < 3; t++) {
-    const a = (t / 3) * Math.PI * 2 + 0.7;
-    sprigParts.push(
-      buildLeafSprigCard(
-        Math.cos(a) * 0.65,
-        7.25,
-        Math.sin(a) * 0.65,
-        1.5,
-        a,
-        -0.45,
-        0.2,
-        crownCenterY,
-        crownHalfH
-      )
-    );
-  }
+  // Apical sunlit spire leaf bouquets (5 crossed pairs = 10 cards) crowning the top cleanly
+  const spirePts: [number, number, number, number][] = [
+    [0.05, 7.82, -0.04, 1.85],
+    [0.72, 7.22, 0.38, 1.78],
+    [-0.68, 7.28, -0.35, 1.75],
+    [0.28, 6.72, -0.82, 1.82],
+    [-0.36, 6.65, 0.78, 1.80],
+  ];
+  spirePts.forEach(([sx, sy, sz, size], si) => {
+    pushCrossedFoliageBouquet(sprigParts, sx, sy, sz, size, 480 + si * 23, crownCenterY, crownHalfH);
+  });
+
   const sprigGeo = safeMergeGeometries(sprigParts);
 
   return { trunkGeo, canopyGeo, sprigGeo };

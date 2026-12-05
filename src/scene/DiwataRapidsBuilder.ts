@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { buildRibbon, createWaterfallShader, createWaterShader, createTextures } from './texturesAndShaders';
-import { markDynamicSubtree } from './SceneOptimizer';
+import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
 
-/**
- * Shared single source of truth for the Agos ng Diwata river rapids spline.
- * Kept aligned with the NE Boarding Dock at (23.2, 0, -10.0) while shifting
- * the west bend slightly east (+1.4m) so the dock platform kisses the west bank cleanly.
- */
-export const DIWATA_RIVER_POINTS: [number, number, number][] = [
+/** Global NE expansion offset placing Agos ng Diwata deep in the NE quadrant with a clean ~3.4m buffer inside the East perimeter wall. */
+export const DIWATA_SHIFT_X = 3.2;
+export const DIWATA_SHIFT_Z = -6.0;
+
+/** Internal local-space spline points used to build the static canyon group before shifting dg. */
+const DIWATA_LOCAL_RIVER_POINTS: [number, number, number][] = [
   [34.0, 2.35, -16.2],
   [28.4, 2.05, -14.2],
   [28.2, 1.75, -9.2],
@@ -19,28 +19,40 @@ export const DIWATA_RIVER_POINTS: [number, number, number][] = [
   [38.0, 2.0, -15.2],
 ];
 
+/**
+ * Shared single source of truth for the Agos ng Diwata river rapids spline in WORLD space.
+ * Aligned with the shifted NE Boarding Dock at (26.4, 0, -16.0).
+ */
+export const DIWATA_RIVER_POINTS: [number, number, number][] = DIWATA_LOCAL_RIVER_POINTS.map(
+  ([x, y, z]) => [x + DIWATA_SHIFT_X, y, z + DIWATA_SHIFT_Z]
+);
+
 /** Channel width function shared identically between water ribbon, stone canyon banks & physics. */
 export function diwataChannelWidth(u: number): number {
   return 4.7 + Math.sin(u * Math.PI * 6) * 0.8;
 }
 
-/** Coordinates of the 3 tiered waterfall plunge pools for physics surge zones & visual cascades. */
-export const DIWATA_WATERFALLS: [number, number][] = [
-  [34.7, -17.9],
-  [44.5, -8.3],
-  [44.6, 2.6],
-];
+/** Coordinates of the 3 tiered waterfall plunge pools in WORLD space for physics surge zones. */
+export const DIWATA_WATERFALLS: [number, number][] = (
+  [
+    [34.7, -17.9],
+    [44.5, -8.3],
+    [44.6, 2.6],
+  ] as [number, number][]
+).map(([x, z]) => [x + DIWATA_SHIFT_X, z + DIWATA_SHIFT_Z]);
 
-/** Outer canyon massif cliff colliders (strictly clear of the navigable river channel). */
-export const DIWATA_CLIFF_COLLIDERS: [number, number, number, number][] = [
-  [34.5, 5.8, -24.5, 5.8],
-  [43.2, 5.2, -21.8, 5.2],
-  [25.6, 4.4, -21.5, 4.4],
-  [51.4, 4.6, -13.2, 5.2],
-  [50.4, 4.0, -8.8, 4.4],
-  [51.4, 3.8, -5.0, 4.8],
-  [48.4, 2.6, 1.0, 3.6],
-];
+/** Outer canyon massif cliff colliders in WORLD space (strictly clear of the navigable river channel). */
+export const DIWATA_CLIFF_COLLIDERS: [number, number, number, number][] = (
+  [
+    [34.5, 5.8, -24.5, 5.8],
+    [43.2, 5.2, -21.8, 5.2],
+    [25.6, 4.4, -21.5, 4.4],
+    [51.4, 4.6, -13.2, 5.2],
+    [50.4, 4.0, -8.8, 4.4],
+    [51.4, 3.8, -5.0, 4.8],
+    [48.4, 2.6, 1.0, 3.6],
+  ] as [number, number, number, number][]
+).map(([x, y, z, r]) => [x + DIWATA_SHIFT_X, y, z + DIWATA_SHIFT_Z, r]);
 
 interface CorridorSample {
   x: number;
@@ -50,8 +62,10 @@ interface CorridorSample {
 }
 
 let cachedCurve: THREE.CatmullRomCurve3 | null = null;
+let cachedLocalCurve: THREE.CatmullRomCurve3 | null = null;
 let cachedCorridor: CorridorSample[] | null = null;
 
+/** World-space river centerline spline (used by RidePhysicsSystem, rafts & boulder colliders). */
 export function getDiwataRiverCurve(): THREE.CatmullRomCurve3 {
   if (!cachedCurve) {
     cachedCurve = new THREE.CatmullRomCurve3(
@@ -64,9 +78,22 @@ export function getDiwataRiverCurve(): THREE.CatmullRomCurve3 {
   return cachedCurve;
 }
 
+/** Local-space river centerline spline inside the shifted `dg` canyon group. */
+function getDiwataLocalRiverCurve(): THREE.CatmullRomCurve3 {
+  if (!cachedLocalCurve) {
+    cachedLocalCurve = new THREE.CatmullRomCurve3(
+      DIWATA_LOCAL_RIVER_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      true,
+      'catmullrom',
+      0.5
+    );
+  }
+  return cachedLocalCurve;
+}
+
 function getCorridorSamples(): CorridorSample[] {
   if (!cachedCorridor) {
-    const curve = getDiwataRiverCurve();
+    const curve = getDiwataLocalRiverCurve();
     const n = 72;
     const list: CorridorSample[] = [];
     for (let i = 0; i < n; i++) {
@@ -80,14 +107,16 @@ function getCorridorSamples(): CorridorSample[] {
 }
 
 /**
- * Fast 2D clearance probe against the Agos ng Diwata river channel & southern splash lagoon.
+ * Fast 2D clearance probe against the Agos ng Diwata river channel & southern splash lagoon (WORLD space).
  * Used by groundY(x, z) to carve the river valley below the riverbed so ZERO terrain pokes through,
  * and by foliage placement to guarantee zero trees/bushes/flowers inside the navigable corridor.
  */
 export function sampleDiwataCorridor(
-  x: number,
-  z: number
+  wx: number,
+  wz: number
 ): { dist: number; riverY: number; halfW: number; inLagoon: boolean } {
+  const x = wx - DIWATA_SHIFT_X;
+  const z = wz - DIWATA_SHIFT_Z;
   if (x < 19 || x > 53 || z < -25 || z > 11) {
     return { dist: 999, riverY: 0, halfW: 2.35, inLagoon: false };
   }
@@ -113,7 +142,7 @@ export function sampleDiwataCorridor(
     }
   }
 
-  // Southern splash lagoon basin centered at (40.2, 3.6), radius 6.4m
+  // Southern splash lagoon basin centered at local (40.2, 3.6), radius 6.4m
   const lagD = Math.hypot(x - 40.2, z - 3.6);
   const inLagoon = lagD < 6.8;
   if (inLagoon && lagD - 4.4 < bestD - bestHW) {
@@ -453,9 +482,24 @@ function createLilyPadGeometry(radius: number): THREE.ExtrudeGeometry {
 }
 
 export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime {
-  const { scene, tex, groundY, glow, regBump, addDetail, uTimes, gCyan, gGold, gPurp, gEmer, gWht } = deps;
+  const {
+    scene,
+    tex,
+    groundY: rawGroundY,
+    glow,
+    regBump,
+    addDetail,
+    uTimes,
+    gCyan,
+    gGold,
+    gPurp,
+    gEmer,
+    gWht,
+  } = deps;
+  const groundY = (lx: number, lz: number) => rawGroundY(lx + DIWATA_SHIFT_X, lz + DIWATA_SHIFT_Z);
   const dg = new THREE.Group();
-  const rCurve = getDiwataRiverCurve();
+  dg.position.set(DIWATA_SHIFT_X, 0, DIWATA_SHIFT_Z);
+  const rCurve = getDiwataLocalRiverCurve();
   const worldUp = new THREE.Vector3(0, 1, 0);
 
   // Reusable scratch objects (zero per-frame GC in update loop)
@@ -2044,7 +2088,9 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
   boulderInst.castShadow = true;
   boulderInst.receiveShadow = true;
 
-  rapidsBoulders.forEach(({ u, side, rad, x: bx, y: by, z: bz }, idx) => {
+  rapidsBoulders.forEach(({ u, side, rad, x: wbx, y: by, z: wbz }, idx) => {
+    const bx = wbx - DIWATA_SHIFT_X;
+    const bz = wbz - DIWATA_SHIFT_Z;
     const p = rCurve.getPointAt(u);
     const t = rCurve.getTangentAt(u).normalize();
     const r = new THREE.Vector3().crossVectors(worldUp, t).normalize();
@@ -2447,8 +2493,8 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
   ffMesh.frustumCulled = false;
   dg.add(ffMesh);
 
-  // Ambient turquoise-emerald river canyon glow light
-  const dl = new THREE.PointLight(0x2df3ff, 22.0, 42, 0.55);
+  // Ambient turquoise-emerald river canyon glow light (kept localized inside the canyon, clear of Feast Hall)
+  const dl = new THREE.PointLight(0x2df3ff, 22.0, 25, 0.85);
   dl.position.set(35.2, 7.6, -11.5);
   dg.add(dl);
 
@@ -2554,7 +2600,7 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
     rf.add(centerPearl);
 
     glow(rf, 0, 0.18, 0, 3.4, gCyan);
-    dg.add(rf);
+    scene.add(rf);
     rafts.push({ m: rf, off: i * 0.25, ph: i * 1.6 });
   }
 
@@ -2925,6 +2971,9 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
       tz = 0;
     }
 
+    const evLocalX = ev.x - DIWATA_SHIFT_X;
+    const evLocalZ = ev.z - DIWATA_SHIFT_Z;
+
     for (let k = 0; k < dropN; k++) {
       const fan = randRange(-1.0, 1.0);
       const fwd = ev.kind === 'wake' ? randRange(0.6, 1.8) : randRange(1.4, 4.4) * inten;
@@ -2936,9 +2985,9 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
             ? randRange(1.1, 2.5) * inten
             : randRange(2.0, 4.6) * inten;
 
-      const sx = ev.x + tx * randRange(-0.28, 0.28) + ev.nx * randRange(-0.1, 0.18);
+      const sx = evLocalX + tx * randRange(-0.28, 0.28) + ev.nx * randRange(-0.1, 0.18);
       const sy = ev.y + randRange(-0.04, 0.22);
-      const sz = ev.z + tz * randRange(-0.28, 0.28) + ev.nz * randRange(-0.1, 0.18);
+      const sz = evLocalZ + tz * randRange(-0.28, 0.28) + ev.nz * randRange(-0.1, 0.18);
 
       const vx = ev.nx * fwd + tx * side;
       const vz = ev.nz * fwd + tz * side;
@@ -2952,9 +3001,9 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
       const mistN = Math.max(1, Math.round(baseMist * ecoScale));
       for (let k = 0; k < mistN; k++) {
         const spread = randRange(-0.65, 0.65);
-        const sx = ev.x + tx * spread + ev.nx * randRange(0.0, 0.35);
+        const sx = evLocalX + tx * spread + ev.nx * randRange(0.0, 0.35);
         const sy = ev.y + randRange(0.08, 0.35);
-        const sz = ev.z + tz * spread + ev.nz * randRange(0.0, 0.35);
+        const sz = evLocalZ + tz * spread + ev.nz * randRange(0.0, 0.35);
         const vx = ev.nx * randRange(0.55, 1.65) * inten + tx * randRange(-0.9, 0.9);
         const vz = ev.nz * randRange(0.55, 1.65) * inten + tz * randRange(-0.9, 0.9);
         const vy = randRange(0.65, 1.45) * inten;
@@ -3151,12 +3200,12 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
   };
 
   const markDynamic = () => {
-    rafts.forEach((r) => markDynamicSubtree(r.m));
+    rafts.forEach((r) => markLocalBatchRoot(r.m));
     sprays.forEach((s) => markDynamicSubtree(s.sp));
     foamPulses.forEach((f) => markDynamicSubtree(f.mesh));
-    floatingLilies.forEach((fl) => markDynamicSubtree(fl.grp));
-    swayingSampaguitas.forEach((sl) => markDynamicSubtree(sl.pivot));
-    floatingSampaguitas.forEach((fl) => markDynamicSubtree(fl.grp));
+    floatingLilies.forEach((fl) => markLocalBatchRoot(fl.grp));
+    swayingSampaguitas.forEach((sl) => markLocalBatchRoot(sl.pivot));
+    floatingSampaguitas.forEach((fl) => markLocalBatchRoot(fl.grp));
     crystalMeshes.forEach((cm) => markDynamicSubtree(cm));
     markDynamicSubtree(ffMesh);
     markDynamicSubtree(dropPoints);
@@ -3170,5 +3219,5 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
   }
   update(0, 0.016);
 
-  return { curve: rCurve, rafts, sprays, update, setEco, markDynamic };
+  return { curve: getDiwataRiverCurve(), rafts, sprays, update, setEco, markDynamic };
 }

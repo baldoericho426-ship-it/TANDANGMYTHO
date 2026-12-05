@@ -527,10 +527,10 @@ function getMascotTextures(maxAniso: number): MascotTextures {
     true
   );
 
-  // 10. Charming "MEET SARI! · OFFICIAL PARK MASCOT" heritage timber & gold plaque
+  // 10. Charming "MEET SARI! · OFFICIAL PARK MASCOT" heritage timber & gold plaque (crisp 1024x512)
   const signBoard = makeTex(
+    1024,
     512,
-    256,
     true,
     (ctx, w, h) => {
       const bg = ctx.createLinearGradient(0, 0, 0, h);
@@ -541,25 +541,26 @@ function getMascotTextures(maxAniso: number): MascotTextures {
       ctx.fillRect(0, 0, w, h);
 
       ctx.strokeStyle = '#f0c85c';
-      ctx.lineWidth = 10;
-      ctx.strokeRect(12, 12, w - 24, h - 24);
+      ctx.lineWidth = 18;
+      ctx.strokeRect(20, 20, w - 40, h - 40);
       ctx.strokeStyle = '#20b6b8';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(24, 24, w - 48, h - 48);
+      ctx.lineWidth = 5;
+      ctx.strokeRect(42, 42, w - 84, h - 84);
 
-      ctx.fillStyle = '#f6d67a';
-      ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('★  MEET OUR PARK MASCOT  ★', w * 0.5, 68);
+
+      ctx.fillStyle = '#f6d67a';
+      ctx.font = '700 48px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('★  MEET OUR PARK MASCOT  ★', w * 0.5, 134, w - 120);
 
       ctx.fillStyle = '#fff9ea';
-      ctx.font = '800 58px "Cinzel", Georgia, serif';
-      ctx.fillText('SARI', w * 0.5, 134);
+      ctx.font = '800 116px "Cinzel", Georgia, serif';
+      ctx.fillText('SARI', w * 0.5, 266, w - 120);
 
       ctx.fillStyle = '#7ce8e4';
-      ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('Little Sarimanok of San Pedro', w * 0.5, 194);
+      ctx.font = '600 46px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('Little Sarimanok of San Pedro', w * 0.5, 386, w - 120);
     },
     maxAniso,
     true
@@ -823,84 +824,67 @@ export function buildSarimanokMascot(opts: {
   // -------------------------------------------------------------------------
   // 1. REALISTIC PLUSH VELOUR, SATIN PLUME & COSTUME PBR MATERIALS
   // -------------------------------------------------------------------------
-  const headVelourMat = new THREE.MeshPhysicalMaterial({
+  const headVelourMat = new THREE.MeshStandardMaterial({
     map: tex.headFaceMap,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.009,
     color: 0xffffff,
     emissive: 0x261016,
-    emissiveIntensity: 0.14,
+    emissiveIntensity: 0.16,
     roughness: 0.84,
     metalness: 0.0,
-    sheen: 0.82,
-    sheenRoughness: 0.65,
-    sheenColor: new THREE.Color(0xffd6de),
   });
 
-  const crimsonPlushMat = new THREE.MeshPhysicalMaterial({
+  const crimsonPlushMat = new THREE.MeshStandardMaterial({
     map: tex.plushCrimsonMap,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.011,
     color: 0xff3b64,
     emissive: 0x3b0816,
-    emissiveIntensity: 0.14,
+    emissiveIntensity: 0.16,
     roughness: 0.85,
     metalness: 0.0,
-    sheen: 0.85,
-    sheenRoughness: 0.62,
-    sheenColor: new THREE.Color(0xff9bb0),
   });
 
-  const creamPlushMat = new THREE.MeshPhysicalMaterial({
+  const creamPlushMat = new THREE.MeshStandardMaterial({
     map: tex.bellyCreamMap,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.01,
     color: 0xfffaf0,
     emissive: 0x302112,
-    emissiveIntensity: 0.1,
+    emissiveIntensity: 0.12,
     roughness: 0.88,
     metalness: 0.0,
-    sheen: 0.88,
-    sheenRoughness: 0.68,
-    sheenColor: new THREE.Color(0xfff4df),
   });
 
-  const vestBrocadeMat = new THREE.MeshPhysicalMaterial({
+  const vestBrocadeMat = new THREE.MeshStandardMaterial({
     map: tex.vestOkirMap,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.008,
     color: 0xffffff,
     emissive: 0x052c30,
-    emissiveIntensity: 0.16,
-    roughness: 0.66,
-    metalness: 0.1,
-    sheen: 0.65,
-    sheenRoughness: 0.55,
-    sheenColor: new THREE.Color(0x88f0ec),
+    emissiveIntensity: 0.18,
+    roughness: 0.64,
+    metalness: 0.12,
     side: THREE.DoubleSide,
   });
 
-  const scarfVelvetMat = new THREE.MeshPhysicalMaterial({
+  const scarfVelvetMat = new THREE.MeshStandardMaterial({
     map: tex.scarfOkirMap,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.008,
     color: 0xffffff,
     roughness: 0.74,
     metalness: 0.05,
-    sheen: 0.62,
-    sheenRoughness: 0.58,
-    sheenColor: new THREE.Color(0xffd699),
   });
 
-  const beakMat = new THREE.MeshPhysicalMaterial({
+  const beakMat = new THREE.MeshStandardMaterial({
     map: tex.beakGradientMap,
     color: 0xffffff,
     emissive: 0x6b3a06,
-    emissiveIntensity: 0.14,
-    roughness: 0.3,
-    metalness: 0.05,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.24,
+    emissiveIntensity: 0.16,
+    roughness: 0.24,
+    metalness: 0.08,
   });
 
   const mouthInnerMat = new THREE.MeshStandardMaterial({
@@ -917,15 +901,13 @@ export function buildSarimanokMascot(opts: {
     metalness: 0.0,
   });
 
-  const eyeGlossMat = new THREE.MeshPhysicalMaterial({
+  const eyeGlossMat = new THREE.MeshStandardMaterial({
     map: tex.eyeIrisMap,
     color: 0xffffff,
     emissive: 0x22160c,
-    emissiveIntensity: 0.12,
+    emissiveIntensity: 0.14,
     roughness: 0.06,
-    metalness: 0.02,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    metalness: 0.12,
   });
 
   const lashMat = new THREE.MeshStandardMaterial({
@@ -934,91 +916,70 @@ export function buildSarimanokMascot(opts: {
     metalness: 0.0,
   });
 
-  const eyelidPlushMat = new THREE.MeshPhysicalMaterial({
+  const eyelidPlushMat = new THREE.MeshStandardMaterial({
     color: 0xf9dcb8,
     roughness: 0.84,
     metalness: 0.0,
-    sheen: 0.75,
-    sheenColor: new THREE.Color(0xfff2dc),
   });
 
-  const combPlushMat = new THREE.MeshPhysicalMaterial({
+  const combPlushMat = new THREE.MeshStandardMaterial({
     color: 0xff3b54,
     emissive: 0x690d1c,
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.2,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.008,
     roughness: 0.78,
     metalness: 0.0,
-    sheen: 0.8,
-    sheenColor: new THREE.Color(0xff9eb0),
   });
 
-  const turquoisePlumeMat = new THREE.MeshPhysicalMaterial({
+  const turquoisePlumeMat = new THREE.MeshStandardMaterial({
     color: 0x16c8ca,
     emissive: 0x064f54,
-    emissiveIntensity: 0.22,
-    roughness: 0.38,
-    metalness: 0.18,
-    sheen: 0.6,
-    sheenColor: new THREE.Color(0xa6fffc),
-    clearcoat: 0.32,
+    emissiveIntensity: 0.24,
+    roughness: 0.34,
+    metalness: 0.22,
   });
 
-  const sunGoldPlumeMat = new THREE.MeshPhysicalMaterial({
+  const sunGoldPlumeMat = new THREE.MeshStandardMaterial({
     color: 0xffcf40,
     emissive: 0x854e08,
-    emissiveIntensity: 0.22,
-    roughness: 0.32,
-    metalness: 0.36,
-    sheen: 0.55,
-    sheenColor: new THREE.Color(0xfff2b2),
-    clearcoat: 0.36,
+    emissiveIntensity: 0.24,
+    roughness: 0.28,
+    metalness: 0.38,
   });
 
-  const magentaPlumeMat = new THREE.MeshPhysicalMaterial({
+  const magentaPlumeMat = new THREE.MeshStandardMaterial({
     color: 0xf43b7d,
     emissive: 0x620c2c,
-    emissiveIntensity: 0.22,
-    roughness: 0.4,
-    metalness: 0.16,
-    sheen: 0.6,
-    sheenColor: new THREE.Color(0xffb5cf),
-    clearcoat: 0.3,
+    emissiveIntensity: 0.24,
+    roughness: 0.36,
+    metalness: 0.2,
   });
 
-  const royalVioletPlumeMat = new THREE.MeshPhysicalMaterial({
+  const royalVioletPlumeMat = new THREE.MeshStandardMaterial({
     color: 0x9b44ec,
     emissive: 0x3b1069,
-    emissiveIntensity: 0.22,
-    roughness: 0.4,
-    metalness: 0.18,
-    sheen: 0.6,
-    sheenColor: new THREE.Color(0xdeb8ff),
-    clearcoat: 0.3,
+    emissiveIntensity: 0.24,
+    roughness: 0.36,
+    metalness: 0.22,
   });
 
-  const emeraldPlumeMat = new THREE.MeshPhysicalMaterial({
+  const emeraldPlumeMat = new THREE.MeshStandardMaterial({
     color: 0x22c882,
     emissive: 0x084f32,
-    emissiveIntensity: 0.2,
-    roughness: 0.4,
-    metalness: 0.16,
-    sheen: 0.58,
-    sheenColor: new THREE.Color(0xb0ffd8),
-    clearcoat: 0.28,
+    emissiveIntensity: 0.22,
+    roughness: 0.36,
+    metalness: 0.2,
   });
 
-  const footPlushMat = new THREE.MeshPhysicalMaterial({
+  const footPlushMat = new THREE.MeshStandardMaterial({
     color: 0xf89f28,
     emissive: 0x562c06,
-    emissiveIntensity: 0.12,
+    emissiveIntensity: 0.14,
     bumpMap: tex.plushFleeceBump,
     bumpScale: 0.008,
     roughness: 0.64,
-    metalness: 0.02,
-    sheen: 0.55,
-    sheenColor: new THREE.Color(0xffe0a3),
+    metalness: 0.04,
   });
 
   const shoeSoleMat = new THREE.MeshStandardMaterial({
@@ -1103,30 +1064,34 @@ export function buildSarimanokMascot(opts: {
   signBase.castShadow = true;
   signGroup.add(signBase);
 
-  const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 1.38, 10), timberMat);
-  signPost.position.y = 0.78;
+  const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.82, 10), timberMat);
+  signPost.position.y = 0.54;
   signPost.castShadow = true;
   signGroup.add(signPost);
 
-  const signFrame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.48, 0.065), timberMat);
+  const signTopNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.1, 10), timberMat);
+  signTopNeck.position.y = 1.45;
+  signGroup.add(signTopNeck);
+
+  const signFrame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.48, 0.09), timberMat);
   signFrame.position.set(0, 1.18, 0);
   signFrame.castShadow = true;
   signGroup.add(signFrame);
 
-  const signTrim = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.52, 0.042), brassRimMat);
+  const signTrim = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.52, 0.06), brassRimMat);
   signTrim.position.set(0, 1.18, 0);
   signGroup.add(signTrim);
 
   const signFaceMat = new THREE.MeshStandardMaterial({
     map: tex.signBoard,
     emissiveMap: tex.signBoard,
-    emissive: 0xffe4aa,
-    emissiveIntensity: 0.28,
-    roughness: 0.36,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.48,
+    roughness: 0.42,
   });
   for (const sz of [1, -1]) {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.43), signFaceMat);
-    face.position.set(0, 1.18, sz * 0.036);
+    face.position.set(0, 1.18, sz * 0.052);
     if (sz < 0) face.rotation.y = Math.PI;
     signGroup.add(face);
   }
