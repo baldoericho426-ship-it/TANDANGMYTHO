@@ -33,6 +33,11 @@ export interface SariMascotModelAsset {
   animations: THREE.AnimationClip[];
 }
 
+export interface ParkPersonRigAsset {
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+}
+
 export interface BakunawaCoasterAssets {
   track: THREE.Object3D | null;
   leadCar: THREE.Object3D | null;
@@ -129,8 +134,9 @@ let cachedCarouselModelsPromise: Promise<CarouselRoosterModelAssets> | null = nu
 let cachedBakunawaTunnelPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedBakunawaCoasterPromise: Promise<BakunawaCoasterAssets> | null = null;
 let cachedSariMascotPromise: Promise<SariMascotModelAsset | null> | null = null;
+let cachedParkPersonRigPromise: Promise<ParkPersonRigAsset | null> | null = null;
 
-const MODEL_ASSET_VERSION = 'v53';
+const MODEL_ASSET_VERSION = 'v55';
 
 function resolveModelUrl(filename: string): string {
   const base =
@@ -462,6 +468,44 @@ export function loadSariMascotModel(maxAniso = 4): Promise<SariMascotModelAsset 
 }
 
 export function cloneSariMascotScene(asset: SariMascotModelAsset): THREE.Object3D {
+  return SkeletonUtils.clone(asset.scene);
+}
+
+/**
+ * Loads the optimized 23-bone rigged animated park guest model (`park_person_rig.glb`)
+ * featuring 5 named material slots (Skin, Hair, Top, Bottom, Shoes) for per-guest randomization
+ * and a baked seamless `Walk` animation clip.
+ */
+export function loadParkPersonRigModel(maxAniso = 4): Promise<ParkPersonRigAsset | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!cachedParkPersonRigPromise) {
+    const loader = new GLTFLoader();
+    const url = resolveModelUrl('park_person_rig.glb');
+    cachedParkPersonRigPromise = new Promise<ParkPersonRigAsset | null>((resolve) => {
+      loader.load(
+        url,
+        (gltf) => {
+          configureLoadedTextures(gltf.scene, maxAniso);
+          resolve({
+            scene: gltf.scene,
+            animations: gltf.animations ?? [],
+          });
+        },
+        undefined,
+        (err) => {
+          console.warn(
+            '[SarimanokModelLoader] Failed to load park_person_rig.glb; falling back to procedural crowd.',
+            err
+          );
+          resolve(null);
+        }
+      );
+    });
+  }
+  return cachedParkPersonRigPromise;
+}
+
+export function cloneParkPersonRigScene(asset: ParkPersonRigAsset): THREE.Object3D {
   return SkeletonUtils.clone(asset.scene);
 }
 

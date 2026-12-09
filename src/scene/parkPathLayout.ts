@@ -25,7 +25,7 @@ export const PARK_SPOKES: readonly ParkSpokeSpec[] = [
   [0, 14, 0, 49.5, 7.0], // Main Entrance Avenue
   [0, -13.5, 0, -18.6, 5.4], // North Sunrise Hub Spoke
   [6.8, -12.6, 20.0, -33.7, 3.6], // Drop Tower Spoke (expanded NE)
-  [12.6, -6.4, 26.2, -15.9, 3.6], // Diwata Rapids Spoke (expanded NE, clear of East Wall)
+  [12.6, -6.4, 23.3, -16.2, 3.6], // Diwata Rapids Spoke (terminates cleanly at foot of Dual-Bay Wharf stairs!)
   [12.0, 5.2, 34.6, 14.0, 4.2], // Grand Carousel Spoke (expanded East)
   [9.5, 10.5, 22.4, 34.8, 3.5], // Southeast Spoke
   [-9.5, 10.5, -22.4, 34.8, 3.5], // Southwest Spoke
@@ -223,7 +223,7 @@ export function computeParkStreetLampLayout(
 
   // Ride Queue Spokes (warm honey-amber queue lighting along expanded ride boulevards)
   addSpokeLampSpans(6.8, -12.6, 20.0, -33.7, [0.16, 0.42, 0.68, 0.9], 2.45, true, 1); // Drop Tower Queue
-  addSpokeLampSpans(12.6, -6.4, 26.2, -15.9, [0.22, 0.56, 0.88], 2.45, true, 1); // Diwata Rapids Queue
+  addSpokeLampSpans(12.6, -6.4, 23.3, -16.2, [0.22, 0.56, 0.88], 2.45, true, 1); // Diwata Rapids Queue
   addSpokeLampSpans(12.0, 5.2, 34.6, 14.0, [0.22, 0.48, 0.72, 0.9], 2.75, true, 1); // Grand Carousel Queue
   addSpokeLampSpans(-13.6, -3.2, -35.3, -3.16, [0.14, 0.42, 0.68, 0.9], 2.45, true, 1); // Bakunawa West Queue
   addSpokeLampSpans(-9.8, -10.6, -31.0, -21.8, [0.16, 0.42, 0.68, 0.88], 2.4, true, 1); // Sarimanok NW Queue

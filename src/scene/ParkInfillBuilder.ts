@@ -70,8 +70,8 @@ export const PARK_MONUMENT_SPECS: readonly ParkMonumentSpec[] = [
   },
   {
     id: 'DiwataLotusLanternMonument',
-    x: 19.2,
-    z: -20.0,
+    x: 21.6,
+    z: -22.8,
     outerRadius: 2.48,
     collisionRadius: 2.42,
   },

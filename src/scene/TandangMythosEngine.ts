@@ -65,6 +65,7 @@ import {
   loadCarouselRoosterModels,
   loadFeastHallAssets,
   loadParkPathwaysModel,
+  loadParkPersonRigModel,
   loadParkVillageAssets,
   loadSarimanokFullAssets,
   loadSarimanokGliderModel,
@@ -78,6 +79,7 @@ import {
   type DiwataBlenderAssets,
   type FeastHallBlenderAssets,
   type GintongSusiBlenderAssets,
+  type ParkPersonRigAsset,
   type ParkVillageBlenderAssets,
   type SarimanokFullAssets,
   type SarimanokGliderModelAsset,
@@ -434,6 +436,7 @@ export class TandangMythosEngine {
   private bakunawaTunnelAsset: THREE.Object3D | null = null;
   private bakunawaCoasterAssets: BakunawaCoasterAssets | null = null;
   private sariMascotAsset: SariMascotModelAsset | null = null;
+  private parkPersonRigAsset: ParkPersonRigAsset | null = null;
   private sunriseSolarRing: THREE.Group | null = null;
   private spokes: [number, number, number, number, number][] = [];
   private capizShellMesh: THREE.InstancedMesh | null = null;
@@ -621,6 +624,7 @@ export class TandangMythosEngine {
       const bakunawaTunnelPromise = loadBakunawaTunnelModel(maxAniso);
       const bakunawaCoasterPromise = loadBakunawaCoasterAssets(maxAniso);
       const sariMascotPromise = loadSariMascotModel(maxAniso);
+      const parkPersonRigPromise = loadParkPersonRigModel(maxAniso);
 
       this.emitProgress(
         3,
@@ -647,6 +651,7 @@ export class TandangMythosEngine {
       [
         this.archRoosterAsset,
         this.sariMascotAsset,
+        this.parkPersonRigAsset,
         this.feastHallAssets,
         this.welcomeArchAsset,
         this.sunriseHubAsset,
@@ -655,6 +660,7 @@ export class TandangMythosEngine {
       ] = await Promise.all([
         archRoosterPromise,
         sariMascotPromise,
+        parkPersonRigPromise,
         feastHallPromise,
         welcomeArchPromise,
         sunriseHubPromise,
@@ -2891,24 +2897,17 @@ export class TandangMythosEngine {
       exitLaneSign.position.set(0.68, 3.42, -0.22);
       diwDock.add(exitLaneSign);
 
-      // Grounded stone Arrival Forecourt apron smoothly bridging the NE cobblestone spoke into the foot of the stairs!
-      const forecourtPad = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.42, 0.14, 24), plinthM);
-      forecourtPad.position.set(-0.45, 0.06, 3.35);
-      forecourtPad.receiveShadow = true;
-      diwDock.add(forecourtPad);
-
       for (const sx of [-3.85, -1.95, 1.95, 3.85]) {
         this.glow(diwDock, sx, 4.06, -0.18, 2.8, this.gGold, true);
         this.glow(diwDock, sx, 4.06, -2.28, 2.8, this.gGold, true);
       }
       this.glow(diwDock, 0, 2.95, -2.05, 5.2, this.gCyan, true);
 
-      // Dedicated Welcoming Pathway Entry Portal right at the start of the Diwata Spoke (18.6, 0, -10.6)!
+      // Dedicated Welcoming Pathway Entry Portal centered dead-perpendicular over the realigned Diwata Spoke (12.6,-6.4)->(23.3,-16.2)!
       if (this.diwataAssets.entryPortal) {
         const entryGrp = new THREE.Group();
-        entryGrp.position.set(18.6, 0, -10.6);
-        // Perpendicular to NE Diwata spoke (12.6,-6.4)->(26.2,-15.9), facing approaching Central Plaza guests!
-        const spokeYaw = Math.atan2(13.6, -9.5) + Math.PI;
+        entryGrp.position.set(17.95, 0, -11.3);
+        const spokeYaw = Math.atan2(10.7, -9.8) + Math.PI;
         entryGrp.rotation.y = spokeYaw;
         const pClone = this.diwataAssets.entryPortal.clone(true);
         pClone.traverse((o) => {
@@ -2929,7 +2928,7 @@ export class TandangMythosEngine {
         const dpCos = Math.cos(spokeYaw);
         const dpSin = Math.sin(spokeYaw);
         for (const sx of [-2.22, 2.22]) {
-          this.collisionWorld.addCylinder(18.6 + sx * dpCos, -10.6 - sx * dpSin, 0.42, 0, 4.6, true);
+          this.collisionWorld.addCylinder(17.95 + sx * dpCos, -11.3 - sx * dpSin, 0.42, 0, 4.6, true);
         }
         for (const sx of [-1.69, 1.69]) {
           this.glow(entryGrp, sx, 3.44, 0, 3.2, this.gWht, true);
@@ -5841,12 +5840,13 @@ export class TandangMythosEngine {
       windUniforms: this.windWeather.uniforms,
     });
 
-    // Articulated Stylized Park Crowd & Dap-ay Feast Hall Diners (~110 guests)
+    // Articulated Stylized Park Crowd & Dap-ay Feast Hall Diners (~110 guests + Rigged Animated Blender Walkers!)
     this.crowd = new ParkCrowdSystem(
       this.scene,
       this.gGold,
       this.gWht,
-      Boolean(this.feastHallAssets?.solihiyaChair)
+      Boolean(this.feastHallAssets?.solihiyaChair),
+      this.parkPersonRigAsset
     );
 
     // Laguna / SLEX Suburban Cityscape, 6-Lane Expressway, Elevated Overpass, Live Traffic & Tree-Lined Greenbelt
