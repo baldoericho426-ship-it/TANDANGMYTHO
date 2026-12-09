@@ -8,7 +8,7 @@ import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
  */
 export const TAMBAYAN_EXCLUSIONS: readonly [number, number, number][] = [
   [-23.5, 6.2, 6.2], // 1. Silong ng Buwan — Crescent Moon & Boho Hammock Deck (West)
-  [-38.5, -19.5, 6.4], // 2. Pakpak ng Sarimanok — Iridescent Wings & Barako Kape Terrace (NW)
+  [-35.5, 43.2, 6.4], // 2. Pakpak ng Sarimanok — Iridescent Wings & Barako Kape Terrace (SW Garden, clear of Bakunawa Dragon Head!)
   [2.5, -37.5, 7.2], // 3. Hardin ng Parol — Bougainvillea Star-Parol Tunnel & Fire-Bowl Circle (North)
   [29.8, 1.8, 6.4], // 4. Sampaguita Cabana — Reflection Pool & Peacock Throne Oasis (East)
   [-46.5, 34.5, 7.2], // 5. Dalampasigan — Lakeside Boho Beanbag & Acoustic Sunset Lounge (SW)
@@ -395,14 +395,14 @@ export function buildInstagramTambayans(ctx: TambayanBuilderContext): TambayanRu
   }
 
   // =========================================================================
-  // TAMBAYAN 2: "PAKPAK NG SARIMANOK" — Iridescent Wings & Barako Kape Terrace ([-38.5, -19.5])
+  // TAMBAYAN 2: "PAKPAK NG SARIMANOK" — Iridescent Wings & Barako Kape Terrace ([-35.5, 43.2])
   // =========================================================================
   {
-    const [tx, tz] = [-38.5, -19.5];
+    const [tx, tz] = [-35.5, 43.2];
     const gy = groundY(tx, tz);
     const g = new THREE.Group();
     g.position.set(tx, gy, tz);
-    g.rotation.y = 0.18;
+    g.rotation.y = 0.55;
     root.add(g);
 
     // Flagstone terrace pad

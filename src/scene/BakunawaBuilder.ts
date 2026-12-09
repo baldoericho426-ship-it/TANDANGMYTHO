@@ -1145,7 +1145,7 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
   stationForgeLight.position.set(platX - 0.35, platY + 2.45, platZ);
   platGroup.add(stationForgeLight);
 
-  // Sloped Heritage Timber Stairway descending East from Loading Platform toward Bakunawa Station Pavilion
+  // Twin-Lane Divided Heritage Timber Boarding & Offloading Stairway (South Lane = ENTRY, North Lane = EXIT)
   const stairSteps = 10;
   const stairTopX = platX + 1.3;
   const stairBotX = platX + 5.6;
@@ -1155,45 +1155,173 @@ export function buildBakunawaEnhancements(ctx: BakunawaBuildContext): BakunawaEn
     const sf = s / (stairSteps - 1);
     const sx = THREE.MathUtils.lerp(stairTopX, stairBotX, sf);
     const sy = THREE.MathUtils.lerp(stairTopY, stairBotY, sf);
-    const step = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 1.85), timberMat);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 2.65), timberMat);
     step.position.set(sx, sy, platZ);
+    step.receiveShadow = true;
     platGroup.add(step);
   }
-  for (const sz of [-0.95, 0.95]) {
-    // Structural sloped steel stringer beam supporting all stair treads solidly to ground
-    const strTop = new THREE.Vector3(stairTopX - 0.1, stairTopY - 0.12, platZ + sz * 0.92);
-    const strBot = new THREE.Vector3(stairBotX + 0.15, stairBotY - 0.22, platZ + sz * 0.92);
+  // Outer stringers & handrails (sz = ±1.30) + center lane-divider rail (sz = 0.0) separating Boarding vs Offloading!
+  for (const sz of [-1.3, 0.0, 1.3]) {
+    const isCenterDivider = Math.abs(sz) < 0.01;
+    const strTop = new THREE.Vector3(stairTopX - 0.1, stairTopY - 0.12, platZ + sz * 0.94);
+    const strBot = new THREE.Vector3(stairBotX + 0.15, stairBotY - 0.22, platZ + sz * 0.94);
     const strDir = new THREE.Vector3().subVectors(strBot, strTop);
-    const stringer = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, strDir.length(), 0.22),
-      darkIronM
-    );
-    stringer.position.lerpVectors(strTop, strBot, 0.5);
-    stringer.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), strDir.clone().normalize());
-    platGroup.add(stringer);
+    if (!isCenterDivider) {
+      const stringer = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, strDir.length(), 0.22),
+        darkIronM
+      );
+      stringer.position.lerpVectors(strTop, strBot, 0.5);
+      stringer.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), strDir.clone().normalize());
+      platGroup.add(stringer);
+    }
 
-    const sTop = new THREE.Vector3(platX + 1.2, platY + 0.9, platZ + sz);
+    const sTop = new THREE.Vector3(platX + 1.2, platY + 0.92, platZ + sz);
     const sBot = new THREE.Vector3(platX + 5.7, groundY(platX + 5.7, platZ) + 1.0, platZ + sz);
     const sDir = new THREE.Vector3().subVectors(sBot, sTop);
     const handrail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.045, sDir.length(), 6),
+      new THREE.CylinderGeometry(isCenterDivider ? 0.036 : 0.045, isCenterDivider ? 0.036 : 0.045, sDir.length(), 6),
       brushedGoldM
     );
     handrail.position.lerpVectors(sTop, sBot, 0.5);
     handrail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sDir.normalize());
     platGroup.add(handrail);
 
-    // 4 Vertical stanchion posts anchoring each handrail down onto the sloped stringer
     for (let k = 0; k < 4; k++) {
       const f = k / 3;
       const topPt = new THREE.Vector3().lerpVectors(sTop, sBot, f);
       const botPt = new THREE.Vector3().lerpVectors(strTop, strBot, f);
       const postH = Math.max(0.5, topPt.y - botPt.y);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, postH, 6), darkIronM);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, postH, 6), darkIronM);
       post.position.set(topPt.x, botPt.y + postH * 0.5, platZ + sz);
       platGroup.add(post);
     }
   }
+
+  // Continuous Stone-and-Timber Boarding & Offloading Walkways linking Bakunawa Station Pavilion (-37.9, -3.15)
+  // straight to the Twin-Lane Trackside Stairway foot (-48.85, -5.0) — zero dead-ends or floating gaps!
+  const addWalkwaySpan = (
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    width: number,
+    railSides: readonly (-1 | 1)[],
+    isExitLane: boolean
+  ) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.2) return;
+    const yaw = Math.atan2(dx, dz);
+    const mx = (x1 + x2) * 0.5;
+    const mz = (z1 + z2) * 0.5;
+    const gy = Math.max(groundY(x1, z1), groundY(mx, mz), groundY(x2, z2));
+
+    const span = new THREE.Group();
+    span.position.set(mx, gy, mz);
+    span.rotation.y = yaw;
+
+    // Grounded stone plinth + weathered Narra timber boardwalk runner
+    const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(width + 0.34, 0.24, len + 0.35), footingMat);
+    baseSlab.position.y = 0.08;
+    baseSlab.receiveShadow = true;
+    span.add(baseSlab);
+
+    const deckPlank = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len + 0.2), timberMat);
+    deckPlank.position.y = 0.22;
+    deckPlank.receiveShadow = true;
+    span.add(deckPlank);
+
+    // Subtle brass center-trim or accent edge runners
+    for (const side of railSides) {
+      const rx = side * (width * 0.5 + 0.08);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, len + 0.25), darkIronM);
+      curb.position.set(rx, 0.24, 0);
+      span.add(curb);
+
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, len + 0.18), brushedGoldM);
+      topRail.position.set(rx, 1.04, 0);
+      span.add(topRail);
+
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, len + 0.14), darkIronM);
+      midRail.position.set(rx, 0.64, 0);
+      span.add(midRail);
+
+      const postCount = Math.max(2, Math.round(len / 1.85) + 1);
+      for (let p = 0; p < postCount; p++) {
+        const pz = THREE.MathUtils.lerp(-len * 0.5, len * 0.5, p / (postCount - 1));
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.88, 6), darkIronM);
+        post.position.set(rx, 0.62, pz);
+        span.add(post);
+        if (p === 0 || p === postCount - 1 || p % 2 === 0) {
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), isExitLane ? copperFinM : brushedGoldM);
+          cap.position.set(rx, 1.09, pz);
+          span.add(cap);
+        }
+      }
+    }
+    platGroup.add(span);
+  };
+
+  // Landing apron right at the foot of the twin-lane stairs (-48.2, -5.0)
+  const stairFootGy = groundY(stairBotX + 0.6, platZ);
+  const footApron = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.26, 3.2), footingMat);
+  footApron.position.set(stairBotX + 0.65, stairFootGy + 0.09, platZ);
+  footApron.receiveShadow = true;
+  platGroup.add(footApron);
+  const footTimber = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.08, 2.9), timberMat);
+  footTimber.position.set(stairBotX + 0.65, stairFootGy + 0.23, platZ);
+  footTimber.receiveShadow = true;
+  platGroup.add(footTimber);
+
+  // 1. ONBOARDING CORRIDOR (South Lane): connects walk-through Bakunawa Pavilion west doorway (-40.6, -3.5) -> Stair Entry (-48.4, -4.35)
+  addWalkwaySpan(-40.5, -3.45, stairBotX + 0.55, platZ + 0.66, 1.55, [-1, 1], false);
+
+  // 2. SEPARATED OFFLOADING EXIT PROMENADE (North Lane): descends Exit Stair (-48.4, -5.66) -> runs cleanly North of bakSt (-48.4, -7.25 -> -33.6, -7.25) -> returns to West Spoke (-33.6, -4.7)
+  addWalkwaySpan(stairBotX + 0.55, platZ - 0.66, -46.8, -7.25, 1.45, [-1, 1], true);
+  addWalkwaySpan(-46.8, -7.25, -33.6, -7.25, 1.55, [-1, 1], true);
+  addWalkwaySpan(-33.6, -7.25, -33.6, -4.85, 1.55, [-1, 1], true);
+
+  // Overhead Brass-Framed "EXIT" Portal Arch greeting disembarking riders where the Offloading Promenade rejoins the West Spoke
+  const exitArch = new THREE.Group();
+  const exitArchGy = groundY(-33.6, -5.15);
+  exitArch.position.set(-33.6, exitArchGy, -5.15);
+  for (const ex of [-0.95, 0.95]) {
+    const ePost = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 2.65, 8), darkIronM);
+    ePost.position.set(ex, 1.32, 0);
+    exitArch.add(ePost);
+    const eFinial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), brushedGoldM);
+    eFinial.position.set(ex, 2.72, 0);
+    exitArch.add(eFinial);
+  }
+  const eHeader = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.34, 0.14), crimsonLacquerM);
+  eHeader.position.set(0, 2.52, 0);
+  exitArch.add(eHeader);
+  const eHeaderTrim = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.08, 0.18), brushedGoldM);
+  eHeaderTrim.position.set(0, 2.7, 0);
+  exitArch.add(eHeaderTrim);
+  const exitSignTex = mkTex(256, 64, (c) => {
+    c.fillStyle = '#450914';
+    c.fillRect(0, 0, 256, 64);
+    c.strokeStyle = '#f4c34f';
+    c.lineWidth = 4;
+    c.strokeRect(4, 4, 248, 56);
+    c.fillStyle = '#ffd978';
+    c.font = 'bold 26px Georgia, serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('BAKUNAWA EXIT', 128, 34);
+  });
+  const exitSignMat = new THREE.MeshStandardMaterial({ map: exitSignTex, roughness: 0.42 });
+  for (const sz of [-0.08, 0.08]) {
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.92, 0.3), exitSignMat);
+    plate.position.set(0, 2.52, sz);
+    if (sz < 0) plate.rotation.y = Math.PI;
+    exitArch.add(plate);
+  }
+  platGroup.add(exitArch);
+
   addGlow(platGroup, platX, platY + 2.75, platZ, 6.2, gFire, true);
   parent.add(platGroup);
 

@@ -2667,38 +2667,23 @@ export class TandangMythosEngine {
     bakRoof.castShadow = true;
     bakSt.add(bakRoof);
     addRoofFinial(bakSt, 0, 6.38, 0.08, 0.92);
-    // Interior loading steps rising gently toward coaster track with sloped stringers & grounded stanchions
-    for (let st = 0; st < 6; st++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.34, 0.62), deckM);
-      step.position.set(0, 0.34 + st * 0.34, 0.8 - st * 0.6);
-      bakSt.add(step);
-    }
-    const bakDeck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.28, 1.8), deckM);
-    bakDeck.position.set(0, 2.38, -2.9);
-    bakSt.add(bakDeck);
-    for (const sx of [-1.85, 1.85]) {
-      for (const sz of [-2.2, -3.55]) {
-        const dCol = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 2.28, 6), stM);
-        dCol.position.set(sx, 1.14, sz);
-        bakSt.add(dCol);
-      }
-    }
-    const bakSlope = Math.atan2(1.7, 3.0);
-    for (const sx of [-1.52, 1.52]) {
-      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 3.65), timberM);
-      stringer.position.set(sx, 1.12, -0.7);
-      stringer.rotation.x = bakSlope;
-      bakSt.add(stringer);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 3.7), gdM);
-      rail.position.set(sx, 2.08, -0.7);
-      rail.rotation.x = bakSlope;
-      bakSt.add(rail);
-      for (const stIdx of [0, 2, 4, 5]) {
-        const sy = 0.51 + stIdx * 0.34;
-        const sz = 0.8 - stIdx * 0.6;
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.84, 0.08), timberM);
-        post.position.set(sx, sy + 0.4, sz);
-        bakSt.add(post);
+    // Open walk-through Heritage Entry Pavilion threshold leading cleanly west onto the Boarding Corridor
+    addArchBrackets(bakSt, 2.3, 3.52, -2.2);
+    const bakWestBeam = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.52, 0.44), marM);
+    bakWestBeam.position.set(0, 3.85, -2.2);
+    bakSt.add(bakWestBeam);
+    const bakWalkDeck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 5.2), deckM);
+    bakWalkDeck.position.set(0, 0.28, -0.05);
+    bakWalkDeck.receiveShadow = true;
+    bakSt.add(bakWalkDeck);
+    for (const sx of [-1.62, 1.62]) {
+      const guideRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 4.5), gdM);
+      guideRail.position.set(sx, 1.04, -0.05);
+      bakSt.add(guideRail);
+      for (const gz of [-2.0, -0.7, 0.6, 1.9]) {
+        const gPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.78, 0.08), timberM);
+        gPost.position.set(sx, 0.66, gz);
+        bakSt.add(gPost);
       }
     }
     addStationTrussAndStanchions(bakSt, 2.3, 3.68, 2.35, true);
@@ -5226,7 +5211,7 @@ export class TandangMythosEngine {
       beacons: towerBuilt.beacons,
       sheaveY: towerBuilt.sheaveY,
       catchCarOffset: towerBuilt.catchCarOffset,
-      h: 4.4,
+      h: 2.05,
       v: 0,
       lbl: 'ASCENDING',
     };
@@ -5586,6 +5571,7 @@ export class TandangMythosEngine {
       if (
         Math.hypot(x, z) < 20 ||
         (Math.abs(x) < 12.2 && z > 13 && z < 69) ||
+        (Math.abs(x) > 10 && Math.abs(x) < 66 && z > 52 && z < 86) || // Keep Parking Lots A & B and drives 100% clear of blocking trees
         (Math.abs(x) < 11.5 && z < -11 && z > -32) ||
         Math.hypot(x + 36, z - 18) < 15.5 ||
         Math.hypot(x + 28, z - 33) < 8.5 ||
@@ -5594,6 +5580,7 @@ export class TandangMythosEngine {
         Math.hypot(x - 23.2, z - 35.6) < 7.2 ||
         Math.hypot(x + 22, z - 42) < 6.0 ||
         (x > -62 && x < -26 && z > -24 && z < 13) || // Expanded Bakunawa footprint
+        Math.hypot(x + 39.5, z + 14.5) < 12.5 || // Unobstructed dramatic sightline apron in front of Bakunawa Dragon Head!
         Math.hypot(x + 37.9, z + 3.15) < 7.5 || // Bakunawa station
         Math.hypot(x + 29.1, z + 27.35) < 8.5 || // Expanded Sarimanok station
         (x > -55 && x < -11 && z > -47 && z < -25) || // Expanded Sarimanok flight corridor

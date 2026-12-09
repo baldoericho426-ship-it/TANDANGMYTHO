@@ -224,6 +224,7 @@ export class RidePhysicsSystem {
   // --- Bakunawa Coaster State ---
   private bTrackLen = 180;
   private bCarSpacingU = 0.015;
+  private bStationStopU = 0.012; // Computed precisely from track frames so all 5 cars center on platform gates
   private bU = 0.195; // Start cresting broad panoramic first drop for immediate visual drama
   private bSpeed = 12.2; // m/s
   private bVertG = 1.0;
@@ -258,7 +259,7 @@ export class RidePhysicsSystem {
   private walkSarimanokIdx = 0;
 
   // --- Drop Tower State ---
-  private readonly tYL = 4.4;
+  private readonly tYL = 2.05; // Lowered to align seats cleanly 5cm above the 1.15m circular boarding terrace!
   private readonly tYBrake = 12.6;
   private readonly tYH = 32.8;
   private tHeight = 14.5;
@@ -385,6 +386,23 @@ export class RidePhysicsSystem {
     this.bTrackLen = Math.max(60, bLen);
     // Rigid 2.28m coupler spacing guarantees coaster cars NEVER interpenetrate
     this.bCarSpacingU = 2.28 / this.bTrackLen;
+    // Locate exact track spline u opposite the loading platform center (-57.1, 4.4, -5.0)
+    // so Car #2 (middle of 5-car train) parks dead-center on the 5 animated station air-gates!
+    let bestStationI = 0;
+    let bestStationDistSq = Infinity;
+    for (let i = 0; i < refs.bakunawa.f.n; i++) {
+      const pt = pts[i];
+      if (pt.x < -55.0 && pt.y < 5.6 && pt.z > -10.5 && pt.z < 0.5) {
+        const dSq = (pt.z + 5.0) * (pt.z + 5.0) + (pt.x + 57.1) * (pt.x + 57.1);
+        if (dSq < bestStationDistSq) {
+          bestStationDistSq = dSq;
+          bestStationI = i;
+        }
+      }
+    }
+    const stationCenterU = bestStationI / refs.bakunawa.f.n;
+    // Lead car parks 1.75 car-lengths ahead of platform center so all 5 cars align squarely along the flat platform
+    this.bStationStopU = wrap01(stationCenterU + 1.75 * this.bCarSpacingU);
     for (let c = 0; c < refs.bakunawa.cars.length; c++) {
       this.bCarColliderIds.push(refs.collisionWorld.allocDynamicSphere(1.12));
     }
@@ -915,24 +933,32 @@ export class RidePhysicsSystem {
       this.bStationDone = false;
     }
 
-    const inStationZone = this.bU >= 0.972 && this.bU <= 0.996;
-    const inBrakeZone = this.bU >= 0.934 && this.bU < 0.972;
-    const inLiftZone = this.bU < 0.184 || this.bU > 0.996;
+    const distToStopU = forwardArcDelta(this.bU, this.bStationStopU);
+    const distToStopM = distToStopU * this.bTrackLen;
+    const inStationApproach = !this.bStationDone && (distToStopU < 0.052 || distToStopU > 0.996);
+    const inBrakeZone = this.bU >= 0.92 && this.bU < 0.975 && !inStationApproach;
+    const inLiftZone = this.bU < 0.184 && !inStationApproach;
 
     let accel = 0;
 
-    if (inStationZone && !this.bStationDone) {
+    if (inStationApproach) {
       if (this.bStationTimer <= 0) {
-        // Smooth station stop
-        const decel = Math.min(this.bSpeed / Math.max(dt, 0.008), 8.5);
-        this.bSpeed = Math.max(0, this.bSpeed - decel * dt);
-        accel = -decel;
-        this.bPhase = 'BOARDING';
-        if (this.bSpeed <= 0.08) {
+        // Precision drive-tire station braking: brings all 5 cars to a dead-centered stop at bStationStopU!
+        const stopReached = distToStopM <= 0.18 || distToStopU > 0.996;
+        if (stopReached) {
+          this.bU = this.bStationStopU;
           this.bSpeed = 0;
-          this.bStationTimer = 4.6; // Realistic station loading stop so guests visibly hop in!
+          this.bPhase = 'BOARDING';
+          this.bStationTimer = 5.2; // Realistic offloading + onboarding stop while air-gates & harnesses open!
+        } else {
+          const desiredV = Math.min(4.6, Math.max(0.55, Math.sqrt(2.0 * 2.2 * distToStopM)));
+          const prevV = this.bSpeed;
+          this.bSpeed = THREE.MathUtils.lerp(this.bSpeed, desiredV, Math.min(1, dt * 6.5));
+          accel = (this.bSpeed - prevV) / Math.max(dt, 1e-4);
+          this.bPhase = distToStopM < 2.2 ? 'BOARDING' : 'MAG BRAKES';
         }
       } else {
+        this.bU = this.bStationStopU;
         this.bSpeed = 0;
         this.bPhase = 'BOARDING';
         if (this.boardingHoldRide === 'bakunawa') {
@@ -942,7 +968,7 @@ export class RidePhysicsSystem {
         }
         if (this.bStationTimer <= 0) {
           this.bStationDone = true;
-          this.bSpeed = 2.4; // Drive-tire dispatch onto lift chain
+          this.bSpeed = 2.6; // Drive-tire dispatch smoothly onto lift chain
         }
       }
     } else if (inLiftZone) {

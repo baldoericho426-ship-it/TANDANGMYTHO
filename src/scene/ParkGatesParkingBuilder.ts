@@ -7,12 +7,7 @@ import {
 } from './RealisticVehicleBuilder';
 import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
 import { ParkCollisionWorld } from './CollisionSystem';
-import { applyTreeWindShader, WindUniforms } from './WindWeatherSystem';
-import {
-  createAcaciaTreeGeometries,
-  getTreeBarkTextures,
-  getTreeFoliageTextures,
-} from './RealisticTreeBuilder';
+import type { WindUniforms } from './WindWeatherSystem';
 import { getRealisticMaterialLibrary } from './RealisticMaterials';
 import { getDetailedHumanGeometries, getHumanContactShadowMaterial } from './RealisticHumanBuilder';
 import { dampValue, evaluateStaffDutyPulse } from './HumanAnimationKinematics';
@@ -907,6 +902,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     windUniforms,
     maxAniso,
   } = opts;
+  void windUniforms;
 
   const root = new THREE.Group();
   root.name = 'ParkPathwaysSecurityAndParking';
@@ -2648,103 +2644,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   buildParkingShelter(21.5, 58.6, 11.5, 3.8, 'MOTORCYCLE PARKING');
   buildParkingShelter(53.0, 56.6, 13.5, 3.2, 'TOUR BUS & SHUTTLE BAY');
 
-  // 3C. Landscaped Concrete Shade-Tree Islands Inside Both Parking Lots (clear of aisles, walkways & tour buses)
-  const islandTrees: { x: number; z: number; s: number }[] = [
-    { x: -53.5, z: 65.2, s: 1.04 },
-    { x: -35.2, z: 65.2, s: 1.1 },
-    { x: -17.0, z: 62.2, s: 1.0 },
-    { x: 16.6, z: 62.2, s: 1.02 },
-    { x: 34.4, z: 65.2, s: 1.1 },
-    { x: 42.8, z: 65.2, s: 1.05 },
-  ];
-  const islandSoilMat = new THREE.MeshStandardMaterial({ color: 0x1e4028, roughness: 0.92 });
-  for (const it of islandTrees) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.34, 2.4), concreteMat);
-    curb.position.set(it.x, 0.17, it.z);
-    root.add(curb);
-    const soil = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.38, 1.9), islandSoilMat);
-    soil.position.set(it.x, 0.18, it.z);
-    root.add(soil);
-    collisionWorld.addBox(it.x, 1.6, it.z, 3.4, 3.2, 2.4, true);
-  }
-
-  const lotBarkTex = getTreeBarkTextures(maxAniso);
-  const lotFoliageTex = getTreeFoliageTextures(maxAniso);
-  const lotAcacia = createAcaciaTreeGeometries();
-
-  const lotTrunkMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: lotBarkTex.broadleafMap,
-    bumpMap: lotBarkTex.broadleafBump,
-    bumpScale: 0.14,
-    roughness: 0.92,
-  });
-  applyTreeWindShader(lotTrunkMat, windUniforms, {
-    baseY: 0,
-    heightSpan: 5.8,
-    swayAmp: 0.28,
-    flutterAmp: 0.012,
-    tag: 'parking-tree-trunk',
-  });
-  const lotCanopyMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: lotFoliageTex.leafVolumeMap,
-    bumpMap: lotFoliageTex.leafVolumeBump,
-    bumpScale: 0.16,
-    vertexColors: true,
-    roughness: 0.78,
-  });
-  applyTreeWindShader(lotCanopyMat, windUniforms, {
-    baseY: 0,
-    heightSpan: 5.8,
-    swayAmp: 0.32,
-    flutterAmp: 0.085,
-    tag: 'parking-tree-canopy',
-  });
-  const lotSprigMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: lotFoliageTex.leafSprigMap,
-    alphaTest: 0.36,
-    side: THREE.DoubleSide,
-    vertexColors: true,
-    roughness: 0.76,
-  });
-  applyTreeWindShader(lotSprigMat, windUniforms, {
-    baseY: 0,
-    heightSpan: 5.8,
-    swayAmp: 0.35,
-    flutterAmp: 0.125,
-    tag: 'parking-tree-sprig',
-  });
-
-  const lotTrunkInst = new THREE.InstancedMesh(lotAcacia.trunkGeo, lotTrunkMat, islandTrees.length);
-  const lotCanInst = new THREE.InstancedMesh(lotAcacia.canopyGeo, lotCanopyMat, islandTrees.length);
-  const lotSprigInst = new THREE.InstancedMesh(lotAcacia.sprigGeo, lotSprigMat, islandTrees.length);
-  const lotTreeCol = new THREE.Color();
-  islandTrees.forEach((it, i) => {
-    const s = it.s * 0.86;
-    dummy.position.set(it.x, 0.32, it.z);
-    dummy.rotation.set(0, i * 1.15, 0);
-    dummy.scale.set(s, s * 0.96, s);
-    dummy.updateMatrix();
-    lotTrunkInst.setMatrixAt(i, dummy.matrix);
-    lotCanInst.setMatrixAt(i, dummy.matrix);
-    lotSprigInst.setMatrixAt(i, dummy.matrix);
-
-    const v = 0.84 + (i % 3) * 0.08;
-    lotTreeCol.setRGB(0.18 * v, 0.48 * v, 0.23 * v);
-    lotCanInst.setColorAt(i, lotTreeCol);
-    lotSprigInst.setColorAt(i, lotTreeCol);
-  });
-  lotTrunkInst.instanceMatrix.needsUpdate = true;
-  lotTrunkInst.computeBoundingSphere();
-  lotCanInst.instanceMatrix.needsUpdate = true;
-  if (lotCanInst.instanceColor) lotCanInst.instanceColor.needsUpdate = true;
-  lotCanInst.computeBoundingSphere();
-  lotSprigInst.instanceMatrix.needsUpdate = true;
-  if (lotSprigInst.instanceColor) lotSprigInst.instanceColor.needsUpdate = true;
-  lotSprigInst.computeBoundingSphere();
-  root.add(lotTrunkInst, lotCanInst, lotSprigInst);
+  // 3C. Interior parking-lot shade-tree islands removed so Lot A & Lot B bays & drive aisles stay 100% unobstructed.
 
   // 3D. Twin-Head Parking Lot Floodlight Poles & Warm Night Pools (mirror-symmetric across Parkway & clear of shelters/trees)
   const lotLampCoords: [number, number][] = [

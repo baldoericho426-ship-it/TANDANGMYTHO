@@ -129,7 +129,7 @@ let cachedBakunawaTunnelPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedBakunawaCoasterPromise: Promise<BakunawaCoasterAssets> | null = null;
 let cachedSariMascotPromise: Promise<SariMascotModelAsset | null> | null = null;
 
-const MODEL_ASSET_VERSION = 'v51';
+const MODEL_ASSET_VERSION = 'v52';
 
 function resolveModelUrl(filename: string): string {
   const base =

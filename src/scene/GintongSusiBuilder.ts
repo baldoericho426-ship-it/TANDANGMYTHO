@@ -40,6 +40,7 @@ export interface GintongSusiBuildResult {
 export const GINTONG_SUSI_POS = new THREE.Vector3(23, 0, -38.5);
 export const GINTONG_SUSI_SHEAVE_Y = 35.15;
 export const GINTONG_SUSI_CATCH_OFFSET = 1.08;
+export const GINTONG_SUSI_BOARD_Y = 2.05;
 
 /**
  * Builds the redesigned, typhoon-feasible 38m tubular steel Gyro-Drop tower
@@ -274,7 +275,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
     // Animated Split 3-Part Gyro-Drop Assemblies (Outer 12-Seat Gondola, Inner Carriage, Catch Car)
     const innerCarriage = new THREE.Group();
     innerCarriage.name = 'GintongSusiInnerCarriage';
-    innerCarriage.position.y = 4.4;
+    innerCarriage.position.y = GINTONG_SUSI_BOARD_Y;
     const innerClone = bAssets.innerCarriage.clone(true);
     innerClone.position.set(0, 0, 0);
     innerCarriage.add(innerClone);
@@ -282,7 +283,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
 
     const gond = new THREE.Group();
     gond.name = 'GintongSusiGondola';
-    gond.position.y = 4.4;
+    gond.position.y = GINTONG_SUSI_BOARD_Y;
     const gondClone = bAssets.outerGondola.clone(true);
     gondClone.position.set(0, 0, 0);
     gond.add(gondClone);
@@ -291,7 +292,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
 
     const catchCar = new THREE.Group();
     catchCar.name = 'GintongSusiCatchCar';
-    catchCar.position.y = 4.4 + GINTONG_SUSI_CATCH_OFFSET;
+    catchCar.position.y = GINTONG_SUSI_BOARD_Y + GINTONG_SUSI_CATCH_OFFSET;
     const ccClone = bAssets.catchCar.clone(true);
     ccClone.position.set(0, 0, 0);
     catchCar.add(ccClone);
@@ -1000,7 +1001,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
   // A. Non-Rotating Inner Guide Carriage (rides the 4 cardinal steel guide rails & copper brake fins)
   const innerCarriage = new THREE.Group();
   innerCarriage.name = 'GintongSusiInnerCarriage';
-  innerCarriage.position.y = 4.4;
+  innerCarriage.position.y = GINTONG_SUSI_BOARD_Y;
 
   // Inner cylindrical gunmetal hub sleeve surrounding the tubular mast (r = 1.76..2.22m)
   const innerSleeve = new THREE.Mesh(new THREE.CylinderGeometry(2.24, 2.24, 0.92, 24, 1, true), gunmetalSteel);
@@ -1063,7 +1064,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
   // B. Rotating Outer 12-Seat Panoramic Ring (preserves exact seat radius 3.32m & POV camera local (0, 0.26, 3.78))
   const gond = new THREE.Group();
   gond.name = 'GintongSusiGondola';
-  gond.position.y = 4.4;
+  gond.position.y = GINTONG_SUSI_BOARD_Y;
 
   // Inner rotating slewing ring collar (r = 2.38m)
   const gInnerCollar = new THREE.Mesh(new THREE.TorusGeometry(2.38, 0.12, 8, 24), brushedBrass);
@@ -1135,7 +1136,7 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
      ========================================================================= */
   const catchCar = new THREE.Group();
   catchCar.name = 'GintongSusiCatchCar';
-  catchCar.position.y = 4.4 + GINTONG_SUSI_CATCH_OFFSET;
+  catchCar.position.y = GINTONG_SUSI_BOARD_Y + GINTONG_SUSI_CATCH_OFFSET;
 
   // Main structural catch-car steel yoke ring (r = 1.82..2.22m, height 0.52m)
   const ccBody = new THREE.Mesh(new THREE.TorusGeometry(2.02, 0.22, 8, 24), gunmetalSteel);
