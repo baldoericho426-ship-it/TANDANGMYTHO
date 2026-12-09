@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../public";
+@source not "../export_pipeline";
 
 @theme {
   --color-maroon: #6B1426;

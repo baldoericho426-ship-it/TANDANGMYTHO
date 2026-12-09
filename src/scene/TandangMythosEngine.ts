@@ -544,6 +544,7 @@ export class TandangMythosEngine {
   private frameId = 0;
   private timerId = 0;
   private disposed = false;
+  private suspended = false;
   private lastTouchY: number | null = null;
 
   private onWheelBound: (e: WheelEvent) => void;
@@ -6153,6 +6154,21 @@ export class TandangMythosEngine {
     }
   }
 
+  public setSuspended(suspended: boolean) {
+    if (this.suspended === suspended) return;
+    this.suspended = suspended;
+    if (suspended) {
+      if (this.frameId) {
+        cancelAnimationFrame(this.frameId);
+        this.frameId = 0;
+      }
+      this.player?.exitPointerLock();
+    } else if (!this.disposed && !this.contextLost && !this.pageHidden && this.initComplete) {
+      this.lastFrameMs = performance.now();
+      this.animate();
+    }
+  }
+
   public togglePlayerView() {
     this.player?.toggleCameraView();
   }
@@ -6700,7 +6716,7 @@ export class TandangMythosEngine {
   }
 
   private animate = () => {
-    if (this.disposed || this.contextLost || this.pageHidden) return;
+    if (this.disposed || this.contextLost || this.pageHidden || this.suspended) return;
 
     const frameNow = performance.now();
     const dt = Math.min((frameNow - this.lastFrameMs) * 0.001, 0.05);

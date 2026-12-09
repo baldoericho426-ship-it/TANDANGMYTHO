@@ -47,6 +47,9 @@ const QuickSettingsDrawer = lazy(() =>
 const TicketBoothModal = lazy(() =>
   import('./components/TicketBoothModal').then((m) => ({ default: m.TicketBoothModal }))
 );
+const HybridBakedTourOverlay = lazy(() =>
+  import('./components/HybridBakedTourOverlay').then((m) => ({ default: m.HybridBakedTourOverlay }))
+);
 
 function stopToLoreCard(index: number): LoreCardState {
   const stop = TOUR_STOPS[index] || TOUR_STOPS[0];
@@ -150,6 +153,17 @@ export default function App() {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportingGlb, setExportingGlb] = useState(false);
+  const [bakedTourOpen, setBakedTourOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search);
+    return p.get('baked') === '1' || p.get('tour') === 'baked';
+  });
+  // Defer booting the full procedural park if launched directly into ?baked=1
+  const [liveParkBooted, setLiveParkBooted] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const p = new URLSearchParams(window.location.search);
+    return !(p.get('baked') === '1' || p.get('tour') === 'baked');
+  });
   const [controlsTab, setControlsTab] = useState<ControlDrawerTab>('scene');
   const [searchOpen, setSearchOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -172,7 +186,7 @@ export default function App() {
     rideState: null,
   });
 
-  const anyModalOpen = guideOpen || feastOpen || ticketOpen || searchOpen;
+  const anyModalOpen = guideOpen || feastOpen || ticketOpen || searchOpen || bakedTourOpen;
 
   const closeAllOverlays = useCallback(() => {
     setGuideOpen(false);
@@ -535,6 +549,7 @@ export default function App() {
 
   // Mount & asynchronously build Three.js Engine (code-split chunk + auto-fallback to Lighter Startup)
   useEffect(() => {
+    if (!liveParkBooted) return;
     const viewport = viewportRef.current;
     const pinsLayer = pinsLayerRef.current;
     if (!viewport || !pinsLayer) return;
@@ -806,12 +821,17 @@ export default function App() {
         engineRef.current = null;
       }
     };
-  }, [startupProfile, bootAttempt]);
+  }, [liveParkBooted, startupProfile, bootAttempt]);
 
   // Pause WebGL scroll/pointer controls while any overlay is open
   useEffect(() => {
     engineRef.current?.setGuideOpen(anyModalOpen || controlsOpen);
   }, [anyModalOpen, controlsOpen]);
+
+  // Suspend procedural render loop completely while 60 FPS Hybrid Baked Tour is active
+  useEffect(() => {
+    engineRef.current?.setSuspended(bakedTourOpen);
+  }, [bakedTourOpen, ready]);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -1049,6 +1069,22 @@ export default function App() {
             >
               60 FPS
             </span>
+
+            {/* 60 FPS Hybrid Cycles-Baked Tour Launcher */}
+            <button
+              type="button"
+              onClick={() => {
+                closeAllOverlays();
+                setBakedTourOpen(true);
+              }}
+              aria-label="Open 60 FPS Cycles-Baked Tour"
+              title="Open 60 FPS Hybrid Tour (4K Cycles Baked Static + Draco Dynamic)"
+              className="hud-surface rounded-xl px-3 h-10 flex items-center gap-2 text-xs font-medium text-[#F2D28B] border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#4A1426]/55 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <span className="hidden sm:inline">60 FPS Tour</span>
+              <span className="sm:hidden">60 FPS</span>
+            </button>
 
             {/* Download / Export Menu (Snapshot PNG & 3D Scene GLB) */}
             <div className="relative">
@@ -1686,6 +1722,15 @@ export default function App() {
             onIssuePass={handleIssuePass}
             onEnterPark={handleEnterParkThroughGate}
             onInspectBooth={handleInspectTicketBooth}
+          />
+        )}
+
+        {bakedTourOpen && (
+          <HybridBakedTourOverlay
+            onClose={() => {
+              setBakedTourOpen(false);
+              setLiveParkBooted(true);
+            }}
           />
         )}
       </Suspense>
