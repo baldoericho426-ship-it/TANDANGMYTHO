@@ -13,6 +13,7 @@ export interface TicketBoothMaterials {
   wlM: THREE.MeshStandardMaterial;
   cobbleM: THREE.MeshStandardMaterial;
   curbM: THREE.MeshStandardMaterial;
+  hasBlenderPathways?: boolean;
   gGold: THREE.SpriteMaterial;
   gEmer: THREE.SpriteMaterial;
   addRoofFinial: (parent: THREE.Object3D, x: number, y: number, z: number, scale?: number) => void;
@@ -588,24 +589,27 @@ export function buildTicketBoothPlaza(
 
   // -------------------------------------------------------------------------
   // 1. EXPANDED COBBLESTONE TICKET FORECOURT & INLAID GOLD ENTRY AISLES
+  //    (Skipped when unified smooth-union Blender park_pathways.glb is loaded!)
   // -------------------------------------------------------------------------
-  const plazaBase = new THREE.Mesh(new THREE.BoxGeometry(19.2, 0.14, 15.6), mats.cobbleM);
-  plazaBase.position.set(0, 0.05, 56.2);
-  plazaBase.receiveShadow = true;
-  root.add(plazaBase);
+  if (!mats.hasBlenderPathways) {
+    const plazaBase = new THREE.Mesh(new THREE.BoxGeometry(19.2, 0.14, 15.6), mats.cobbleM);
+    plazaBase.position.set(0, 0.05, 56.2);
+    plazaBase.receiveShadow = true;
+    root.add(plazaBase);
 
-  // Decorative stone curbs framing the west, east, and south forecourt borders
-  for (const sx of [-1, 1]) {
-    const sideCurb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 15.8), mats.curbM);
-    sideCurb.position.set(sx * 9.7, 0.09, 56.2);
-    root.add(sideCurb);
+    // Decorative stone curbs framing the west, east, and south forecourt borders
+    for (const sx of [-1, 1]) {
+      const sideCurb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 15.8), mats.curbM);
+      sideCurb.position.set(sx * 9.7, 0.09, 56.2);
+      root.add(sideCurb);
+    }
+    const southCurbLeft = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 0.28), mats.curbM);
+    southCurbLeft.position.set(-6.9, 0.09, 64.05);
+    root.add(southCurbLeft);
+    const southCurbRight = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 0.28), mats.curbM);
+    southCurbRight.position.set(6.9, 0.09, 64.05);
+    root.add(southCurbRight);
   }
-  const southCurbLeft = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 0.28), mats.curbM);
-  southCurbLeft.position.set(-6.9, 0.09, 64.05);
-  root.add(southCurbLeft);
-  const southCurbRight = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 0.28), mats.curbM);
-  southCurbRight.position.set(6.9, 0.09, 64.05);
-  root.add(southCurbRight);
 
   // Subtle inlaid antique-gold entry aisle strips marking the 4 turnstile walkways
   const laneXs = [-2.55, -0.85, 0.85, 2.55];
@@ -618,7 +622,7 @@ export function buildTicketBoothPlaza(
   });
   laneXs.forEach((lx) => {
     const strip = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.025, 4.4), aisleStripMat);
-    strip.position.set(lx, 0.125, 53.0);
+    strip.position.set(lx, mats.hasBlenderPathways ? 0.132 : 0.125, 53.0);
     strip.receiveShadow = true;
     root.add(strip);
   });

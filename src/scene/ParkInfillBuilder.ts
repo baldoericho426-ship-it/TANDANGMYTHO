@@ -1129,14 +1129,14 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
       head.add(bench);
     }
 
-    // Single-Tier Octagonal Nipa-Thatch Roof + Hanging Capiz Chandelier
+    // Single-Tier Octagonal Royal Burgundy Clay-Tile Roof + Hanging Capiz Chandelier
     const eavesRing = new THREE.Mesh(new THREE.TorusGeometry(2.45, 0.11, 6, 8), darkTimberM);
     eavesRing.rotation.x = Math.PI / 2;
     eavesRing.rotation.z = Math.PI / 8;
     eavesRing.position.y = 2.98;
     head.add(eavesRing);
 
-    const pierRoof = new THREE.Mesh(new THREE.ConeGeometry(3.48, 1.85, 8), nipaM);
+    const pierRoof = new THREE.Mesh(new THREE.ConeGeometry(3.48, 1.85, 8), roofM);
     pierRoof.rotation.y = Math.PI / 8;
     pierRoof.position.y = 2.98 + 0.925;
     pierRoof.castShadow = true;

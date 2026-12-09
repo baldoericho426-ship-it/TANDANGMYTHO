@@ -2135,6 +2135,7 @@ export class TandangMythosEngine {
         wlM,
         cobbleM: this.cobbleMat,
         curbM: this.curbMat,
+        hasBlenderPathways: Boolean(this.parkPathwaysAsset),
         gGold: this.gGold,
         gEmer: this.gEmer,
         addRoofFinial,
@@ -3051,13 +3052,13 @@ export class TandangMythosEngine {
     carArch.rotation.y = carRy;
     const carCos = Math.cos(carRy);
     const carSin = Math.sin(carRy);
-    const carIndigoMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2c56,
+    const carBurgundyMat = new THREE.MeshStandardMaterial({
+      color: 0x4d0e1d,
       roughness: 0.44,
       metalness: 0.14,
     });
     const carIvoryMat = new THREE.MeshStandardMaterial({
-      color: 0xd9cbb1,
+      color: 0xe6dcc8,
       roughness: 0.56,
       metalness: 0.06,
     });
@@ -3085,7 +3086,7 @@ export class TandangMythosEngine {
       this.collisionWorld.addCylinder(carAx + sx * carCos, carAz - sx * carSin, 0.44, 0, 4.4, true);
     }
     addArchBrackets(carArch, 2.52, 3.55, 0);
-    const carBeam = new THREE.Mesh(new THREE.BoxGeometry(5.85, 0.76, 0.58), carIndigoMat);
+    const carBeam = new THREE.Mesh(new THREE.BoxGeometry(5.85, 0.76, 0.58), carBurgundyMat);
     carBeam.position.set(0, 3.92, 0);
     carArch.add(carBeam);
     const carTrim = new THREE.Mesh(new THREE.BoxGeometry(6.05, 0.15, 0.68), gdM);
@@ -3095,10 +3096,10 @@ export class TandangMythosEngine {
     carPediment.position.set(0, 4.36, 0);
     carArch.add(carPediment);
     addRoofFinial(carArch, 0, 5.18, 0, 0.7);
-    const carSign = mkSignPlate('KARWAHE NG KAMBAL NA TANDANG', '#16244A', '#FFD275', 4.95, 0.62);
+    const carSign = mkSignPlate('KARWAHE NG KAMBAL NA TANDANG', '#5A1022', '#FFD275', 4.95, 0.62);
     carSign.position.set(0, 3.92, 0.31);
     carArch.add(carSign);
-    const carSignBack = mkSignPlate('KARWAHE NG KAMBAL NA TANDANG', '#16244A', '#FFD275', 4.95, 0.62);
+    const carSignBack = mkSignPlate('KARWAHE NG KAMBAL NA TANDANG', '#5A1022', '#FFD275', 4.95, 0.62);
     carSignBack.position.set(0, 3.92, -0.31);
     carSignBack.rotation.y = Math.PI;
     carArch.add(carSignBack);

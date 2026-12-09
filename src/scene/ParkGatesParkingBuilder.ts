@@ -981,7 +981,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     normalMap: pbrLib.concrete.normalMap,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughnessMap: pbrLib.concrete.roughnessMap,
-    color: 0xd8cbb4,
+    color: 0xcabca4,
     roughness: 0.84,
   });
   const steelMat = new THREE.MeshStandardMaterial({
@@ -1558,9 +1558,9 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
   const mainSec = new THREE.Group();
   mainSec.position.set(0, 0, 65.2);
 
-  // Raised Main Security Forecourt Plaza (z = 63.2..69.4, flush with Lot A/B walkways & cleanly above Parkway asphalt)
-  const secApron = new THREE.Mesh(new THREE.BoxGeometry(26.4, 0.14, 6.2), sidewalkMat);
-  secApron.position.set(0, 0.1, 1.1);
+  // Raised Main Security Forecourt Plaza (z = 64.08..69.40, joining park_pathways.glb threshold cleanly & above Parkway asphalt)
+  const secApron = new THREE.Mesh(new THREE.BoxGeometry(26.4, 0.14, 5.32), sidewalkMat);
+  secApron.position.set(0, 0.078, 1.54);
   secApron.receiveShadow = true;
   mainSec.add(secApron);
 
