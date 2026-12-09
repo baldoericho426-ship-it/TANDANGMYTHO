@@ -33,19 +33,6 @@ import {
 } from './RideBoardingKinematics';
 import type { NpcSeatAppearance, RideStationSeatTarget } from './RidePassengersSystem';
 import type { RideId } from '../data/parkData';
-import { cloneParkPersonRigScene, type ParkPersonRigAsset } from './SarimanokModelLoader';
-
-interface RiggedGuestVisual {
-  root: THREE.Object3D;
-  mixer: THREE.AnimationMixer;
-  walkAction: THREE.AnimationAction | null;
-  walkDuration: number;
-  widthScale: number;
-  heightScale: number;
-  cadenceMul: number;
-}
-
-const RIG_SHOE_PALETTE = [0xf2f4f8, 0x20242b, 0x422b1e, 0xb83533, 0x284572, 0xd4be98, 0x2e5746];
 
 export interface CrowdRideBoardingBridge {
   findNearestStationSeat(
@@ -774,10 +761,6 @@ export class ParkCrowdSystem {
   private updateTick = 0;
   private hiddenMask = new Uint8Array(256);
 
-  // Rigged Animated Blender People (`park_person_rig.glb`) for walking/standing/queueing park guests!
-  private riggedGroup = new THREE.Group();
-  private riggedGuests: (RiggedGuestVisual | null)[] = [];
-
   // Hand-held Props InstancedMeshes
   private lanternMesh!: THREE.InstancedMesh;
   private balloonMesh!: THREE.InstancedMesh;
@@ -856,8 +839,7 @@ export class ParkCrowdSystem {
     scene: THREE.Scene,
     glowGoldMat: THREE.SpriteMaterial,
     glowWhiteMat: THREE.SpriteMaterial,
-    skipProceduralDiningChairs = false,
-    personRigAsset: ParkPersonRigAsset | null = null
+    skipProceduralDiningChairs = false
   ) {
     this.scene = scene;
     this.totalCount =
@@ -873,87 +855,9 @@ export class ParkCrowdSystem {
     }
     this.buildCrowdMeshes(glowGoldMat, glowWhiteMat);
     this.seedAgents();
-    if (personRigAsset) {
-      this.buildRiggedBlenderGuests(personRigAsset);
-    }
     this.update(0.016, 0, {});
     markDynamicSubtree(this.group);
     this.scene.add(this.group);
-  }
-
-  private buildRiggedBlenderGuests(asset: ParkPersonRigAsset) {
-    this.riggedGroup.name = 'RiggedBlenderParkCrowd';
-    const walkClip = asset.animations[0] ?? null;
-    const walkDuration = walkClip ? Math.max(0.1, walkClip.duration) : 1.0;
-
-    this.riggedGuests = new Array(this.totalCount).fill(null);
-    for (let i = 0; i < this.totalCount; i++) {
-      const g = this.agents[i];
-      // Assign live 23-bone rigged animated Blender people to all strolling, routine & queueing park visitors!
-      if (g.role === 'diner' || g.role === 'bench') continue;
-
-      const root = cloneParkPersonRigScene(asset);
-      const shoeHex = RIG_SHOE_PALETTE[(i * 5 + 3) % RIG_SHOE_PALETTE.length];
-      // Give every single guest unique randomized Skin, Hair, Top, Bottom & Shoe PBR materials!
-      const matCache = new Map<string, THREE.Material>();
-      root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-          obj.frustumCulled = false;
-          const remap = (m: THREE.Material) => {
-            if (!(m instanceof THREE.MeshStandardMaterial)) return m;
-            const key = m.name || m.uuid;
-            let cloned = matCache.get(key);
-            if (!cloned) {
-              const mc = m.clone();
-              if (mc.name === 'Mat_Person_Skin') {
-                mc.color.setHex(g.skinHex);
-              } else if (mc.name === 'Mat_Person_Hair') {
-                mc.color.setHex(g.hairHex);
-              } else if (mc.name === 'Mat_Person_Top') {
-                mc.color.setHex(g.shirtHex);
-              } else if (mc.name === 'Mat_Person_Bottom') {
-                mc.color.setHex(g.pantsHex);
-              } else if (mc.name === 'Mat_Person_Shoes') {
-                mc.color.setHex(shoeHex);
-              }
-              mc.needsUpdate = true;
-              cloned = mc;
-              matCache.set(key, cloned);
-            }
-            return cloned;
-          };
-          obj.material = Array.isArray(obj.material) ? obj.material.map(remap) : remap(obj.material);
-        }
-      });
-
-      const mixer = new THREE.AnimationMixer(root);
-      let walkAction: THREE.AnimationAction | null = null;
-      if (walkClip) {
-        walkAction = mixer.clipAction(walkClip);
-        walkAction.play();
-        // Randomize starting gait phase so nobody walks in robotic sync!
-        walkAction.time = ((i * 0.43 + g.phase * 0.17) % walkDuration + walkDuration) % walkDuration;
-        mixer.update(0);
-      }
-
-      const widthScale = 0.89 + ((i * 37) % 21) * 0.01;
-      const heightScale = 0.94 + ((i * 19) % 13) * 0.008;
-      const cadenceMul = 0.90 + ((i * 29) % 11) * 0.022;
-
-      this.riggedGroup.add(root);
-      this.riggedGuests[i] = {
-        root,
-        mixer,
-        walkAction,
-        walkDuration,
-        widthScale,
-        heightScale,
-        cadenceMul,
-      };
-    }
-    this.group.add(this.riggedGroup);
   }
 
   private buildStreetFurniture() {
@@ -1785,7 +1689,6 @@ export class ParkCrowdSystem {
     if (this.lanternGlowBatch) {
       this.lanternGlowBatch.mesh.visible = visible && !this.eco;
     }
-    this.riggedGroup.visible = visible;
   }
 
   private isAgentVisible(i: number, g: GuestAgent): boolean {
@@ -3150,8 +3053,6 @@ export class ParkCrowdSystem {
 
       // Authentic sculpted human proportions (smooth hip drop during crouch/hop-in/seated transitions)
       const useSeatedLegs = isSeated || (isHoppingPose && g.hopSeatedBlend >= 0.45);
-      const rig = this.riggedGuests[i] ?? null;
-      const useBlenderRig = Boolean(rig && !useSeatedLegs && !isHoppingPose);
       const hipY =
         g.role === 'diner'
           ? 0.435
@@ -3163,90 +3064,47 @@ export class ParkCrowdSystem {
       const shoulderLocalY = 0.465;
       const headLocalY = 0.715;
 
-      // 1. Sculpted Anatomical Torso (Parent transform for arms, head, backpack & held props!)
+      // 1. Sculpted Anatomical Torso (Parent transform for arms, head, and backpack!)
       this.composeLocal(0, hipY, 0, g.curTorsoPitch, g.curTorsoYaw, g.curTorsoRoll, 1, 1, 1);
       this._torsoM.multiplyMatrices(this._rootM, this._localM);
+      this.torsoMesh.setMatrixAt(i, this._torsoM);
 
-      if (rig) {
-        if (useBlenderRig) {
-          rig.root.visible = true;
-          const idleBreathScale = 1.0 + Math.sin(t * 2.0 + g.phase) * 0.008;
-          rig.root.position.set(g.x, groundOffset, g.z);
-          rig.root.rotation.set(0, g.yaw, 0);
-          rig.root.scale.set(
-            effScale * rig.widthScale,
-            effScale * rig.heightScale * idleBreathScale,
-            effScale * rig.widthScale
-          );
-          if (rig.walkAction) {
-            if (g.moveBlend > 0.06 || g.isWalking) {
-              const spdMul = (0.72 + g.moveBlend * 0.65) * rig.cadenceMul;
-              rig.walkAction.timeScale = spdMul;
-              rig.mixer.update(poseDt);
-            } else {
-              // Smoothly settle onto the balanced passing-stance standing frame when stopped/chatting/queuing!
-              const standTime = rig.walkDuration * 0.28;
-              const curT = rig.walkAction.time % rig.walkDuration;
-              const diff = standTime - curT;
-              rig.walkAction.timeScale = 0;
-              if (Math.abs(diff) > 0.015) {
-                rig.walkAction.time = curT + diff * Math.min(1, poseDt * 8.0);
-                rig.mixer.update(0);
-              }
-            }
-          }
-        } else {
-          rig.root.visible = false;
-        }
-      }
-
-      if (useBlenderRig) {
-        // Hide old procedural instanced body parts while keeping held props, contact shadow & camera flashes!
-        this.torsoMesh.setMatrixAt(i, this._zeroM);
+      // 2. Sculpted Anatomical Legs + Sneakers (Bent-knee seated legs for diners/bench sitters & hop-in touchdown!)
+      if (useSeatedLegs) {
         this.leftLegMesh.setMatrixAt(i, this._zeroM);
         this.rightLegMesh.setMatrixAt(i, this._zeroM);
+        const seatedLegY = g.role === 'diner' ? hipY + 0.005 : hipY + 0.02;
+        const splay = isHoppingPose && g.boardSeatStraddle ? 0.24 : 0.07;
+        const latX = isHoppingPose && g.boardSeatStraddle ? 0.145 : 0.098;
+
+        this.composeLocal(latX, seatedLegY, 0.04, g.curSeatLegL, splay, 0, 1.0, 1.0, 1.0);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.seatedLeftLegMesh.setMatrixAt(i, this._partM);
+
+        this.composeLocal(-latX, seatedLegY, 0.04, g.curSeatLegR, -splay, 0, 1.0, 1.0, 1.0);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.seatedRightLegMesh.setMatrixAt(i, this._partM);
+      } else {
         this.seatedLeftLegMesh.setMatrixAt(i, this._zeroM);
         this.seatedRightLegMesh.setMatrixAt(i, this._zeroM);
-      } else {
-        this.torsoMesh.setMatrixAt(i, this._torsoM);
 
-        // 2. Sculpted Anatomical Legs + Sneakers (Bent-knee seated legs for diners/bench sitters & hop-in touchdown!)
-        if (useSeatedLegs) {
-          this.leftLegMesh.setMatrixAt(i, this._zeroM);
-          this.rightLegMesh.setMatrixAt(i, this._zeroM);
-          const seatedLegY = g.role === 'diner' ? hipY + 0.005 : hipY + 0.02;
-          const splay = isHoppingPose && g.boardSeatStraddle ? 0.24 : 0.07;
-          const latX = isHoppingPose && g.boardSeatStraddle ? 0.145 : 0.098;
+        const leftLegAngle = isHoppingPose ? g.curLeftLegX : g.curLegSwing;
+        const rightLegAngle = isHoppingPose ? g.curRightLegX : -g.curLegSwing;
+        const hopRoll = isHoppingPose && g.boardSeatStraddle ? 0.16 : 0;
 
-          this.composeLocal(latX, seatedLegY, 0.04, g.curSeatLegL, splay, 0, 1.0, 1.0, 1.0);
-          this._partM.multiplyMatrices(this._rootM, this._localM);
-          this.seatedLeftLegMesh.setMatrixAt(i, this._partM);
+        this.composeLocal(0.102, hipY, 0, leftLegAngle, 0, hopRoll, 1, 1, 1);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.leftLegMesh.setMatrixAt(i, this._partM);
 
-          this.composeLocal(-latX, seatedLegY, 0.04, g.curSeatLegR, -splay, 0, 1.0, 1.0, 1.0);
-          this._partM.multiplyMatrices(this._rootM, this._localM);
-          this.seatedRightLegMesh.setMatrixAt(i, this._partM);
-        } else {
-          this.seatedLeftLegMesh.setMatrixAt(i, this._zeroM);
-          this.seatedRightLegMesh.setMatrixAt(i, this._zeroM);
-
-          const leftLegAngle = isHoppingPose ? g.curLeftLegX : g.curLegSwing;
-          const rightLegAngle = isHoppingPose ? g.curRightLegX : -g.curLegSwing;
-          const hopRoll = isHoppingPose && g.boardSeatStraddle ? 0.16 : 0;
-
-          this.composeLocal(0.102, hipY, 0, leftLegAngle, 0, hopRoll, 1, 1, 1);
-          this._partM.multiplyMatrices(this._rootM, this._localM);
-          this.leftLegMesh.setMatrixAt(i, this._partM);
-
-          this.composeLocal(-0.102, hipY, 0, rightLegAngle, 0, -hopRoll, 1, 1, 1);
-          this._partM.multiplyMatrices(this._rootM, this._localM);
-          this.rightLegMesh.setMatrixAt(i, this._partM);
-        }
+        this.composeLocal(-0.102, hipY, 0, rightLegAngle, 0, -hopRoll, 1, 1, 1);
+        this._partM.multiplyMatrices(this._rootM, this._localM);
+        this.rightLegMesh.setMatrixAt(i, this._partM);
       }
 
       // 3. Sculpted Anatomical Arms (parented cleanly to _torsoM) + Agimat Bag
       this.composeLocal(0.196, shoulderLocalY, 0, g.curLeftArmX, 0, g.curLeftArmZ, 1, 1, 1);
       this._partM.multiplyMatrices(this._torsoM, this._localM);
-      this.leftArmMesh.setMatrixAt(i, useBlenderRig ? this._zeroM : this._partM);
+      this.leftArmMesh.setMatrixAt(i, this._partM);
 
       if (g.prop === 'agimatBag') {
         this.composeLocal(0, -0.54, 0.08, -g.curLeftArmX * 0.5, 0, 0, 1, 1, 1);
@@ -3258,7 +3116,7 @@ export class ParkCrowdSystem {
 
       this.composeLocal(-0.196, shoulderLocalY, 0, g.curRightArmX, 0, g.curRightArmZ, 1, 1, 1);
       this._partM.multiplyMatrices(this._torsoM, this._localM);
-      this.rightArmMesh.setMatrixAt(i, useBlenderRig ? this._zeroM : this._partM);
+      this.rightArmMesh.setMatrixAt(i, this._partM);
 
       // 4. Handheld Props (Lantern, Balloon, Food Tray, Camera Phone)
       if (g.prop === 'lantern') {
@@ -3370,49 +3228,40 @@ export class ParkCrowdSystem {
         this.phoneMesh.setMatrixAt(i, this._zeroM);
       }
 
-      // 5. Sculpted Head, Neck & Layered Hair / Headgear (hidden when live Blender rig provides head & hair!)
-      if (useBlenderRig) {
-        this.headMesh.setMatrixAt(i, this._zeroM);
-        this.hairMesh.setMatrixAt(i, this._zeroM);
-        this.hairFullMesh.setMatrixAt(i, this._zeroM);
-        this.capMesh.setMatrixAt(i, this._zeroM);
-        this.sunhatMesh.setMatrixAt(i, this._zeroM);
-        this.backpackMesh.setMatrixAt(i, this._zeroM);
-      } else {
-        this.composeLocal(0, headLocalY, 0.005, g.headPitch, g.headYaw, 0, 1, 1, 1);
-        this._partM.multiplyMatrices(this._torsoM, this._localM);
-        this.headMesh.setMatrixAt(i, this._partM);
+      // 5. Sculpted Head, Neck & Layered Hair / Headgear (parented cleanly to _torsoM)
+      this.composeLocal(0, headLocalY, 0.005, g.headPitch, g.headYaw, 0, 1, 1, 1);
+      this._partM.multiplyMatrices(this._torsoM, this._localM);
+      this.headMesh.setMatrixAt(i, this._partM);
 
-        if (g.headgear === 'hair') {
-          if ((i & 1) === 0) {
-            this.hairMesh.setMatrixAt(i, this._partM);
-            this.hairFullMesh.setMatrixAt(i, this._zeroM);
-          } else {
-            this.hairFullMesh.setMatrixAt(i, this._partM);
-            this.hairMesh.setMatrixAt(i, this._zeroM);
-          }
-          this.capMesh.setMatrixAt(i, this._zeroM);
-          this.sunhatMesh.setMatrixAt(i, this._zeroM);
-        } else if (g.headgear === 'cap') {
-          this.capMesh.setMatrixAt(i, this._partM);
+      if (g.headgear === 'hair') {
+        if ((i & 1) === 0) {
           this.hairMesh.setMatrixAt(i, this._partM);
           this.hairFullMesh.setMatrixAt(i, this._zeroM);
-          this.sunhatMesh.setMatrixAt(i, this._zeroM);
         } else {
-          this.sunhatMesh.setMatrixAt(i, this._partM);
           this.hairFullMesh.setMatrixAt(i, this._partM);
           this.hairMesh.setMatrixAt(i, this._zeroM);
-          this.capMesh.setMatrixAt(i, this._zeroM);
         }
+        this.capMesh.setMatrixAt(i, this._zeroM);
+        this.sunhatMesh.setMatrixAt(i, this._zeroM);
+      } else if (g.headgear === 'cap') {
+        this.capMesh.setMatrixAt(i, this._partM);
+        this.hairMesh.setMatrixAt(i, this._partM);
+        this.hairFullMesh.setMatrixAt(i, this._zeroM);
+        this.sunhatMesh.setMatrixAt(i, this._zeroM);
+      } else {
+        this.sunhatMesh.setMatrixAt(i, this._partM);
+        this.hairFullMesh.setMatrixAt(i, this._partM);
+        this.hairMesh.setMatrixAt(i, this._zeroM);
+        this.capMesh.setMatrixAt(i, this._zeroM);
+      }
 
-        // 6. Contoured Rounded Daypack (parented cleanly to _torsoM)
-        if (g.hasBackpack && !isSeated) {
-          this.composeLocal(0, 0.3, -0.17, 0, 0, 0, 0.84, 0.84, 0.84);
-          this._partM.multiplyMatrices(this._torsoM, this._localM);
-          this.backpackMesh.setMatrixAt(i, this._partM);
-        } else {
-          this.backpackMesh.setMatrixAt(i, this._zeroM);
-        }
+      // 6. Contoured Rounded Daypack (parented cleanly to _torsoM)
+      if (g.hasBackpack && !isSeated) {
+        this.composeLocal(0, 0.3, -0.17, 0, 0, 0, 0.84, 0.84, 0.84);
+        this._partM.multiplyMatrices(this._torsoM, this._localM);
+        this.backpackMesh.setMatrixAt(i, this._partM);
+      } else {
+        this.backpackMesh.setMatrixAt(i, this._zeroM);
       }
     }
 
@@ -3499,8 +3348,6 @@ export class ParkCrowdSystem {
   }
 
   private hideInstance(i: number) {
-    const rig = this.riggedGuests[i];
-    if (rig) rig.root.visible = false;
     this.torsoMesh.setMatrixAt(i, this._zeroM);
     this.headMesh.setMatrixAt(i, this._zeroM);
     this.leftLegMesh.setMatrixAt(i, this._zeroM);

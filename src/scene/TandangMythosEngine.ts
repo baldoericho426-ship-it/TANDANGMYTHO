@@ -65,7 +65,6 @@ import {
   loadCarouselRoosterModels,
   loadFeastHallAssets,
   loadParkPathwaysModel,
-  loadParkPersonRigModel,
   loadParkVillageAssets,
   loadSarimanokFullAssets,
   loadSarimanokGliderModel,
@@ -79,7 +78,6 @@ import {
   type DiwataBlenderAssets,
   type FeastHallBlenderAssets,
   type GintongSusiBlenderAssets,
-  type ParkPersonRigAsset,
   type ParkVillageBlenderAssets,
   type SarimanokFullAssets,
   type SarimanokGliderModelAsset,
@@ -436,7 +434,6 @@ export class TandangMythosEngine {
   private bakunawaTunnelAsset: THREE.Object3D | null = null;
   private bakunawaCoasterAssets: BakunawaCoasterAssets | null = null;
   private sariMascotAsset: SariMascotModelAsset | null = null;
-  private parkPersonRigAsset: ParkPersonRigAsset | null = null;
   private sunriseSolarRing: THREE.Group | null = null;
   private spokes: [number, number, number, number, number][] = [];
   private capizShellMesh: THREE.InstancedMesh | null = null;
@@ -624,7 +621,6 @@ export class TandangMythosEngine {
       const bakunawaTunnelPromise = loadBakunawaTunnelModel(maxAniso);
       const bakunawaCoasterPromise = loadBakunawaCoasterAssets(maxAniso);
       const sariMascotPromise = loadSariMascotModel(maxAniso);
-      const parkPersonRigPromise = loadParkPersonRigModel(maxAniso);
 
       this.emitProgress(
         3,
@@ -651,7 +647,6 @@ export class TandangMythosEngine {
       [
         this.archRoosterAsset,
         this.sariMascotAsset,
-        this.parkPersonRigAsset,
         this.feastHallAssets,
         this.welcomeArchAsset,
         this.sunriseHubAsset,
@@ -660,7 +655,6 @@ export class TandangMythosEngine {
       ] = await Promise.all([
         archRoosterPromise,
         sariMascotPromise,
-        parkPersonRigPromise,
         feastHallPromise,
         welcomeArchPromise,
         sunriseHubPromise,
@@ -5840,13 +5834,12 @@ export class TandangMythosEngine {
       windUniforms: this.windWeather.uniforms,
     });
 
-    // Articulated Stylized Park Crowd & Dap-ay Feast Hall Diners (~110 guests + Rigged Animated Blender Walkers!)
+    // Articulated Stylized Park Crowd & Dap-ay Feast Hall Diners (~110 guests)
     this.crowd = new ParkCrowdSystem(
       this.scene,
       this.gGold,
       this.gWht,
-      Boolean(this.feastHallAssets?.solihiyaChair),
-      this.parkPersonRigAsset
+      Boolean(this.feastHallAssets?.solihiyaChair)
     );
 
     // Laguna / SLEX Suburban Cityscape, 6-Lane Expressway, Elevated Overpass, Live Traffic & Tree-Lined Greenbelt
