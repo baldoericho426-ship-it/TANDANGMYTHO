@@ -55,18 +55,6 @@ interface PerchedEagle {
   ph: number;
 }
 
-interface SoaringEagle {
-  rig: EagleRig;
-  cx: number;
-  cy: number;
-  cz: number;
-  rx: number;
-  rz: number;
-  speed: number;
-  ph: number;
-  altAmp: number;
-}
-
 interface CloudRatAgent {
   root: THREE.Group;
   body: THREE.Group;
@@ -800,7 +788,6 @@ export function buildParkFauna(ctx: ParkFaunaContext): ParkFaunaRuntime {
   scene.add(root);
 
   const perchedEagles: PerchedEagle[] = [];
-  const soaringEagles: SoaringEagle[] = [];
   const cloudRats: CloudRatAgent[] = [];
   const koiList: KoiAgent[] = [];
   const butterflies: ButterflyAgent[] = [];
@@ -809,7 +796,7 @@ export function buildParkFauna(ctx: ParkFaunaContext): ParkFaunaRuntime {
   root.add(butterflyGroup);
 
   /* =====================================================================
-     1. PHILIPPINE EAGLES (HARIBON): 3 PERCHED IN HIGH TREES + 2 SOARING
+     1. PHILIPPINE EAGLES (HARIBON): 3 PERCHED IN HIGH TREES
      ===================================================================== */
   const perchSpecs: [number, number, number, number][] = [
     [-58.5, 22.5, Math.PI * 0.42, 0.0], // West Wall Lakeside Overlook -> gazes across Twilight Lake & Park
@@ -827,17 +814,6 @@ export function buildParkFauna(ctx: ParkFaunaContext): ParkFaunaRuntime {
     rig.root.rotation.y = faceYaw;
     root.add(rig.root);
     perchedEagles.push({ rig, baseYaw: faceYaw, ph });
-  });
-
-  // 2 Majestic Soaring Philippine Eagles circling high above Twilight Lake & Valley Rim
-  const soarSpecs: [number, number, number, number, number, number, number, number][] = [
-    [-28, 23.5, 16, 22, 14, 0.22, 0.4, 2.1], // Circling over Twilight Lake & Bakunawa ridge
-    [16, 26.0, -8, 24, 17, -0.18, 3.5, 2.6], // Thermal gliding above East Gardens & Sunrise Valley
-  ];
-  soarSpecs.forEach(([cx, cy, cz, rx, rz, speed, ph, altAmp]) => {
-    const rig = buildPhilippineEagle(1.52, false);
-    root.add(rig.root);
-    soaringEagles.push({ rig, cx, cy, cz, rx, rz, speed, ph, altAmp });
   });
 
   /* =====================================================================
@@ -1012,54 +988,6 @@ export function buildParkFauna(ctx: ParkFaunaContext): ParkFaunaRuntime {
       rig.lWing.rotation.y = 0.45 - stretch * 0.35;
       rig.rWing.rotation.y = -0.45 + stretch * 0.35;
       rig.tail.rotation.x = -0.82 + stretch * 0.22;
-    }
-
-    // 2. Soaring Philippine Eagles: thermal gliding circles with banking turns & natural flap/glide cycles
-    for (let i = 0; i < soaringEagles.length; i++) {
-      const se = soaringEagles[i];
-      const ang = t * se.speed + se.ph;
-      const x = se.cx + Math.cos(ang) * se.rx;
-      const z = se.cz + Math.sin(ang) * se.rz;
-      const y = se.cy + Math.sin(ang * 2.0 + se.ph) * se.altAmp;
-
-      const vx = -Math.sin(ang) * se.rx * se.speed;
-      const vz = Math.cos(ang) * se.rz * se.speed;
-      const heading = Math.atan2(vx, vz);
-
-      se.rig.root.position.set(x, y, z);
-      se.rig.root.rotation.y = heading;
-      // Graceful inward bank angle matching turn direction
-      se.rig.root.rotation.z = Math.sign(se.speed) * -0.26 + Math.sin(t * 0.7 + se.ph) * 0.06;
-
-      // Alternate between slow powerful wingbeats and broad motionless thermal glides
-      const flapGate = Math.max(0, Math.sin(t * 0.45 + se.ph));
-      const beat = Math.sin(t * 4.4 + se.ph) * 0.46 * Math.pow(flapGate, 1.6);
-      se.rig.lWing.rotation.z = 0.06 + beat;
-      se.rig.rWing.rotation.z = -0.06 - beat;
-      se.rig.tail.rotation.y = Math.sin(t * 1.2 + se.ph) * 0.12;
-    }
-
-    // Solid-body separation among soaring eagles (never pass through each other mid-air)
-    const minEagleDist = 3.2;
-    for (let i = 0; i < soaringEagles.length; i++) {
-      const a = soaringEagles[i].rig.root.position;
-      for (let j = i + 1; j < soaringEagles.length; j++) {
-        const b = soaringEagles[j].rig.root.position;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dz = b.z - a.z;
-        const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq < minEagleDist * minEagleDist) {
-          const d = Math.sqrt(dSq) || 0.001;
-          const push = (minEagleDist - d) * 0.5;
-          a.x -= (dx / d) * push;
-          a.y -= (dy / d) * push;
-          a.z -= (dz / d) * push;
-          b.x += (dx / d) * push;
-          b.y += (dy / d) * push;
-          b.z += (dz / d) * push;
-        }
-      }
     }
 
     // 3. Giant Cloud Rats: sniffing idles, bushy tail curl & cute periodic bush-edge scurry hops
