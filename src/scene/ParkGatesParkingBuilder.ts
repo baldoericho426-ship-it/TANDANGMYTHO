@@ -290,24 +290,21 @@ export interface SecurityPerimeterSpanSpec {
  * guarded gates so zero trespassers can bypass Main Security, Ticket Turnstiles, or South Exit.
  */
 export const PARK_SECURITY_PERIMETER_SPANS: readonly SecurityPerimeterSpanSpec[] = [
-  // ---- Main Security Checkpoint Wing Walls (sealing both piers straight into Twin Guardhouses) ----
-  { id: 'sec-west-wing', x1: -8.85, z1: 65.2, x2: -5.8, z2: 65.2, outwardSign: -1, isOuterRing: true },
-  { id: 'sec-east-wing', x1: 5.8, z1: 65.2, x2: 8.85, z2: 65.2, outwardSign: -1, isOuterRing: true },
+  // ---- Straight Main Security Checkpoint Front Wing Walls (sealing piers ±5.8 cleanly to corner piers ±10.8) ----
+  { id: 'sec-west-wing', x1: -10.8, z1: 65.2, x2: -5.8, z2: 65.2, outwardSign: -1, isOuterRing: true },
+  { id: 'sec-east-wing', x1: 5.8, z1: 65.2, x2: 10.8, z2: 65.2, outwardSign: -1, isOuterRing: true },
 
-  // ---- Outer 360° Continuous Park Perimeter Fortress Wall ----
-  { id: 'sw-plaza-wing', x1: -11.55, z1: 65.2, x2: -18.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  // ---- Outer 360° Straight Rectilinear Park Perimeter Wall (0 diagonal slant, 1.7m clear of Parking Lots A & B!) ----
+  { id: 'sw-plaza-flank', x1: -10.8, z1: 65.2, x2: -10.8, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'sw-south-link', x1: -10.8, z1: 51.5, x2: -18.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
   { id: 'exit-east-corridor', x1: -18.2, z1: 51.5, x2: -19.6, z2: 42.0, outwardSign: 1, isOuterRing: true },
   { id: 'exit-west-corridor', x1: -24.4, z1: 42.0, x2: -23.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
   { id: 'south-west-outer', x1: -23.2, z1: 51.5, x2: -65.0, z2: 51.5, outwardSign: 1, isOuterRing: true },
   { id: 'west-perimeter', x1: -65.0, z1: 51.5, x2: -65.0, z2: -48.0, outwardSign: 1, isOuterRing: true },
   { id: 'north-perimeter', x1: -65.0, z1: -48.0, x2: 66.0, z2: -48.0, outwardSign: 1, isOuterRing: true },
   { id: 'east-perimeter', x1: 66.0, z1: -48.0, x2: 66.0, z2: 51.5, outwardSign: 1, isOuterRing: true },
-  { id: 'south-east-outer', x1: 66.0, z1: 51.5, x2: 18.2, z2: 51.5, outwardSign: 1, isOuterRing: true },
-  { id: 'se-plaza-wing', x1: 18.2, z1: 51.5, x2: 11.55, z2: 65.2, outwardSign: 1, isOuterRing: true },
-
-  // ---- Inner Ticket Airlock Flank Walls (sealing both outer sides of the Twin Ticket Kiosks!) ----
-  { id: 'ticket-west-flank', x1: -17.1, z1: 54.0, x2: -7.05, z2: 54.0, outwardSign: -1, isOuterRing: false },
-  { id: 'ticket-east-flank', x1: 7.05, z1: 54.0, x2: 17.1, z2: 54.0, outwardSign: -1, isOuterRing: false },
+  { id: 'south-east-outer', x1: 66.0, z1: 51.5, x2: 10.8, z2: 51.5, outwardSign: 1, isOuterRing: true },
+  { id: 'se-plaza-flank', x1: 10.8, z1: 51.5, x2: 10.8, z2: 65.2, outwardSign: 1, isOuterRing: true },
 ];
 
 /** Exact walk-through metal detector checkpoint dimensions (standard 0.84m airport arch opening). */
@@ -1971,9 +1968,7 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     collisionWorld.addBox(bx, 1.85, bz, 2.85, 3.7, 2.65, true);
   };
 
-  // Twin Mirror-Symmetric Main Security Guardhouses sealing BOTH wings of the Checkpoint!
-  buildSentryBooth(-10.2, 65.2, 0.2, 'SECURITY POST W');
-  buildSentryBooth(10.2, 65.2, -0.2, 'SECURITY POST E');
+  // Main Security Checkpoint Portal (clean open rectilinear flanks — front guardhouses removed!)
   root.add(mainSec);
 
   // 2B. Complete 360° Fortified Anti-Climb Bahay-na-Bato Security Perimeter Wall
@@ -2141,8 +2136,8 @@ export function buildParkGatesAndParking(opts: ParkGatesParkingOptions): ParkGat
     [0.0, -48.0, Math.PI],
     [-65.0, 2.0, Math.PI * 0.5],
     [66.0, 2.0, -Math.PI * 0.5],
-    [-18.2, 51.5, 0.25],
-    [18.2, 51.5, -0.25],
+    [-10.8, 51.5, 0.25],
+    [10.8, 51.5, -0.25],
   ];
   for (const [tx, tz, tYaw] of cctvTowerCoords) {
     const ty = groundY(tx, tz);

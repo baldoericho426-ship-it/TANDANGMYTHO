@@ -216,15 +216,16 @@ test('All wayfinder posts and directory totems stay completely clear of walkways
 test('360-degree security perimeter seals all sides and ticket/checkpoint flanks with zero unguarded gaps while keeping guest lanes open', () => {
   const byId = new Map(PARK_SECURITY_PERIMETER_SPANS.map((s) => [s.id, s]));
 
-  // 1. Verify continuous corner-to-corner linkage along the entire outer perimeter
+  // 1. Verify continuous corner-to-corner linkage along the entire straight rectilinear outer perimeter
   const chainedPairs: [string, string][] = [
-    ['sw-plaza-wing', 'exit-east-corridor'],
+    ['sw-plaza-flank', 'sw-south-link'],
+    ['sw-south-link', 'exit-east-corridor'],
     ['exit-west-corridor', 'south-west-outer'],
     ['south-west-outer', 'west-perimeter'],
     ['west-perimeter', 'north-perimeter'],
     ['north-perimeter', 'east-perimeter'],
     ['east-perimeter', 'south-east-outer'],
-    ['south-east-outer', 'se-plaza-wing'],
+    ['south-east-outer', 'se-plaza-flank'],
   ];
   for (const [aId, bId] of chainedPairs) {
     const a = byId.get(aId);
@@ -234,21 +235,20 @@ test('360-degree security perimeter seals all sides and ticket/checkpoint flanks
     assert.ok(gap < 1e-4, `Perimeter gap of ${gap.toFixed(3)}m between ${aId} and ${bId}`);
   }
 
-  // 2. Verify Main Security Checkpoint wing walls seal straight into piers (±5.8) & Twin Guardhouses (±8.85)
+  // 2. Verify straight Main Security Checkpoint front wing walls connect piers (±5.8) straight into flank walls (±10.8)
   const secW = byId.get('sec-west-wing');
   const secE = byId.get('sec-east-wing');
-  assert.ok(secW && secE);
-  assert.equal(secW.x1, -8.85);
+  const flankW = byId.get('sw-plaza-flank');
+  const flankE = byId.get('se-plaza-flank');
+  assert.ok(secW && secE && flankW && flankE);
+  assert.equal(secW.x1, -10.8);
   assert.equal(secW.x2, -5.8);
   assert.equal(secE.x1, 5.8);
-  assert.equal(secE.x2, 8.85);
-
-  // 3. Verify Ticket Flank walls seal both outer sides of the Twin Ticket Kiosks (±7.05 out to perimeter wings ±17.1)
-  const tkW = byId.get('ticket-west-flank');
-  const tkE = byId.get('ticket-east-flank');
-  assert.ok(tkW && tkE);
-  assert.ok(tkW.x2 >= -7.15 && tkW.x1 <= -16.9, 'West ticket flank wall must seal kiosk to perimeter');
-  assert.ok(tkE.x1 <= 7.15 && tkE.x2 >= 16.9, 'East ticket flank wall must seal kiosk to perimeter');
+  assert.equal(secE.x2, 10.8);
+  // Straight north-south flank walls (zero diagonal slant & strictly clear of Lot A/B at ±12.5!)
+  assert.equal(flankW.x1, flankW.x2);
+  assert.equal(flankE.x1, flankE.x2);
+  assert.ok(Math.abs(flankW.x1) < 12.0 && Math.abs(flankE.x1) < 12.0, 'Flank walls must stay clear of Parking Lots A/B (±12.5)');
 
   // 4. Verify outward anti-climb overhang leans outward away from park center (0, 0) on every outer boundary wall
   for (const span of PARK_SECURITY_PERIMETER_SPANS) {
