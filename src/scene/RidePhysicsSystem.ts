@@ -286,6 +286,8 @@ export class RidePhysicsSystem {
   private dStationU = 0.2; // Aligned dead-center with the Dual-Bay Wharf & Downstream Pneumatic Stopper!
   private dStationTimer = 0;
   private dStationDone = false;
+  private dLapCount = 0; // Rafts complete 2 full laps before stopper lowers to dock!
+  private dLapArmed = true;
 
   // --- Grand Carousel State ---
   private cAngle = 0;
@@ -1857,18 +1859,26 @@ export class RidePhysicsSystem {
 
     const boulders = getDiwataRapidsBoulders();
 
-    // Station dock-hold cycle synced to lead raft pulling alongside the NE Boarding Dock
+    // Station dock-hold cycle: rafts complete 2 full laps before the stopper lowers & holds them at the Dual-Bay Wharf!
     const d0 = this.dStates[0];
     if (d0) {
       const pastDock = forwardArcDelta(this.dStationU, d0.u);
       const distToDock = forwardArcDelta(d0.u, this.dStationU);
-      if (pastDock > 0.22 && pastDock < 0.82) {
+      // Re-arm lap counter once lead raft is well downstream of the wharf
+      if (pastDock > 0.22 && pastDock < 0.78) {
+        this.dLapArmed = true;
         this.dStationDone = false;
         if (this.dPhase === 'DISPATCHING') this.dPhase = 'RAPIDS FLOW';
       }
 
+      // If a Walk Mode player is actively waiting at the front of the Diwata queue, dock on the very next arrival
+      if (this.waitingFrontRide === 'diwata' && this.dLapCount < 1) {
+        this.dLapCount = 1;
+      }
+
       const inDockApproach = !this.dStationDone && (distToDock < 0.085 || distToDock > 0.99);
       const distToDockM = distToDock > 0.5 ? 0 : distToDock * this.dTrackLen;
+
       if (this.dPhase === 'BOARDING' && this.dStationTimer > 0) {
         d0.u = this.dStationU;
         d0.speed = 0;
@@ -1879,15 +1889,28 @@ export class RidePhysicsSystem {
         }
         if (this.dStationTimer <= 0) {
           this.dStationDone = true;
+          this.dLapCount = 0;
+          this.dLapArmed = false;
           this.dPhase = 'DISPATCHING';
-          d0.speed = 1.4;
+          d0.speed = 1.6;
         }
       } else if (inDockApproach) {
-        this.dPhase = 'BOARDING';
-        if (distToDockM <= 0.22 || distToDock > 0.99) {
-          d0.u = this.dStationU;
-          d0.speed = 0;
-          this.dStationTimer = 5.2; // Realistic dual-bay offloading + onboarding stop!
+        if (this.dLapCount < 1) {
+          // End of Lap 1: keep stopper raised and fly straight past the wharf into Lap 2!
+          if (this.dLapArmed) {
+            this.dLapCount += 1;
+            this.dLapArmed = false;
+            this.dStationDone = true;
+          }
+          this.dPhase = 'RAPIDS FLOW';
+        } else {
+          // End of Lap 2: lower stopper & bring lead raft to a calm, dead-centered stop at the Dual-Bay Wharf!
+          this.dPhase = 'BOARDING';
+          if (distToDockM <= 0.22 || distToDock > 0.99) {
+            d0.u = this.dStationU;
+            d0.speed = 0;
+            this.dStationTimer = 5.2; // Realistic dual-bay offloading + onboarding stop!
+          }
         }
       }
     }
@@ -1924,9 +1947,10 @@ export class RidePhysicsSystem {
         wfNear = Math.max(wfNear, THREE.MathUtils.clamp(1 - d / 8.5, 0, 1));
       }
 
-      // Slope- & constriction-driven current flow speed (m/s), with realistic precision docking & river queue buffer!
+      // Slope- & constriction-driven current flow speed (m/s), with realistic precision docking & calm river queueing!
       const slopeBoost = Math.max(-0.8, -this._t0.y * 14.0);
       const targetFlow = (3.85 + slopeBoost + constrictionBoost + wfNear * 2.2) * st.speedBias;
+      let isQueuedBehindDock = false;
       if (i === 0 && isDiwataDocked) {
         // Hold docked raft at 0 km/h snugly against the lowered downstream pneumatic stopper boom
         st.speed = 0;
@@ -1937,18 +1961,29 @@ export class RidePhysicsSystem {
         const desiredDockSpeed = Math.min(2.6, Math.max(0.45, Math.sqrt(2.0 * 1.4 * remM)));
         st.speed = THREE.MathUtils.lerp(st.speed, desiredDockSpeed, Math.min(1, dt * 5.2));
       } else {
-        // Trailing rafts keep flowing naturally through the rapids, gently queuing ONLY if approaching the docked raft!
+        // Trailing rafts flow naturally through the rapids and gently queue behind any stopped raft ahead!
         let queueCap = 8.8;
-        if (i > 0 && (isDiwataDocked || isDiwataBraking) && d0) {
-          const distBehindM = forwardArcDelta(st.u, d0.u) * this.dTrackLen;
-          if (distBehindM < 8.5) {
-            queueCap = Math.max(0, (distBehindM - 3.35) * 0.72);
+        if (i > 0 && (isDiwataDocked || isDiwataBraking)) {
+          let minGapAheadM = 999;
+          for (let k = 0; k < n; k++) {
+            if (k === i) continue;
+            const other = this.dStates[k];
+            const gapM = forwardArcDelta(st.u, other.u) * this.dTrackLen;
+            if (gapM < minGapAheadM && (k === 0 || other.speed < 0.85)) {
+              minGapAheadM = gapM;
+            }
+          }
+          if (minGapAheadM < 8.5) {
+            queueCap = Math.max(0, (minGapAheadM - 3.32) * 0.72);
+            if (minGapAheadM < 4.2) isQueuedBehindDock = true;
           }
         }
         const desiredSpd = Math.min(targetFlow, queueCap);
-        st.speed += (desiredSpd - st.speed) * Math.min(1, dt * (this.dPhase === 'DISPATCHING' ? 2.0 : 2.6));
+        st.speed += (desiredSpd - st.speed) * Math.min(1, dt * (this.dPhase === 'DISPATCHING' ? 2.0 : 2.8));
         st.speed = THREE.MathUtils.clamp(st.speed, queueCap < 0.8 ? 0 : 0.8, 8.8);
       }
+
+      const isRaftCalm = (i === 0 && (isDiwataDocked || isDiwataBraking)) || (isQueuedBehindDock && st.speed < 0.55);
 
       st.u = wrap01(st.u + (st.speed / this.dTrackLen) * dt);
 
@@ -1957,19 +1992,20 @@ export class RidePhysicsSystem {
       this._curv.subVectors(this._t1, this._t0).divideScalar(Math.max(0.01, ds));
       const bendLatForce = -st.speed * st.speed * this._curv.dot(this._r0) * 0.55;
       const eddyPush = Math.sin(t * 2.3 + i * 1.9 + st.u * 18) * (0.65 + wfNear * 1.8);
+      const maxLat = Math.max(0.45, halfW - raftRadius);
 
-      if ((isDiwataDocked || isDiwataBraking) && i === 0) {
-        // Pull docking raft snugly against the rubber pinch-rollers on the wooden boarding wharf (-0.66m)
-        st.latVel *= Math.exp(-8.0 * dt);
-        st.latOffset = THREE.MathUtils.lerp(st.latOffset, -0.66, Math.min(1, dt * 4.5));
+      if (isRaftCalm) {
+        // Hold docked & queued rafts calmly inside the safe channel margin (never triggering bank wall bounce!)
+        const safeDockLat = Math.max(-maxLat + 0.14, -0.48);
+        st.latVel *= Math.exp(-9.0 * dt);
+        st.latOffset = THREE.MathUtils.lerp(st.latOffset, i === 0 ? safeDockLat : 0, Math.min(1, dt * 4.2));
       } else {
         st.latVel += (bendLatForce + eddyPush - st.latVel * 1.65) * dt;
         st.latOffset += st.latVel * dt;
       }
 
-      // SOLID CANYON WALL COLLISION LAW: elastic bank deflection + spin impulse + bank splash
-      const maxLat = Math.max(0.45, halfW - raftRadius);
-      if (st.latOffset > maxLat) {
+      // SOLID CANYON WALL COLLISION LAW: elastic bank deflection + spin impulse + bank splash (skipped when calmly docked!)
+      if (!isRaftCalm && st.latOffset > maxLat) {
         st.latOffset = maxLat;
         const impact = Math.abs(st.latVel);
         st.latVel = -Math.max(0.8, impact * 0.62);
@@ -1988,7 +2024,7 @@ export class RidePhysicsSystem {
             'bank'
           );
         }
-      } else if (st.latOffset < -maxLat) {
+      } else if (!isRaftCalm && st.latOffset < -maxLat) {
         st.latOffset = -maxLat;
         const impact = Math.abs(st.latVel);
         st.latVel = Math.max(0.8, impact * 0.62);
@@ -2009,9 +2045,10 @@ export class RidePhysicsSystem {
         }
       }
 
-      // Rotational yaw damping + turbulent river swirl (calm and steady when docked at boarding platform)
-      if (isDiwataDocked && i === 0) {
-        st.yawVel *= Math.exp(-7.5 * dt);
+      // Rotational yaw damping + turbulent river swirl (100% calm and steady when docked or queued at wharf!)
+      if (isRaftCalm) {
+        st.yawVel *= Math.exp(-10.5 * dt);
+        if (Math.abs(st.yawVel) < 0.015) st.yawVel = 0;
       } else {
         const eddyTorque = Math.sin(t * 1.8 + i * 2.4) * (0.4 + wfNear * 1.2);
         st.yawVel += (eddyTorque - st.yawVel * 0.72) * dt;
@@ -2020,7 +2057,9 @@ export class RidePhysicsSystem {
       st.yaw += st.yawVel * dt;
 
       // Buoyant heave spring synced directly to our 3D GLSL rolling standing waves & waterfall plunge-pool dips!
-      const turb = THREE.MathUtils.clamp(wfNear * 0.95 + constrictionBoost * 0.42 + st.bumpImpulse * 0.72, 0, 1);
+      const turb = isRaftCalm
+        ? 0.08
+        : THREE.MathUtils.clamp(wfNear * 0.95 + constrictionBoost * 0.42 + st.bumpImpulse * 0.72, 0, 1);
       st.turbulence = THREE.MathUtils.lerp(st.turbulence, turb, Math.min(1, dt * 6));
       const glslWaveY =
         Math.sin(st.u * 58.0 - t * 6.2) * (0.075 + turb * 0.085) +
@@ -2049,8 +2088,8 @@ export class RidePhysicsSystem {
         this._p0.z + this._r0.z * st.latOffset
       );
 
-      // SOLID RAPIDS BOULDER COLLISION & SPLASH DETECTION (14 bankside rapids boulders)
-      for (let bIdx = 0; bIdx < boulders.length; bIdx++) {
+      // SOLID RAPIDS BOULDER COLLISION & SPLASH DETECTION (14 bankside rapids boulders — calm when docked!)
+      if (!isRaftCalm) for (let bIdx = 0; bIdx < boulders.length; bIdx++) {
         const b = boulders[bIdx];
         const dx = st.worldPos.x - b.x;
         const dz = st.worldPos.z - b.z;
@@ -2146,48 +2185,58 @@ export class RidePhysicsSystem {
           const bIsAhead = aheadDelta < 0.5;
           const lead = bIsAhead ? b : a;
           const trail = bIsAhead ? a : b;
+          const isLeadLockedAtDock = (lead === d0 && (isDiwataDocked || isDiwataBraking)) || lead.speed < 0.55;
 
-          // Push apart symmetrically along the river arc so bumpers never overlap
-          const sepU = (overlap * 0.54) / this.dTrackLen;
-          lead.u = wrap01(lead.u + sepU);
-          trail.u = wrap01(trail.u - sepU);
-
-          // Elastic 1D momentum transfer along channel (restitution e = 0.74)
-          const vRel = Math.max(0, trail.speed - lead.speed);
-          if (trail.speed > lead.speed) {
-            const impulse = vRel * 0.87; // (1 + e) / 2
-            trail.speed = Math.max(2.0, trail.speed - impulse);
-            lead.speed = Math.min(8.8, lead.speed + impulse);
+          if (isLeadLockedAtDock) {
+            // Soft silent rubber-bumper queuing behind a docked/stopped raft: NEVER push lead off dock, NEVER spin!
+            const sepU = (overlap + 0.04) / this.dTrackLen;
+            trail.u = wrap01(trail.u - sepU);
+            trail.speed = Math.min(trail.speed, lead.speed);
+            trail.yawVel *= 0.5;
+            lead.yawVel *= 0.5;
           } else {
-            lead.speed = Math.min(8.8, lead.speed + 0.45);
-            trail.speed = Math.max(2.0, trail.speed - 0.35);
-          }
+            // Push apart symmetrically along the river arc so bumpers never overlap during open rapids flow
+            const sepU = (overlap * 0.54) / this.dTrackLen;
+            lead.u = wrap01(lead.u + sepU);
+            trail.u = wrap01(trail.u - sepU);
 
-          // Lateral deflection + opposite spin kicks from inflatable rubber ring bounce
-          const latSign = lead.latOffset >= trail.latOffset ? 1 : -1;
-          lead.latVel += latSign * 0.9;
-          trail.latVel -= latSign * 0.9;
-          lead.yawVel += 1.4;
-          trail.yawVel -= 1.4;
-          lead.bumpImpulse = 1.0;
-          trail.bumpImpulse = 1.0;
+            // Elastic 1D momentum transfer along channel (restitution e = 0.74)
+            const vRel = Math.max(0, trail.speed - lead.speed);
+            if (trail.speed > lead.speed) {
+              const impulse = vRel * 0.87; // (1 + e) / 2
+              trail.speed = Math.max(2.0, trail.speed - impulse);
+              lead.speed = Math.min(8.8, lead.speed + impulse);
+            } else {
+              lead.speed = Math.min(8.8, lead.speed + 0.45);
+              trail.speed = Math.max(2.0, trail.speed - 0.35);
+            }
 
-          if (lead.raftSplashCd <= 0 && trail.raftSplashCd <= 0) {
-            lead.raftSplashCd = 0.28;
-            trail.raftSplashCd = 0.28;
-            const midX = (a.worldPos.x + b.worldPos.x) * 0.5;
-            const midY = (a.worldPos.y + b.worldPos.y) * 0.5 - 0.06;
-            const midZ = (a.worldPos.z + b.worldPos.z) * 0.5;
-            this.emitDiwataSplash(
-              midX,
-              midY,
-              midZ,
-              -dz / dist,
-              0.85,
-              dx / dist,
-              THREE.MathUtils.clamp(0.75 + vRel * 0.25, 0.75, 1.35),
-              'raft'
-            );
+            // Lateral deflection + opposite spin kicks from inflatable rubber ring bounce
+            const latSign = lead.latOffset >= trail.latOffset ? 1 : -1;
+            lead.latVel += latSign * 0.9;
+            trail.latVel -= latSign * 0.9;
+            lead.yawVel += 1.1;
+            trail.yawVel -= 1.1;
+            lead.bumpImpulse = 1.0;
+            trail.bumpImpulse = 1.0;
+
+            if (lead.raftSplashCd <= 0 && trail.raftSplashCd <= 0) {
+              lead.raftSplashCd = 0.28;
+              trail.raftSplashCd = 0.28;
+              const midX = (a.worldPos.x + b.worldPos.x) * 0.5;
+              const midY = (a.worldPos.y + b.worldPos.y) * 0.5 - 0.06;
+              const midZ = (a.worldPos.z + b.worldPos.z) * 0.5;
+              this.emitDiwataSplash(
+                midX,
+                midY,
+                midZ,
+                -dz / dist,
+                0.85,
+                dx / dist,
+                THREE.MathUtils.clamp(0.75 + vRel * 0.25, 0.75, 1.35),
+                'raft'
+              );
+            }
           }
 
           // Refresh world positions immediately after separation
