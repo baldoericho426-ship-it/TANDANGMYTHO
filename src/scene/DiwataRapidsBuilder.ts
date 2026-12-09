@@ -42,9 +42,9 @@ export function diwataChannelWidth(u: number): number {
 /** Coordinates of the 3 tiered waterfall plunge pools in WORLD space for physics surge zones. */
 export const DIWATA_WATERFALLS: [number, number][] = (
   [
-    [34.7, -17.9],
-    [44.5, -8.3],
-    [44.6, 2.6],
+    [34.8, -16.8],
+    [43.2, -8.1],
+    [43.1, 2.9],
   ] as [number, number][]
 ).map(([x, z]) => [x + DIWATA_SHIFT_X, z + DIWATA_SHIFT_Z]);
 
@@ -2043,42 +2043,42 @@ export function buildDiwataRapids(deps: DiwataBuilderDeps): DiwataRapidsRuntime 
   // hits a wet stratified basalt mid-shelf, and plunges directly into the river or Splash Lagoon!
   const tieredWaterfallSpecs: TieredWaterfallSpec[] = [
     {
-      // WF1: Grand North Canyon Fall -> pours out of Cliff M1 directly into upper North rapids
+      // WF1: Grand North Canyon Fall -> leaps boldly forward in front of recessed Cliff M1 into upper North rapids
       lipX: 34.6,
-      lipY: 8.75,
-      lipZ: -20.15,
-      w: 3.85,
+      lipY: 8.85,
+      lipZ: -19.15,
+      w: 4.25,
       ry: 0.08,
-      upperDrop: 3.5,
-      upperArc: 1.05,
-      lowerDrop: 3.2,
-      lowerArc: 1.08,
+      upperDrop: 3.45,
+      upperArc: 1.15,
+      lowerDrop: 3.25,
+      lowerArc: 1.18,
       waterSurfaceY: 2.32,
     },
     {
-      // WF2: East Jade Cliff Fall -> pours out of East Jade Springhead M5 directly into East rapids
-      lipX: 47.05,
-      lipY: 6.65,
-      lipZ: -8.85,
-      w: 3.25,
+      // WF2: East Jade Cliff Fall -> leaps boldly out of recessed East Jade Springhead M5 into East rapids
+      lipX: 45.55,
+      lipY: 6.75,
+      lipZ: -8.7,
+      w: 3.55,
       ry: -1.32,
       upperDrop: 2.75,
-      upperArc: 1.1,
-      lowerDrop: 2.86,
-      lowerArc: 1.26,
+      upperArc: 1.15,
+      lowerDrop: 2.9,
+      lowerArc: 1.24,
       waterSurfaceY: 1.22,
     },
     {
-      // WF3: Southern Splash Lagoon Sanctuary Fall -> pours out of East Lagoon Crag M7 directly into Lagoon
-      lipX: 46.55,
-      lipY: 4.35,
-      lipZ: 1.85,
-      w: 3.15,
+      // WF3: Southern Splash Lagoon Sanctuary Fall -> leaps boldly out of recessed Lagoon Crag M7 into Lagoon
+      lipX: 45.05,
+      lipY: 4.55,
+      lipZ: 2.1,
+      w: 3.45,
       ry: -1.16,
-      upperDrop: 2.05,
-      upperArc: 0.92,
-      lowerDrop: 2.24,
-      lowerArc: 1.06,
+      upperDrop: 2.1,
+      upperArc: 0.98,
+      lowerDrop: 2.32,
+      lowerArc: 1.1,
       waterSurfaceY: 0.22,
     },
   ];

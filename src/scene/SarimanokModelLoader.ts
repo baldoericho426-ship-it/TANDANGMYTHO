@@ -79,6 +79,7 @@ export interface ParkVillageBlenderAssets {
   restroomPavilion: THREE.Object3D | null;
   entranceFountain: THREE.Object3D | null;
   tandangPhotoArch: THREE.Object3D | null;
+  sampaguitaMoonPhotoArch: THREE.Object3D | null;
   sampaguitaMonumentBase: THREE.Object3D | null;
   lakesideSelfieArch: THREE.Object3D | null;
   cartSorbetes: THREE.Object3D | null;
@@ -129,7 +130,7 @@ let cachedBakunawaTunnelPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedBakunawaCoasterPromise: Promise<BakunawaCoasterAssets> | null = null;
 let cachedSariMascotPromise: Promise<SariMascotModelAsset | null> | null = null;
 
-const MODEL_ASSET_VERSION = 'v52';
+const MODEL_ASSET_VERSION = 'v53';
 
 function resolveModelUrl(filename: string): string {
   const base =
@@ -250,6 +251,7 @@ export function loadParkVillageAssets(maxAniso = 4): Promise<ParkVillageBlenderA
       restroomPavilion: null,
       entranceFountain: null,
       tandangPhotoArch: null,
+      sampaguitaMoonPhotoArch: null,
       sampaguitaMonumentBase: null,
       lakesideSelfieArch: null,
       cartSorbetes: null,
@@ -286,6 +288,7 @@ export function loadParkVillageAssets(maxAniso = 4): Promise<ParkVillageBlenderA
       restroomPavilion: bld?.getObjectByName('Building_RestroomPavilion') ?? null,
       entranceFountain: fnt?.getObjectByName('Prop_EntranceFountain') ?? null,
       tandangPhotoArch: fnt?.getObjectByName('Prop_TandangPhotoArch') ?? null,
+      sampaguitaMoonPhotoArch: fnt?.getObjectByName('Prop_SampaguitaMoonPhotoArch') ?? null,
       sampaguitaMonumentBase: fnt?.getObjectByName('Prop_SampaguitaMonumentBase') ?? null,
       lakesideSelfieArch: fnt?.getObjectByName('Prop_LakesideSelfieArch') ?? null,
       cartSorbetes: cg?.getObjectByName('Cart_Sorbetes') ?? null,

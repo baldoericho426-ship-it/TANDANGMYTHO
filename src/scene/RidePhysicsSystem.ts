@@ -283,7 +283,7 @@ export class RidePhysicsSystem {
   private dTrackLen = 85;
   private dStates: DiwataRaftState[] = [];
   private dPhase: DiwataPhase = 'RAPIDS FLOW';
-  private dStationU = 0.22;
+  private dStationU = 0.2; // Aligned dead-center with the Dual-Bay Wharf & Downstream Pneumatic Stopper!
   private dStationTimer = 0;
   private dStationDone = false;
 
@@ -1867,8 +1867,11 @@ export class RidePhysicsSystem {
         if (this.dPhase === 'DISPATCHING') this.dPhase = 'RAPIDS FLOW';
       }
 
-      const inDockApproach = !this.dStationDone && (distToDock < 0.095 || distToDock > 0.985);
+      const inDockApproach = !this.dStationDone && (distToDock < 0.085 || distToDock > 0.99);
+      const distToDockM = distToDock > 0.5 ? 0 : distToDock * this.dTrackLen;
       if (this.dPhase === 'BOARDING' && this.dStationTimer > 0) {
+        d0.u = this.dStationU;
+        d0.speed = 0;
         if (this.boardingHoldRide === 'diwata') {
           this.dStationTimer = Math.max(this.dStationTimer, 0.55);
         } else {
@@ -1877,12 +1880,14 @@ export class RidePhysicsSystem {
         if (this.dStationTimer <= 0) {
           this.dStationDone = true;
           this.dPhase = 'DISPATCHING';
+          d0.speed = 1.4;
         }
       } else if (inDockApproach) {
         this.dPhase = 'BOARDING';
-        if (d0.speed <= 0.18 || distToDock < 0.015) {
-          this.dStationTimer = 4.8;
+        if (distToDockM <= 0.22 || distToDock > 0.99) {
+          d0.u = this.dStationU;
           d0.speed = 0;
+          this.dStationTimer = 5.2; // Realistic dual-bay offloading + onboarding stop!
         }
       }
     }
@@ -1919,17 +1924,30 @@ export class RidePhysicsSystem {
         wfNear = Math.max(wfNear, THREE.MathUtils.clamp(1 - d / 8.5, 0, 1));
       }
 
-      // Slope- & constriction-driven current flow speed (m/s), with smooth dock stopping for boarding!
+      // Slope- & constriction-driven current flow speed (m/s), with realistic precision docking & river queue buffer!
       const slopeBoost = Math.max(-0.8, -this._t0.y * 14.0);
       const targetFlow = (3.85 + slopeBoost + constrictionBoost + wfNear * 2.2) * st.speedBias;
-      if (isDiwataDocked) {
-        // Hold docked raft at 0 km/h and gently pause the conveyor rafts so they don't pile into the loading dock
-        st.speed = i === 0 ? 0 : Math.max(0, st.speed - 4.8 * dt);
-      } else if (isDiwataBraking) {
-        st.speed = Math.max(0, st.speed - 4.2 * dt);
+      if (i === 0 && isDiwataDocked) {
+        // Hold docked raft at 0 km/h snugly against the lowered downstream pneumatic stopper boom
+        st.speed = 0;
+      } else if (i === 0 && isDiwataBraking) {
+        // Precision channel braking: raft glides along rubber pinch-rollers to a dead stop at dStationU!
+        const remU = forwardArcDelta(st.u, this.dStationU);
+        const remM = remU > 0.5 ? 0 : remU * this.dTrackLen;
+        const desiredDockSpeed = Math.min(2.6, Math.max(0.45, Math.sqrt(2.0 * 1.4 * remM)));
+        st.speed = THREE.MathUtils.lerp(st.speed, desiredDockSpeed, Math.min(1, dt * 5.2));
       } else {
-        st.speed += (targetFlow - st.speed) * Math.min(1, dt * (this.dPhase === 'DISPATCHING' ? 1.8 : 2.4));
-        st.speed = THREE.MathUtils.clamp(st.speed, 0.8, 8.8);
+        // Trailing rafts keep flowing naturally through the rapids, gently queuing ONLY if approaching the docked raft!
+        let queueCap = 8.8;
+        if (i > 0 && (isDiwataDocked || isDiwataBraking) && d0) {
+          const distBehindM = forwardArcDelta(st.u, d0.u) * this.dTrackLen;
+          if (distBehindM < 8.5) {
+            queueCap = Math.max(0, (distBehindM - 3.35) * 0.72);
+          }
+        }
+        const desiredSpd = Math.min(targetFlow, queueCap);
+        st.speed += (desiredSpd - st.speed) * Math.min(1, dt * (this.dPhase === 'DISPATCHING' ? 2.0 : 2.6));
+        st.speed = THREE.MathUtils.clamp(st.speed, queueCap < 0.8 ? 0 : 0.8, 8.8);
       }
 
       st.u = wrap01(st.u + (st.speed / this.dTrackLen) * dt);
@@ -1940,10 +1958,10 @@ export class RidePhysicsSystem {
       const bendLatForce = -st.speed * st.speed * this._curv.dot(this._r0) * 0.55;
       const eddyPush = Math.sin(t * 2.3 + i * 1.9 + st.u * 18) * (0.65 + wfNear * 1.8);
 
-      if (isDiwataDocked && i === 0) {
-        // Hold docked raft steady beside the wooden boarding dock while guests step aboard
+      if ((isDiwataDocked || isDiwataBraking) && i === 0) {
+        // Pull docking raft snugly against the rubber pinch-rollers on the wooden boarding wharf (-0.66m)
         st.latVel *= Math.exp(-8.0 * dt);
-        st.latOffset = THREE.MathUtils.lerp(st.latOffset, -0.58, Math.min(1, dt * 4.0));
+        st.latOffset = THREE.MathUtils.lerp(st.latOffset, -0.66, Math.min(1, dt * 4.5));
       } else {
         st.latVel += (bendLatForce + eddyPush - st.latVel * 1.65) * dt;
         st.latOffset += st.latVel * dt;

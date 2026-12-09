@@ -85,7 +85,8 @@ export const INFILL_EXCLUSIONS: [number, number, number][] = [
   [-7.5, -16.8, 3.6], // NW Fiesta Sorbetes Cart
   [13.8, -14.2, 3.8], // NE Fiesta Kakanin Stall
   [-15.8, 8.6, 3.6], // SW Fiesta Grill Cart
-  [-8.6, 18.8, 4.0], // Standalone 24K Golden Tandang Photo-Op Monument
+  [-8.6, 18.8, 4.0], // West Entrance Fountain Companion: Golden Tandang Selfie Arch Photo-Op Stage
+  [8.6, 18.8, 4.0], // East Entrance Fountain Companion: Sampaguita & Diwata Moon Floral Selfie Arch Stage
   [PARK_MONUMENT_SPECS[0].x, PARK_MONUMENT_SPECS[0].z, 4.0], // San Pedro Sampaguita Blossom Monument Island
   [PARK_MONUMENT_SPECS[1].x, PARK_MONUMENT_SPECS[1].z, 3.8], // Diwata Lotus Water-Basin & Capiz Lantern Monument
   [19.6, -2.2, 4.8], // Diwata Breeze Bahay Kubo Gazebo
@@ -1503,13 +1504,30 @@ export function buildParkInfill(ctx: ParkInfillContext): ParkInfillRuntime {
     villageAssets?.cartInihawGrill
   );
 
-  // Instagrammable Photo-Op Setups: Golden Tandang Selfie Arch Stage + Lakeside Floral Pier Arch
+  // Instagrammable Photo-Op Setups: West Golden Tandang Selfie Arch + East Sampaguita Moon Selfie Arch + Lakeside Floral Pier Arch
   if (villageAssets?.tandangPhotoArch) {
     const photoGrp = new THREE.Group();
     photoGrp.position.set(-8.6, groundY(-8.6, 18.8), 18.8);
     photoGrp.rotation.y = Math.PI * 0.28;
     photoGrp.add(cloneStaticVillageAsset(villageAssets.tandangPhotoArch));
     root.add(photoGrp);
+  }
+  if (villageAssets?.sampaguitaMoonPhotoArch) {
+    const eastPhotoGrp = new THREE.Group();
+    const epx = 8.6;
+    const epz = 18.8;
+    const epy = groundY(epx, epz);
+    eastPhotoGrp.position.set(epx, epy, epz);
+    eastPhotoGrp.rotation.y = -Math.PI * 0.28; // Symmetric East mirror welcoming guests off Main Entrance Avenue!
+    eastPhotoGrp.add(cloneStaticVillageAsset(villageAssets.sampaguitaMoonPhotoArch));
+    // Warm Capiz & Sampaguita lunar glow sprites framing the East Fountain photo stage
+    glow(eastPhotoGrp, 0.0, 3.88, -1.25, 3.8, gWht, true);
+    glow(eastPhotoGrp, -1.18, 2.78, -1.20, 2.4, gGold, true);
+    glow(eastPhotoGrp, 1.18, 2.78, -1.20, 2.4, gGold, true);
+    glow(eastPhotoGrp, -2.18, 1.38, -0.95, 2.1, gGold, true);
+    glow(eastPhotoGrp, 2.18, 1.38, -0.95, 2.1, gGold, true);
+    root.add(eastPhotoGrp);
+    collisionWorld?.addCylinder(epx, epz - 0.65, 1.15, epy, epy + 3.6, true);
   }
   if (villageAssets?.lakesideSelfieArch) {
     const lakeArchGrp = new THREE.Group();

@@ -2850,14 +2850,14 @@ export class TandangMythosEngine {
     this.glow(twArch, 0, 4.78, 0.25, 4.6, this.gGold);
     this.scene.add(twArch);
 
-    // 5D. Agos ng Diwata Timber Raft Boarding Dock & Lantern Arch (Expanded NE Spoke Terminus)
+    // 5D. Agos ng Diwata Dual-Bay Riverside Boarding & Offloading Wharf (Aligned dead-parallel to river tangent at u = 0.20!)
     const diwDock = new THREE.Group();
-    diwDock.position.set(26.4, 0, -16.0);
-    diwDock.rotation.y = -1.246;
-    const diwCos = Math.cos(-1.246);
-    const diwSin = Math.sin(-1.246);
-    for (const sx of [-1.9, 1.9]) {
-      this.collisionWorld.addCylinder(26.4 + sx * diwCos, -16.0 - sx * diwSin, 0.36, 0, 4.2, true);
+    diwDock.position.set(26.35, 0, -16.85);
+    diwDock.rotation.y = -1.481; // Waterfront (-Z) perpendicular to river bank (28.79, -17.07), stairs (+Z) meet NE Spoke!
+    const diwCos = Math.cos(-1.481);
+    const diwSin = Math.sin(-1.481);
+    for (const sx of [-3.85, 3.85]) {
+      this.collisionWorld.addCylinder(26.35 + sx * diwCos, -16.85 - sx * diwSin, 0.42, 0, 4.6, true);
     }
     if (this.diwataAssets?.dock) {
       const dockClone = this.diwataAssets.dock.clone(true);
@@ -2879,14 +2879,29 @@ export class TandangMythosEngine {
       if (this.diwataGateL) markDynamicSubtree(this.diwataGateL);
       if (this.diwataGateR) markDynamicSubtree(this.diwataGateR);
       diwDock.add(dockClone);
-      const diwSign = mkSignPlate('RAFT BOARDING · LOADING QUAY', '#0D3540', '#C2FCFF', 3.4, 0.36);
-      diwSign.position.set(0, 3.88, 0.18);
+
+      // Clear riverside wharf overhead signage + dedicated BOARDING (Left) & EXIT (Right) lane plaques!
+      const diwSign = mkSignPlate('DIWATA RAPIDS · BOARDING & EXIT WHARF', '#0D3540', '#C2FCFF', 5.2, 0.42);
+      diwSign.position.set(0, 4.52, -0.18);
       diwDock.add(diwSign);
-      for (const sx of [-1.9, 1.9]) {
-        this.glow(diwDock, sx, 3.32, 0.42, 3.0, this.gGold, true);
-        this.glow(diwDock, sx * 0.9, 3.46, -2.28, 2.8, this.gGold, true);
+      const boardLaneSign = mkSignPlate('BOARDING ↑', '#0F4D3F', '#C8FFE8', 1.65, 0.30);
+      boardLaneSign.position.set(-1.58, 3.42, -0.22);
+      diwDock.add(boardLaneSign);
+      const exitLaneSign = mkSignPlate('EXIT ↓', '#5E1A22', '#FFE4B8', 1.55, 0.30);
+      exitLaneSign.position.set(0.68, 3.42, -0.22);
+      diwDock.add(exitLaneSign);
+
+      // Grounded stone Arrival Forecourt apron smoothly bridging the NE cobblestone spoke into the foot of the stairs!
+      const forecourtPad = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.42, 0.14, 24), plinthM);
+      forecourtPad.position.set(-0.45, 0.06, 3.35);
+      forecourtPad.receiveShadow = true;
+      diwDock.add(forecourtPad);
+
+      for (const sx of [-3.85, -1.95, 1.95, 3.85]) {
+        this.glow(diwDock, sx, 4.06, -0.18, 2.8, this.gGold, true);
+        this.glow(diwDock, sx, 4.06, -2.28, 2.8, this.gGold, true);
       }
-      this.glow(diwDock, 0, 2.55, -1.95, 4.4, this.gCyan, true);
+      this.glow(diwDock, 0, 2.95, -2.05, 5.2, this.gCyan, true);
 
       // Dedicated Welcoming Pathway Entry Portal right at the start of the Diwata Spoke (18.6, 0, -10.6)!
       if (this.diwataAssets.entryPortal) {
