@@ -17,9 +17,9 @@ import { markDynamicSubtree, markLocalBatchRoot } from './SceneOptimizer';
  *    open-sky 4-bay boarding deck (y = 1.05m). Once riders board and air-gates close, all 4
  *    roosters hoist smoothly back up into their overhead bogie locks and take flight!
  */
-export const SARIMANOK_OVAL_ANCHOR: readonly [number, number, number] = [-33.4, 12.6, -31.2];
-export const SARIMANOK_STATION_CENTER: readonly [number, number, number] = [-33.4, 3.25, -31.2];
-export const SARIMANOK_STATION_YAW = -0.146; // Aligns local -X along station travel vector (-0.9893, 0, -0.1460)
+export const SARIMANOK_OVAL_ANCHOR: readonly [number, number, number] = [-34.2, 12.6, -26.4];
+export const SARIMANOK_STATION_CENTER: readonly [number, number, number] = [-34.2, 3.25, -26.4];
+export const SARIMANOK_STATION_YAW = 0.0; // Dead-parallel (0°) to North & West perimeter walls — 2.4m+ inside North fence!
 export const SARIMANOK_DECK_Y = 1.05;
 export const SARIMANOK_SIDING_LOCAL_Z = -0.03; // Centered cleanly beneath the flattened South straightaway
 export const SARIMANOK_BAY_LOCAL_XS: readonly [number, number, number, number] = [-6.75, -2.25, 2.25, 6.75];
@@ -28,7 +28,7 @@ export const SARIMANOK_WINCH_DROP_M = 9.35; // Exact vertical descent from overh
 const _SAR_COS = Math.cos(SARIMANOK_STATION_YAW);
 const _SAR_SIN = Math.sin(SARIMANOK_STATION_YAW);
 const _OVAL_RX = 18.0;
-const _OVAL_RZ = 8.2;
+const _OVAL_RZ = 7.4;
 
 function _localToWorld(lx: number, y: number, lz: number): [number, number, number] {
   const wx = SARIMANOK_OVAL_ANCHOR[0] + lx * _SAR_COS + lz * _SAR_SIN;

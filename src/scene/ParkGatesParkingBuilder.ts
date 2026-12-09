@@ -305,6 +305,10 @@ export const PARK_SECURITY_PERIMETER_SPANS: readonly SecurityPerimeterSpanSpec[]
   { id: 'east-perimeter', x1: 66.0, z1: -48.0, x2: 66.0, z2: 51.5, outwardSign: 1, isOuterRing: true },
   { id: 'south-east-outer', x1: 66.0, z1: 51.5, x2: 10.8, z2: 51.5, outwardSign: 1, isOuterRing: true },
   { id: 'se-plaza-flank', x1: 10.8, z1: 51.5, x2: 10.8, z2: 65.2, outwardSign: 1, isOuterRing: true },
+
+  // ---- Flush Side Barriers Sealing Twin Ticket Kiosks (±7.35) Straight into Rectilinear Flanks (±10.8) ----
+  { id: 'ticket-west-side', x1: -10.8, z1: 55.0, x2: -7.35, z2: 55.0, outwardSign: -1, isOuterRing: false },
+  { id: 'ticket-east-side', x1: 7.35, z1: 55.0, x2: 10.8, z2: 55.0, outwardSign: -1, isOuterRing: false },
 ];
 
 /** Exact walk-through metal detector checkpoint dimensions (standard 0.84m airport arch opening). */

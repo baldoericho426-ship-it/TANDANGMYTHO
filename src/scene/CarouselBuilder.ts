@@ -1349,37 +1349,35 @@ export function buildGrandCarouselPavilion(opts: CarouselBuildOptions): Carousel
     const rz = Math.sin(a) * 4.6;
     const ph = i * (Math.PI / 2);
 
-    if (slot.kind === 'creature') {
-      // Spiral-fluted solid brass jumper pole with deck floor flange & top brass bushing!
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 4.96, 8), polishedBrassMat);
-      pole.position.set(rx, 2.52, rz);
-      tt.add(pole);
+    // Spiral-fluted solid brass jumper pole, deck floor flange & overhead mechanical rocker arm on ALL 8 mounts (including Royal Kalesa carriages!)
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 4.96, 8), polishedBrassMat);
+    pole.position.set(rx, 2.52, rz);
+    tt.add(pole);
 
-      const spiral = new THREE.Mesh(spiralPoleGeo, antiqueBronzeMat);
-      spiral.position.set(rx, 0.08, rz);
-      tt.add(spiral);
+    const spiral = new THREE.Mesh(spiralPoleGeo, antiqueBronzeMat);
+    spiral.position.set(rx, 0.08, rz);
+    tt.add(spiral);
 
-      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.09, 10), polishedBrassMat);
-      flange.position.set(rx, 0.1, rz);
-      tt.add(flange);
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.09, 10), polishedBrassMat);
+    flange.position.set(rx, 0.1, rz);
+    tt.add(flange);
 
-      // Real Exposed Overhead Mechanical Brass Rocker Arm radiating from center core to this pole!
-      const rockerPivot = new THREE.Group();
-      rockerPivot.position.set(Math.cos(a) * 1.85, 4.78, Math.sin(a) * 1.85);
-      rockerPivot.rotation.y = -a;
-      const armBeam = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.09, 0.09), antiqueBronzeMat);
-      armBeam.position.set(1.4, 0, 0);
-      rockerPivot.add(armBeam);
-      const camJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 8), polishedBrassMat);
-      camJoint.rotation.x = Math.PI / 2;
-      camJoint.position.set(2.75, 0, 0);
-      rockerPivot.add(camJoint);
-      markLocalBatchRoot(rockerPivot);
-      tt.add(rockerPivot);
-      overheadRockers.push({ pivot: rockerPivot, ph });
-    }
+    // Real Exposed Overhead Mechanical Brass Rocker Arm radiating from center core to this pole!
+    const rockerPivot = new THREE.Group();
+    rockerPivot.position.set(Math.cos(a) * 1.85, 4.78, Math.sin(a) * 1.85);
+    rockerPivot.rotation.y = -a;
+    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.09, 0.09), antiqueBronzeMat);
+    armBeam.position.set(1.4, 0, 0);
+    rockerPivot.add(armBeam);
+    const camJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 8), polishedBrassMat);
+    camJoint.rotation.x = Math.PI / 2;
+    camJoint.position.set(2.75, 0, 0);
+    rockerPivot.add(camJoint);
+    markLocalBatchRoot(rockerPivot);
+    tt.add(rockerPivot);
+    overheadRockers.push({ pivot: rockerPivot, ph });
 
-    const mountBy = slot.kind === 'carriage' ? 0.1 : 0.72;
+    const mountBy = slot.kind === 'carriage' ? 0.62 : 0.72;
     const obj = slot.build();
     obj.rotation.y = slot.kind === 'creature' ? -a + Math.PI / 2 : -a;
     obj.position.set(rx, mountBy, rz);

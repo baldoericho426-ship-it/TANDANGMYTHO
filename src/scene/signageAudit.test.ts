@@ -250,6 +250,15 @@ test('360-degree security perimeter seals all sides and ticket/checkpoint flanks
   assert.equal(flankE.x1, flankE.x2);
   assert.ok(Math.abs(flankW.x1) < 12.0 && Math.abs(flankE.x1) < 12.0, 'Flank walls must stay clear of Parking Lots A/B (±12.5)');
 
+  // 3. Verify flush Ticket Booth side barriers seal both Twin Ticket Kiosks (±7.35) cleanly to flanks (±10.8)
+  const tkW = byId.get('ticket-west-side');
+  const tkE = byId.get('ticket-east-side');
+  assert.ok(tkW && tkE);
+  assert.equal(tkW.x1, -10.8);
+  assert.equal(tkW.x2, -7.35);
+  assert.equal(tkE.x1, 7.35);
+  assert.equal(tkE.x2, 10.8);
+
   // 4. Verify outward anti-climb overhang leans outward away from park center (0, 0) on every outer boundary wall
   for (const span of PARK_SECURITY_PERIMETER_SPANS) {
     if (!span.isOuterRing || span.id.startsWith('exit-')) continue;

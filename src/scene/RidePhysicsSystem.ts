@@ -2246,9 +2246,9 @@ export class RidePhysicsSystem {
         // Mythical creature mounts face local +X (galloping forward pitch)
         r.m.rotation.z = gallopVel * 0.065;
       } else {
-        // Royal kalesa carriages stay grounded on their 4 wheels with gentle rocking pitch
-        r.m.position.y = r.by;
-        r.m.rotation.x = gallopVel * 0.025;
+        // Royal Kalesa carriages now ride brass jumper poles with smooth synchronized up-and-down bobbing & gentle pitch!
+        r.m.position.y = Math.max(r.by - 0.34, r.by + lift);
+        r.m.rotation.x = gallopVel * 0.055;
       }
     }
   }
