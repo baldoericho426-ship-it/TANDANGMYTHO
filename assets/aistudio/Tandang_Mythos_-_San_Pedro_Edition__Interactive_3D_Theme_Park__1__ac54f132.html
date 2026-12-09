@@ -1,0 +1,1773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tandang Mythos: San Pedro Edition — Interactive 3D Theme Park</title>
+
+  <!-- Google Fonts: Cinzel (Mythical Display) & Plus Jakarta Sans (Clean UI) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            maroon: { DEFAULT: '#6B1426', deep: '#240A10', light: '#8E1D35' },
+            gold: { DEFAULT: '#D4AF37', bright: '#FFD275', pale: '#FFF2C9' },
+            forest: { DEFAULT: '#1B4332', deep: '#0B2118' },
+            cyanbio: { DEFAULT: '#2DF3FF' },
+            twilight: { DEFAULT: '#060D22' }
+          },
+          fontFamily: {
+            myth: ['Cinzel', 'Georgia', 'serif'],
+            sans: ['Plus Jakarta Sans', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Three.js r128 + OrbitControls (Reliable Global Scripts) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #060D22; color: #FBF4E4; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      user-select: none;
+    }
+    #viewport { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; }
+    #viewport canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+
+    /* Glassmorphic Royal Maroon & Twilight Surfaces */
+    .glass {
+      background: linear-gradient(145deg, rgba(107, 20, 38, 0.82), rgba(10, 20, 44, 0.85));
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(212, 175, 55, 0.44);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 228, 160, 0.16);
+    }
+    .modal-glass {
+      background: linear-gradient(155deg, rgba(36, 10, 16, 0.96), rgba(11, 22, 44, 0.96) 56%, rgba(16, 42, 30, 0.96));
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(212, 175, 55, 0.5);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.74);
+    }
+    .gold-text {
+      background: linear-gradient(135deg, #FFF5CF 0%, #E8C167 55%, #C48F24 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .guide-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .guide-scroll::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.45); border-radius: 9999px; }
+
+    /* Projected 3D Landmark Pins */
+    #pins-layer { position: fixed; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; }
+    .pin-3d { position: absolute; top: 0; left: 0; pointer-events: auto; transform: translate3d(-9999px, -9999px, 0); will-change: transform, opacity; }
+    .pin-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 6px; border-radius: 9999px;
+      background: linear-gradient(135deg, rgba(107, 20, 38, 0.92), rgba(9, 19, 42, 0.92));
+      border: 1px solid rgba(212, 175, 55, 0.72); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5);
+      color: #FFF4D4; font-size: 10px; font-weight: 600; white-space: nowrap; cursor: pointer;
+      transform: translate(-50%, -100%); transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .pin-pill:hover { transform: translate(-50%, -108%) scale(1.06); border-color: #FFD275; }
+    .pin-stem {
+      position: absolute; left: 0; top: 0; width: 1.5px; height: 10px;
+      background: linear-gradient(to bottom, rgba(212, 175, 55, 0.85), transparent);
+      transform: translateX(-50%); pointer-events: none;
+    }
+
+    /* Scroll Rail Labels & SVG Map Pulse */
+    .rail-btn .rail-lbl { opacity: 0; transform: translateX(6px); transition: all 0.18s ease; pointer-events: none; }
+    .rail-btn:hover .rail-lbl, .rail-btn.active .rail-lbl { opacity: 1; transform: translateX(0); }
+    .svg-node { cursor: pointer; transition: filter 0.15s ease; }
+    .svg-node:hover { filter: drop-shadow(0 0 8px rgba(255, 210, 117, 0.95)); }
+    @keyframes mapPulse { 0% { transform: scale(0.85); opacity: 0.95; } 85% { transform: scale(2.25); opacity: 0; } 100% { transform: scale(2.25); opacity: 0; } }
+    .svg-pulse { transform-box: fill-box; transform-origin: center; animation: mapPulse 1.8s ease-out infinite; }
+    #loader { transition: opacity 0.45s ease, visibility 0.45s ease; }
+    #loader.fade-out { opacity: 0; visibility: hidden; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <!-- Sleek Loading Curtain (Guaranteed Dismissed in finally + 2.5s Fallback) -->
+  <div id="loader" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-b from-[#070E26] via-[#1B0C18] to-[#081915] p-6 text-center">
+    <div class="w-14 h-14 rounded-2xl bg-maroon/90 border border-gold/70 flex items-center justify-center shadow-[0_0_28px_rgba(212,175,55,0.45)] mb-4 animate-pulse">
+      <svg class="w-8 h-8 text-gold-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="8" cy="12" r="3.4"/><path d="M11.4 12H20.5M17.8 12v3M15 12v2.1" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <h1 class="font-myth text-xl sm:text-2xl font-bold gold-text tracking-widest">TANDANG MYTHOS</h1>
+    <p class="text-xs text-amber-100/80 mt-1">San Pedro Edition · Unlocking the Gateway to Philippine Legends...</p>
+  </div>
+
+  <!-- 3D WebGL Viewport & Projected Pins Layer -->
+  <div id="viewport" aria-label="Tandang Mythos: San Pedro Edition 3D Theme Park"></div>
+  <div id="pins-layer" aria-label="Interactive 3D Landmark Pins"></div>
+
+  <!-- Top Glassmorphic HUD Bar -->
+  <header class="fixed top-0 left-0 right-0 z-30 pointer-events-none p-2 sm:p-3 flex flex-wrap items-center justify-between gap-2">
+    <!-- Brand -->
+    <div class="pointer-events-auto glass rounded-2xl px-3 py-1.5 flex items-center gap-2">
+      <div class="w-7 h-7 rounded-xl bg-maroon-deep/90 border border-gold/60 flex items-center justify-center shrink-0">
+        <svg class="w-4 h-4 text-gold-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="8" cy="12" r="3.2"/><path d="M11.2 12H20M17.5 12v2.8M14.8 12v2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div>
+        <span class="block font-myth text-xs sm:text-sm font-bold gold-text tracking-wider leading-none">TANDANG MYTHOS</span>
+        <span class="block text-[9px] sm:text-[10px] text-amber-100/75 leading-tight mt-0.5">San Pedro Edition</span>
+      </div>
+    </div>
+
+    <!-- Mode Switcher -->
+    <nav class="pointer-events-auto glass rounded-2xl sm:rounded-full p-1 flex items-center gap-1 order-3 xl:order-2 w-full xl:w-auto justify-center flex-wrap" aria-label="Navigation Modes">
+      <button id="btn-scroll" type="button" class="px-3 py-1.5 rounded-full text-[11px] font-semibold transition bg-gradient-to-r from-maroon-light to-maroon text-gold-bright border border-gold/60 shadow">Free Scroll Tour</button>
+      <button id="btn-explore" type="button" class="px-3 py-1.5 rounded-full text-[11px] font-semibold transition text-amber-100/80 hover:text-gold-bright">Free Explore 3D</button>
+      <button id="btn-pov" type="button" class="px-3 py-1.5 rounded-full text-[11px] font-semibold transition text-amber-100/80 hover:text-gold-bright">Ride POV</button>
+      <button id="btn-exit-pov" type="button" class="hidden px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-900/90 hover:bg-red-800 text-amber-50 border border-gold/50 transition">Exit POV</button>
+    </nav>
+
+    <!-- Utility Toggles & Park Guide Trigger -->
+    <div class="pointer-events-auto flex items-center gap-1.5 order-2 xl:order-3 flex-wrap justify-end">
+      <button id="btn-pins" type="button" class="glass rounded-full px-2.5 py-1.5 text-[10px] sm:text-[11px] font-semibold text-gold-bright hover:bg-maroon/80 transition">Pins: On</button>
+      <button id="btn-orbit" type="button" class="glass rounded-full px-2.5 py-1.5 text-[10px] sm:text-[11px] font-semibold text-amber-100/85 hover:text-gold-bright transition">Auto-Orbit: Off</button>
+      <button id="btn-quality" type="button" class="glass rounded-full px-2.5 py-1.5 text-[10px] sm:text-[11px] font-semibold text-amber-100 hover:text-gold-bright transition">Quality: High</button>
+      <span id="fps-badge" class="hidden sm:inline-flex glass rounded-full px-2.5 py-1.5 text-[10px] font-semibold text-emerald-300 tabular-nums">60 FPS</span>
+      <button id="btn-guide" type="button" title="Park Guide & Interactive Map (M)" class="rounded-full px-3 py-1.5 text-[10px] sm:text-[11px] font-bold bg-gradient-to-r from-gold-bright via-gold to-[#B98D26] text-maroon-deep border border-gold-pale/80 shadow-[0_0_14px_rgba(212,175,55,0.45)] hover:brightness-110 active:scale-95 transition flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l5.447 2.724A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
+        <span>Park Guide &amp; Map</span>
+        <kbd class="hidden md:inline-block px-1 rounded bg-maroon-deep/20 text-[9px] font-extrabold">M</kbd>
+      </button>
+    </div>
+  </header>
+
+  <!-- Right-Side 9-Stop Vertical Progress Rail (Free Scroll Tour) -->
+  <nav id="scroll-rail" aria-label="Scenic Tour Stops" class="fixed right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col items-end pointer-events-auto">
+    <div class="relative flex flex-col items-end gap-2 py-2 px-1.5 rounded-2xl glass">
+      <div class="absolute right-[13px] top-4 bottom-4 w-0.5 bg-white/15 rounded-full overflow-hidden pointer-events-none">
+        <div id="rail-fill" class="w-full bg-gradient-to-b from-gold-bright via-gold to-cyanbio rounded-full" style="height:0%;"></div>
+      </div>
+      <div id="rail-stops" class="relative z-10 flex flex-col items-end gap-2"></div>
+    </div>
+  </nav>
+
+  <!-- Collapsible Bottom-Left Bilingual Lore / Focus Info Card -->
+  <aside id="lore-card" class="fixed bottom-3 sm:bottom-4 left-3 sm:left-4 z-20 w-[calc(100%-3.8rem)] sm:w-[25.5rem] max-w-md pointer-events-auto">
+    <div class="glass rounded-2xl overflow-hidden">
+      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="card-badge" class="text-[10px] font-bold tracking-[0.16em] text-gold-bright tabular-nums">01 / 09</span>
+            <span id="card-tag" class="px-2 py-0.5 rounded-full text-[9px] font-semibold bg-forest/90 text-amber-100 border border-gold/35">Twilight Panorama</span>
+          </div>
+          <h2 id="card-title" class="font-myth text-sm sm:text-base font-bold gold-text truncate mt-0.5">Grand Twilight Overview</h2>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="btn-card-pov" type="button" class="hidden px-2.5 py-1 rounded-xl bg-gradient-to-r from-maroon-light to-maroon border border-gold/60 text-gold-bright text-[10px] font-semibold hover:brightness-110 transition">Launch Ride POV</button>
+          <button id="btn-toggle-lore" type="button" aria-label="Collapse lore card" class="w-8 h-8 rounded-xl bg-white/5 hover:bg-maroon/80 border border-gold/30 flex items-center justify-center text-gold-bright transition">
+            <svg id="lore-chev" class="w-4 h-4 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="lore-body" class="px-3.5 pb-3 pt-1 border-t border-gold/15 space-y-1.5">
+        <p id="card-tl" class="text-[11px] sm:text-xs text-amber-50/95 leading-snug"></p>
+        <p id="card-en" class="text-[10px] sm:text-[11px] text-amber-100/70 italic leading-snug"></p>
+        <div id="card-nav" class="pt-1 flex items-center justify-between text-[10px] text-gold/85">
+          <span>Scroll · Swipe · Arrow Keys</span>
+          <div class="flex items-center gap-1">
+            <button id="btn-prev" type="button" class="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-maroon/80 border border-gold/30 text-amber-100 transition">Prev</button>
+            <button id="btn-next" type="button" class="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-maroon/80 border border-gold/30 text-amber-100 transition">Next</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Ride POV Selector Bar & Live Telemetry -->
+  <div id="pov-dock" class="hidden fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-2xl pointer-events-auto flex flex-col items-center gap-2">
+    <div class="glass rounded-full px-4 py-1.5 flex items-center gap-2.5 text-[11px] sm:text-xs max-w-full overflow-hidden">
+      <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0"></span>
+      <span id="pov-name" class="font-myth font-bold gold-text truncate">Tilaok Laban sa Bakunawa</span>
+      <span class="text-gold/40 shrink-0">|</span>
+      <span id="pov-tel" class="font-mono text-[10px] sm:text-[11px] text-cyanbio tabular-nums whitespace-nowrap">ALT 12m · 64 km/h</span>
+    </div>
+    <div id="pov-bar" class="glass rounded-2xl sm:rounded-full p-1 flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full"></div>
+  </div>
+
+  <!-- Non-blocking WebGL Error Notice -->
+  <div id="err-box" class="hidden fixed inset-0 z-50 items-center justify-center p-6 bg-twilight/95">
+    <div class="glass rounded-2xl p-6 max-w-md text-center space-y-3">
+      <h2 class="font-myth text-lg text-gold-bright font-bold">3D Viewport Notice</h2>
+      <p id="err-msg" class="text-xs sm:text-sm text-amber-100/85">WebGL could not initialize on this device.</p>
+      <button type="button" onclick="location.reload()" class="px-4 py-2 rounded-xl bg-maroon border border-gold/55 text-gold-bright text-xs font-semibold">Reload</button>
+    </div>
+  </div>
+
+  <!-- 4-Tab Park Guide & Interactive Sunrise Hub-and-Spoke Map Modal -->
+  <div id="guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-title" class="fixed inset-0 z-50 hidden items-center justify-center p-2.5 sm:p-5 bg-black/70 backdrop-blur-sm">
+    <div class="modal-glass relative w-full max-w-5xl max-h-[92vh] rounded-3xl flex flex-col overflow-hidden text-amber-50">
+      <div class="px-4 sm:px-6 py-3.5 border-b border-gold/25 flex items-center justify-between gap-3 bg-maroon-deep/75">
+        <div class="min-w-0">
+          <h2 id="guide-title" class="font-myth text-sm sm:text-lg font-bold gold-text tracking-wider truncate">Tandang Mythos: San Pedro Edition</h2>
+          <p class="text-[10px] sm:text-xs text-amber-100/75 truncate">Interactive Park Map, Concept Proposal, 5 Mythical Rides &amp; Facilities Guide</p>
+        </div>
+        <button id="btn-close-guide" type="button" aria-label="Close Park Guide" class="w-9 h-9 rounded-xl bg-white/5 hover:bg-maroon-light border border-gold/35 flex items-center justify-center text-gold-bright transition shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="px-3 sm:px-6 py-2.5 border-b border-gold/20 bg-black/25 flex items-center gap-2 overflow-x-auto no-scrollbar" role="tablist">
+        <button data-tab="map" type="button" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition">1. Interactive Map</button>
+        <button data-tab="concept" type="button" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition">2. Concept &amp; Story</button>
+        <button data-tab="rides" type="button" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition">3. 5 Mythical Rides</button>
+        <button data-tab="facilities" type="button" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition">4. Layout &amp; Facilities</button>
+      </div>
+      <div id="guide-body" class="guide-scroll flex-1 overflow-y-auto p-4 sm:p-6"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+         0. SAFE DOM HELPERS & GUARANTEED LOADER DISMISSAL
+         ===================================================================== */
+      const $ = (id) => document.getElementById(id);
+      const on = (id, ev, fn, opts) => { const el = $(id); if (el) el.addEventListener(ev, fn, opts); };
+      function dismissLoader() {
+        const l = $('loader');
+        if (l && !l.classList.contains('fade-out')) l.classList.add('fade-out');
+      }
+      // 2.5s unconditional safety fallback so the loading curtain can never hang
+      setTimeout(dismissLoader, 2500);
+
+      /* =====================================================================
+         1. DATA-DRIVEN PARK CONTENT (CONCEPT, 5 RIDES, FACILITIES, 9 STOPS)
+         ===================================================================== */
+      const CONCEPT = {
+        name: 'Tandang Mythos (San Pedro Edition)',
+        tagTL: '"Buksan ang tarangkahan ng alamat at liparin ang saya sa tahanan ng Gintong Tandang!"',
+        tagEN: '"Unlock the gateway to Philippine legends and soar into mythical adventure!"',
+        theme: 'Filipino Mythology — Isang mahiwagang kaharian na hango sa Kambal na Tandang, Gintong Susi, at Sampaguita sa sikat na Welcome Arch ng San Pedro, pinagsama sa mga alamat ng Pilipinas tulad ng Sarimanok, Bakunawa, at mga Diwata.',
+        markets: [
+          ['Pamilya', 'Weekend bonding, Dap-ay Feast Hall dining, at pampamilyang rides tulad ng Grand Carousel at River Rapids.'],
+          ['Barkada & Gen Z', 'Thrill-seekers para sa Bakunawa Coaster, Sarimanok Flying Coaster, Drop Tower, at twilight photo spots.'],
+          ['School Field Trips', 'Educational Philippine folklore & San Pedro cultural heritage immersion.'],
+          ['Local & Foreign Tourists', 'World-class showcase ng mitolohiyang Pilipino sa Gateway to Laguna.']
+        ],
+        logo: 'Isang matikas na Gintong Tandang na nakabuka ang makukulay na pakpak (inspired by Sarimanok), may dalawang gintong susi sa ilalim, at nakapalibot ang puting bulaklak ng sampaguita.',
+        palette: [
+          { name: 'Royal Maroon', hex: '#6B1426', role: 'Heritage & Pavilions' },
+          { name: 'Antique Gold', hex: '#D4AF37', role: 'Gintong Susi & Sun' },
+          { name: 'Forest Green', hex: '#1B4332', role: 'Valley & Sampaguita' }
+        ],
+        connection: 'Ang arko ng San Pedro ay kilala sa dalawang tandang (rooster) at gintong susi na sumisimbolo kay San Pedro Apostol at sa lungsod bilang Gateway to Laguna. Sa Tandang Mythos, binibigyan ng malikhaing buhay ang mga simbolong ito sa mundo ng mitolohiyang Pilipino: ang Kambal na Tandang ang nagsisilbing tagapagbantay ng tarangkahan at ng Gintong Susi na nagbubukas ng lagusan patungo sa kaharian ng mga alamat.',
+        layoutNote: 'Gumagamit ang parke ng Sunrise Hub-and-Spoke Layout kung saan nasa gitna ang Central Plaza at kumakalat ang mga daan patungo sa limang rides tulad ng sinag ng araw. Tinitiyak ng disenyong ito ang maayos na crowd flow, madaling paghahanap ng mga pasilidad, mabilis na pag-responde ng first aid, at mataas na benta ng souvenirs bago lumabas ang mga bisita.'
+      };
+
+      const ATTRACTIONS = [
+        {
+          id: 'sarimanok', num: 1, name: 'Lipad ng Sarimanok', short: 'R1: Sarimanok',
+          type: 'Suspended Flying Coaster', thrill: 'High', riders: 'Barkada, Teens, Thrill-seekers',
+          loc: 'Top Left Wing (Thrill Zone)', color: '#F5CB5C', sx: 174, sy: 126,
+          world: [-24, 15, -26], pin: [-24, 21.5, -26], viewPos: [-6, 23, -6], viewTgt: [-24, 15, -26],
+          descTL: 'Sasakay ang mga bisita sa nakabiting upuan na nagbibigay ng pakiramdam na parang lumilipad sa likod ng mahiwagang Tandang at Sarimanok. Dumadaan ang riles sa ibabaw ng mga makukulay na puno at palamuti sa itaas ng Sunrise Hub.',
+          descEN: 'Elevated pale-gold curved monorail on slender white pillars sweeping above the misty hills with 4 swinging Sarimanok carriages.'
+        },
+        {
+          id: 'bakunawa', num: 2, name: 'Tilaok Laban sa Bakunawa', short: 'R2: Bakunawa',
+          type: 'Indoor/Outdoor Roller Coaster', thrill: 'Extreme', riders: 'Barkada, Adrenaline Junkies',
+          loc: 'Left Wing (Thrill Zone)', color: '#FF6B2B', sx: 110, sy: 222,
+          world: [-34, 8, -4], pin: [-34, 18.2, -4], viewPos: [-14, 16, 17], viewTgt: [-34, 8.2, -4],
+          descTL: 'Isang mabilis na roller coaster na may madilim na tunnel at matinding pagliko. Tutulungan ng mga sakay ang Gintong Tandang na makarating sa tuktok upang tumilaok at gisingin ang araw bago ito lamunin ni Bakunawa.',
+          descEN: 'Fiery-orange illuminated coaster with sweeping hills, a full central vertical loop above the twilight lake, and a red-eyed Bakunawa cavern.'
+        },
+        {
+          id: 'gintongsusi', num: 3, name: 'Tore ng Gintong Susi', short: 'R3: Gintong Susi',
+          type: 'Drop Tower', thrill: 'High', riders: 'Teens, Adults',
+          loc: 'Top Right Wing (Thrill Zone)', color: '#FFE58F', sx: 416, sy: 118,
+          world: [16, 18, -34], pin: [16, 42.5, -34], viewPos: [0, 23, -8], viewTgt: [16, 19, -34],
+          descTL: 'Isang mataas na tore na hinulma mula sa disenyo ng gintong susi sa Welcome Arch ng San Pedro. Dahan-dahang iaakyat hanggang tuktok kung saan matatanaw ang buong parke bago biglang ihulog pababa.',
+          descEN: 'Illuminated antique-gold filigree drop tower crowned with a massive horizontal 3D Golden Key and 360-degree free-fall gondola.'
+        },
+        {
+          id: 'diwata', num: 4, name: 'Agos ng Diwata at Sampaguita', short: 'R4: Diwata Rapids',
+          type: 'River Rapids / Water Ride', thrill: 'Moderate', riders: 'Pamilya, Barkada',
+          loc: 'Upper Right Wing (Nature & Water Zone)', color: '#2DF3FF', sx: 472, sy: 218,
+          world: [34, 4, -14], pin: [34, 13.5, -14], viewPos: [16, 17, 6], viewTgt: [34, 4.5, -14],
+          descTL: 'Pampamilyang water raft ride na nagbibigay ng preskong karanasan. Babagtasin ng bilog na balsa ang mabilis na agos na napapalibutan ng nagliliwanag na puting sampaguita at kuweba ng mga diwata ng tubig.',
+          descEN: 'Bioluminescent cyan river rapids with 3 cascading waterfalls, mist spray, 3 glowing purple/emerald/gold Diwata caves, and giant Sampaguita blossoms.'
+        },
+        {
+          id: 'carousel', num: 5, name: 'Karwahe ng Kambal na Tandang', short: 'R5: Carousel',
+          type: 'Grand Mythical Carousel', thrill: 'Mild / Family', riders: 'Mga Bata, Pamilya, Seniors',
+          loc: 'Lower Right Wing (Family Zone)', color: '#FF9E64', sx: 462, sy: 334,
+          world: [26, 4.5, 14], pin: [26, 13.5, 14], viewPos: [11, 11, 29], viewTgt: [26, 4.5, 14],
+          descTL: 'Makulay at pampamilyang carousel kung saan maaaring sumakay ang mga bata, magulang, at nakatatanda sa mga inukit na gintong tandang at mahiwagang karwahe—pangunahing photo spot sa parke.',
+          descEN: 'Royal Maroon & Antique Cream striped double-lit carousel draped in fairy lights with 8 bobbing golden roosters and royal carriages.'
+        }
+      ];
+
+      const FACILITIES = [
+        {
+          id: 'arch', req: 'Entrance / Ticketing Booth', name: 'Tarangkahan ng San Pedro', short: 'Entrance Arch',
+          loc: 'Bottom Center', color: '#FFF2C9', sx: 300, sy: 484,
+          world: [0, 5, 44], pin: [0, 14.2, 44], viewPos: [8, 11.5, 66], viewTgt: [0, 5.5, 44],
+          purpose: 'Hango mismo sa Welcome Arch ng San Pedro na may kambal na tandang; pangunahing pasukan, ticketing, at security check.',
+          en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and a radiant sunburst.'
+        },
+        {
+          id: 'klinika', req: 'First Aid / Info Booth', name: 'Klinika ng Babaylan & Info Hub', short: 'Klinika & Info',
+          loc: 'Bottom Right', color: '#FB7185', sx: 446, sy: 442,
+          world: [28, 2.5, 34], pin: [28, 7.2, 34], viewPos: [16, 9.5, 48], viewTgt: [28, 2.5, 34],
+          purpose: 'Nakapuwesto malapit sa entrance para sa agarang serbisyong medikal, lost-and-found, at gabay sa mga bisita.',
+          en: 'Warm-lit medical first-aid pavilion, lost-and-found desk, and visitor info booth near the entrance.'
+        },
+        {
+          id: 'plaza', req: 'Food Court', name: 'Dap-ay Feast Hall', short: 'Dap-ay Plaza',
+          loc: 'Central Plaza (Center Hub)', color: '#FFCE73', sx: 300, sy: 274,
+          world: [0, 3, -2], pin: [0, 9.8, -2], viewPos: [-12, 13.5, 17], viewTgt: [0, 3.8, -2],
+          purpose: 'Sentrong pahingahan at kainan ng mga pamilya na naghahain ng mga pagkaing Pinoy at pagkain mula sa Laguna.',
+          en: 'Lantern-lit Filipino feast pavilion with umbrella-shaded dining courtyard at the center of the park.'
+        },
+        {
+          id: 'agimat', req: 'Souvenir Shop', name: 'Tindahan ng Agimat', short: 'Agimat Shop',
+          loc: 'Bottom Left (Beside Exit)', color: '#D4AF37', sx: 136, sy: 422,
+          world: [-28, 2.5, 34], pin: [-28, 7.6, 34], viewPos: [-16, 9.5, 49], viewTgt: [-28, 2.5, 34],
+          purpose: 'Estratehikong nakadikit sa labasan upang mapadaan ang mga bisita bago umuwi para sa mga keychain, t-shirt, at agimat souvenirs.',
+          en: 'Warm glowing souvenir shop with striped awning strategically placed beside the South Exit Gate.'
+        },
+        {
+          id: 'restrooms', req: 'Restrooms', name: 'Main & Extra Restrooms (3 Units)', short: 'WC Main',
+          loc: 'Central Plaza, Left Wing, & Right Wing', color: '#38BDF8', sx: 374, sy: 288,
+          world: [13, 1.5, 5], pin: null, viewPos: [3, 9.5, 17], viewTgt: [13, 1.5, 5],
+          purpose: 'Tatlong estratehikong lokasyon upang hindi na kailangang maglakad nang malayo mula sa anumang ride.',
+          en: 'Three compact restroom pavilions placed at Central Plaza, Left Wing, and Right Wing.'
+        },
+        {
+          id: 'exit', req: 'Exit', name: 'South Exit Gate', short: 'South Exit',
+          loc: 'Bottom Left', color: '#A3E635', sx: 194, sy: 484,
+          world: [-22, 2, 42], pin: null, viewPos: [-12, 9.5, 56], viewTgt: [-22, 2.2, 42],
+          purpose: 'Hiwalay sa Entrance upang maiwasan ang pagsisikip ng tao sa pagpasok at paglabas ng parke.',
+          en: 'Dedicated South Exit Gate beside Tindahan ng Agimat to keep crowd dispersal smooth.'
+        }
+      ];
+
+      const EXTRA_MAP_NODES = [
+        {
+          id: 'sunrise', name: 'Sunrise Hub Pavilion', short: 'Sunrise Hub', kind: 'Center Hub Monument', color: '#FFD275',
+          sx: 300, sy: 112, world: [0, 6, -24], pin: [0, 14.5, -24], viewPos: [10, 12.5, -7], viewTgt: [0, 6, -24], pov: null,
+          descTL: 'Simbolo ng Sunrise Hub-and-Spoke layout na may ginintuang sinag ng araw sa likod ng Dap-ay Feast Hall.',
+          descEN: 'Iconic glowing golden sunburst facade with radiating sun-ray spires and warm arched gateway.'
+        },
+        {
+          id: 'wc-left', name: 'Extra Restrooms (Left Wing)', short: 'WC Left', kind: 'Restrooms · Unit 2 of 3', color: '#38BDF8',
+          sx: 88, sy: 304, world: [-34, 1.5, 2], pin: null, viewPos: [-22, 9.5, 14], viewTgt: [-34, 1.5, 2], pov: null,
+          descTL: 'Palikuran sa Left Wing malapit sa Tilaok Laban sa Bakunawa at Thrill Zone.',
+          descEN: 'West wing restroom pavilion serving Thrill Zone coaster guests.'
+        },
+        {
+          id: 'wc-right', name: 'Extra Restrooms (Right Wing)', short: 'WC Right', kind: 'Restrooms · Unit 3 of 3', color: '#38BDF8',
+          sx: 516, sy: 398, world: [36, 1.5, 22], pin: null, viewPos: [25, 9.5, 34], viewTgt: [36, 1.5, 22], pov: null,
+          descTL: 'Palikuran sa Right Wing malapit sa Grand Carousel at Klinika ng Babaylan.',
+          descEN: 'East wing restroom pavilion serving Family & Nature Zone guests.'
+        }
+      ];
+
+      const ALL_NODES = [
+        ...ATTRACTIONS.map(a => ({ id: a.id, name: a.name, short: a.short, kind: `Ride ${a.num} · ${a.thrill}`, color: a.color, sx: a.sx, sy: a.sy, world: a.world, pin: a.pin, viewPos: a.viewPos, viewTgt: a.viewTgt, pov: a.id, descTL: a.descTL, descEN: a.descEN })),
+        ...FACILITIES.map(f => ({ id: f.id, name: f.name, short: f.short, kind: f.req, color: f.color, sx: f.sx, sy: f.sy, world: f.world, pin: f.pin, viewPos: f.viewPos, viewTgt: f.viewTgt, pov: null, descTL: f.purpose, descEN: f.en })),
+        ...EXTRA_MAP_NODES
+      ];
+
+      const TOUR_STOPS = [
+        { short: 'Overview', tag: 'Twilight Panorama', title: 'Grand Twilight Overview', pov: null, pos: [0, 44, 86], tgt: [0, 6, -4],
+          tl: 'Maligayang pagdating sa Tandang Mythos: San Pedro Edition—isang mahiwagang kaharian ng mitolohiyang Pilipino sa gitna ng maulap na kabundukan.',
+          en: 'Welcome to Tandang Mythos: San Pedro Edition—built on the Sunrise Hub-and-Spoke layout beneath glowing twilight skies.' },
+        { short: 'Arch', tag: 'Gateway Landmark', title: 'Tarangkahan ng San Pedro', pov: null, pos: [8, 11.5, 65], tgt: [0, 5.5, 44],
+          tl: 'Hango sa Welcome Arch ng San Pedro—binabantayan ng Kambal na Tandang at Gintong Susi patungo sa kaharian ng mga alamat.',
+          en: 'San Pedro Welcome Arch guarded by twin sculpted white roosters (Kambal na Tandang) and an 8-pointed sunburst.' },
+        { short: 'Plaza', tag: 'Central Hub · Food Court', title: 'Dap-ay Feast Hall & Sunrise Hub', pov: null, pos: [-12, 13.5, 17], tgt: [0, 4.5, -12],
+          tl: 'Sentrong kainan ang Dap-ay Feast Hall sa Central Plaza, habang ang Sunrise Hub sa likuran ay nagpapakalat ng mga daan tulad ng sinag ng araw.',
+          en: 'Lantern-lit Filipino dining court with green umbrellas framing the glowing 9-ray Sunrise Hub Pavilion.' },
+        { short: 'Bakunawa', tag: 'Ride 2 · Extreme', title: 'Tilaok Laban sa Bakunawa', pov: 'bakunawa', pos: [-14, 16, 17], tgt: [-34, 8.2, -4],
+          tl: ATTRACTIONS[1].descTL, en: ATTRACTIONS[1].descEN },
+        { short: 'Sarimanok', tag: 'Ride 1 · High Thrill', title: 'Lipad ng Sarimanok', pov: 'sarimanok', pos: [-6, 23, -6], tgt: [-24, 15, -26],
+          tl: ATTRACTIONS[0].descTL, en: ATTRACTIONS[0].descEN },
+        { short: 'Gintong Susi', tag: 'Ride 3 · High Thrill', title: 'Tore ng Gintong Susi', pov: 'gintongsusi', pos: [0, 23, -8], tgt: [16, 19, -34],
+          tl: ATTRACTIONS[2].descTL, en: ATTRACTIONS[2].descEN },
+        { short: 'Diwata', tag: 'Ride 4 · Moderate', title: 'Agos ng Diwata at Sampaguita', pov: 'diwata', pos: [16, 17, 6], tgt: [34, 4.5, -14],
+          tl: ATTRACTIONS[3].descTL, en: ATTRACTIONS[3].descEN },
+        { short: 'Carousel', tag: 'Ride 5 · Family', title: 'Karwahe ng Kambal na Tandang', pov: 'carousel', pos: [11, 11, 29], tgt: [26, 4.5, 14],
+          tl: ATTRACTIONS[4].descTL, en: ATTRACTIONS[4].descEN },
+        { short: 'Facilities', tag: 'Souvenirs · First Aid · Exit', title: 'Tindahan ng Agimat & Klinika ng Babaylan', pov: null, pos: [0, 22, 60], tgt: [0, 2.5, 34],
+          tl: 'Nasa kaliwa ang Tindahan ng Agimat katabi ng South Exit Gate, at nasa kanan ang Klinika ng Babaylan para sa agarang serbisyo.',
+          en: 'Striped-awning souvenir shop beside the separate South Exit Gate balanced by the First Aid & Info Hub.' }
+      ];
+
+      /* =====================================================================
+         2. PROCEDURAL CANVAS TEXTURES & CUSTOM TWILIGHT / WATER SHADERS
+         ===================================================================== */
+      function mkTex(w, h, draw, rx = 1, ry = 1) {
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        draw(c.getContext('2d'), w, h);
+        const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
+        if (rx > 1 || ry > 1) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); }
+        return t;
+      }
+
+      const TEX = {
+        glow: (c0, c1) => mkTex(128, 128, ctx => {
+          const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+          g.addColorStop(0, c0); g.addColorStop(0.38, c1); g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+        }),
+        mist: () => mkTex(256, 256, ctx => {
+          const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
+          g.addColorStop(0, 'rgba(182,212,248,0.34)'); g.addColorStop(0.55, 'rgba(120,160,210,0.12)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 256);
+        }),
+        arch: () => mkTex(1024, 256, ctx => {
+          const g = ctx.createLinearGradient(0, 0, 0, 256);
+          g.addColorStop(0, '#FFF8E2'); g.addColorStop(0.55, '#FBE5AE'); g.addColorStop(1, '#DDB769');
+          ctx.fillStyle = g; ctx.fillRect(0, 0, 1024, 256);
+          ctx.strokeStyle = '#6B1426'; ctx.lineWidth = 12; ctx.strokeRect(12, 12, 1000, 232);
+          ctx.strokeStyle = '#D4AF37'; ctx.lineWidth = 5; ctx.strokeRect(28, 28, 968, 200);
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#8E1D35'; ctx.font = '700 30px Georgia, serif'; ctx.fillText('W E L C O M E   T O', 512, 66);
+          ctx.fillStyle = '#4A0E1C'; ctx.font = '800 108px Georgia, serif'; ctx.fillText('SAN PEDRO', 512, 162);
+        }),
+        sign: (txt, bg = '#6B1426', fg = '#FFD275', badge = null) => mkTex(512, 128, ctx => {
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 128);
+          ctx.strokeStyle = '#D4AF37'; ctx.lineWidth = 7; ctx.strokeRect(6, 6, 500, 116);
+          if (badge === 'cross') {
+            ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(68, 64, 34, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#E0283A'; ctx.fillRect(58, 42, 20, 44); ctx.fillRect(46, 54, 44, 20);
+          } else if (badge === 'wc') {
+            ctx.fillStyle = '#1E5A88'; ctx.fillRect(34, 28, 68, 72);
+            ctx.fillStyle = '#FFF'; ctx.font = '700 30px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('WC', 68, 66);
+          }
+          ctx.fillStyle = fg; ctx.font = '700 30px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(txt, badge ? 292 : 256, 66);
+        }),
+        filigree: () => mkTex(256, 512, ctx => {
+          ctx.fillStyle = '#360E18'; ctx.fillRect(0, 0, 256, 512);
+          ctx.strokeStyle = '#FFD275'; ctx.lineWidth = 10; ctx.strokeRect(10, 8, 236, 496);
+          for (let i = 0; i < 4; i++) {
+            const y0 = i * 128, ym = y0 + 64;
+            ctx.strokeStyle = '#D4AF37'; ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.moveTo(22, y0 + 10); ctx.lineTo(234, y0 + 118); ctx.moveTo(234, y0 + 10); ctx.lineTo(22, y0 + 118); ctx.stroke();
+            ctx.strokeStyle = '#FFE89E'; ctx.lineWidth = 5;
+            ctx.beginPath(); ctx.moveTo(128, y0 + 14); ctx.lineTo(220, ym); ctx.lineTo(128, y0 + 114); ctx.lineTo(36, ym); ctx.closePath(); ctx.stroke();
+            const rg = ctx.createRadialGradient(128, ym, 4, 128, ym, 26);
+            rg.addColorStop(0, '#FFF8D6'); rg.addColorStop(0.5, '#FFBF4C'); rg.addColorStop(1, 'rgba(91,16,34,0)');
+            ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(128, ym, 26, 0, Math.PI * 2); ctx.fill();
+          }
+        }, 1, 3),
+        stripes: () => mkTex(512, 128, ctx => {
+          for (let i = 0; i < 16; i++) {
+            ctx.fillStyle = i % 2 === 0 ? '#6B1426' : '#F3E1B8'; ctx.fillRect(i * 32, 0, 32, 128);
+            ctx.fillStyle = '#D4AF37'; ctx.fillRect(i * 32, 0, 3, 128);
+          }
+          ctx.fillStyle = '#D4AF37'; ctx.fillRect(0, 114, 512, 14);
+        }),
+        cobble: () => mkTex(256, 256, ctx => {
+          ctx.fillStyle = '#C4AA84'; ctx.fillRect(0, 0, 256, 256);
+          for (let r = 0; r < 12; r++) for (let c = -1; c <= 8; c++) {
+            const v = 178 + Math.floor(Math.sin(r * 11 + c * 7) * 14);
+            ctx.fillStyle = `rgb(${v + 18},${v + 2},${v - 20})`;
+            ctx.fillRect(c * 32 + (r % 2) * 16 + 1.5, r * 21.3 + 1.5, 29, 18.5);
+          }
+        }, 5, 5),
+        lawn: () => mkTex(256, 256, ctx => {
+          ctx.fillStyle = '#122E1E'; ctx.fillRect(0, 0, 256, 256);
+          for (let i = 0; i < 900; i++) {
+            ctx.fillStyle = `rgba(${10 + (i % 14)},${36 + (i % 34)},${20 + (i % 14)},0.34)`;
+            ctx.fillRect((i * 73) % 256, (i * 137) % 256, 3, 3);
+          }
+        }, 16, 16)
+      };
+
+      function createSkyShader() {
+        return new THREE.ShaderMaterial({
+          side: THREE.BackSide, depthWrite: false, uniforms: { uTime: { value: 0 } },
+          vertexShader: 'varying vec3 vW; void main(){ vW=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.0); }',
+          fragmentShader: `
+            uniform float uTime; varying vec3 vW;
+            float h3(vec3 p){ p=fract(p*0.3183099+0.1)*17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+            void main(){
+              vec3 d=normalize(vW); float h=clamp(d.y,-0.08,1.0);
+              vec3 col=mix(vec3(0.22,0.15,0.38), vec3(0.08,0.13,0.32), smoothstep(-0.02,0.25,h));
+              col=mix(col, vec3(0.024,0.052,0.168), smoothstep(0.22,0.78,h));
+              float al=max(dot(d, normalize(vec3(0.26,0.045,-0.96))), 0.0);
+              float b=exp(-abs(d.y-0.042)*10.0);
+              col+=vec3(0.60,0.22,0.46)*pow(al,2.0)*b*0.68 + vec3(0.98,0.45,0.28)*pow(al,4.2)*b*0.92;
+              col+=vec3(1.0,0.76,0.40)*pow(al,10.0)*exp(-abs(d.y-0.025)*15.0)*0.72;
+              float s=h3(floor(d*185.0));
+              if(s>0.9963 && h>0.14) col+=vec3(0.96,0.97,1.0)*(0.55+0.45*sin(uTime*2.3+s*220.0))*smoothstep(0.14,0.4,h);
+              gl_FragColor=vec4(col,1.0);
+            }`
+        });
+      }
+
+      function createWaterShader(isRapids) {
+        return new THREE.ShaderMaterial({
+          transparent: true, side: THREE.DoubleSide, uniforms: { uTime: { value: 0 } },
+          vertexShader: 'varying vec2 vUv; varying vec3 vW; void main(){ vUv=uv; vW=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.0); }',
+          fragmentShader: isRapids ? `
+            uniform float uTime; varying vec2 vUv;
+            void main(){
+              float bank=abs(vUv.x-0.5)*2.0;
+              float f=sin(vUv.y*34.0-uTime*4.6+sin(vUv.x*9.0)*1.3)*0.5+0.5;
+              vec3 col=mix(vec3(0.04,0.44,0.68), vec3(0.18,0.96,1.0), 0.55+0.35*sin(vUv.y*16.0-uTime*3.0));
+              col=mix(col, vec3(0.88,1.0,1.0), smoothstep(0.55,0.95,f)*0.68 + smoothstep(0.64,0.96,bank)*0.55);
+              gl_FragColor=vec4(col, smoothstep(1.0,0.86,bank)*0.95);
+            }` : `
+            uniform float uTime; varying vec2 vUv; varying vec3 vW;
+            void main(){
+              float r=length((vUv-0.5)*2.0);
+              float w=sin(vW.x*1.8+uTime*1.4)*cos(vW.z*2.0-uTime*1.1);
+              vec3 col=mix(vec3(0.05,0.11,0.28), vec3(0.26,0.40,0.70), 0.48+w*0.14);
+              col=mix(col, vec3(0.92,0.48,0.36), smoothstep(0.55,0.0,abs(vUv.x-0.48))*0.42);
+              col+=vec3(1.0,0.52,0.16)*smoothstep(0.55,0.05,vUv.y)*(0.35+0.25*max(w,0.0));
+              gl_FragColor=vec4(col, smoothstep(1.0,0.82,r)*0.94);
+            }`
+        });
+      }
+
+      function createWaterfallShader() {
+        return new THREE.ShaderMaterial({
+          transparent: true, side: THREE.DoubleSide, depthWrite: false, uniforms: { uTime: { value: 0 } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+          fragmentShader: `
+            uniform float uTime; varying vec2 vUv;
+            void main(){
+              float st=sin(vUv.y*28.0+uTime*8.4+sin(vUv.x*22.0)*2.0)*0.5+0.5;
+              vec3 col=mix(vec3(0.20,0.92,1.0), vec3(0.94,1.0,1.0), st*0.7 + smoothstep(0.22,0.0,vUv.y)*0.5);
+              float edge=smoothstep(0.0,0.14,vUv.x)*smoothstep(1.0,0.86,vUv.x);
+              gl_FragColor=vec4(col, edge*(0.7+0.25*st));
+            }`
+        });
+      }
+
+      /* =====================================================================
+         3. TWIST-FREE PARALLEL-TRANSPORT FRAMES & SCULPTED PROPS
+         ===================================================================== */
+      function buildCoasterFrames(curve, n) {
+        const pts = [], tans = [], ups = [], rights = [], q = new THREE.Quaternion();
+        for (let i = 0; i <= n; i++) {
+          const u = i === n ? 0 : i / n;
+          pts.push(curve.getPointAt(u)); tans.push(curve.getTangentAt(u).normalize());
+        }
+        const r0 = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), tans[0]).normalize();
+        const u0 = new THREE.Vector3().crossVectors(tans[0], r0).normalize();
+        ups.push(u0); rights.push(r0);
+        for (let i = 1; i <= n; i++) {
+          q.setFromUnitVectors(tans[i - 1], tans[i]);
+          const up = ups[i - 1].clone().applyQuaternion(q).normalize();
+          const rt = new THREE.Vector3().crossVectors(up, tans[i]).normalize();
+          up.crossVectors(tans[i], rt).normalize();
+          ups.push(up); rights.push(rt);
+        }
+        let twist = Math.acos(THREE.MathUtils.clamp(ups[n].dot(u0), -1, 1));
+        if (new THREE.Vector3().crossVectors(ups[n], u0).dot(tans[0]) < 0) twist = -twist;
+        for (let i = 1; i <= n; i++) {
+          ups[i].applyAxisAngle(tans[i], twist * (i / n)).normalize();
+          rights[i].crossVectors(ups[i], tans[i]).normalize();
+        }
+        return { pts, tans, ups, rights, n };
+      }
+
+      function sampleFrame(f, u, p, t, up, rt) {
+        const w = ((u % 1) + 1) % 1, x = w * f.n, i0 = Math.floor(x), i1 = (i0 + 1) % f.n, a = x - i0;
+        p.lerpVectors(f.pts[i0], f.pts[i1], a);
+        t.lerpVectors(f.tans[i0], f.tans[i1], a).normalize();
+        up.lerpVectors(f.ups[i0], f.ups[i1], a).normalize();
+        rt.crossVectors(up, t).normalize(); up.crossVectors(t, rt).normalize();
+      }
+
+      function buildRibbon(curve, segs, wFn) {
+        const pos = [], uvs = [], idx = [], up = new THREE.Vector3(0, 1, 0), rt = new THREE.Vector3();
+        for (let i = 0; i <= segs; i++) {
+          const u = i / segs, p = curve.getPointAt(u), t = curve.getTangentAt(u).normalize();
+          rt.crossVectors(up, t).normalize(); const hw = wFn(u) * 0.5;
+          pos.push(p.x - rt.x * hw, p.y, p.z - rt.z * hw, p.x + rt.x * hw, p.y, p.z + rt.z * hw);
+          uvs.push(0, u, 1, u);
+          if (i < segs) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        g.setIndex(idx); g.computeVertexNormals(); return g;
+      }
+
+      function makeRooster(scale, isGold) {
+        const g = new THREE.Group();
+        const bM = isGold
+          ? new THREE.MeshStandardMaterial({ color: 0xF5CB5C, emissive: 0xB87E18, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.78 })
+          : new THREE.MeshStandardMaterial({ color: 0xF8F2E6, emissive: 0x3D2E1C, emissiveIntensity: 0.22, roughness: 0.35 });
+        const aM = isGold
+          ? new THREE.MeshStandardMaterial({ color: 0x8E1D35, emissive: 0x4A0E1C, emissiveIntensity: 0.35 })
+          : new THREE.MeshStandardMaterial({ color: 0xD4AF37, metalness: 0.7 });
+        const torso = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 8), bM); torso.scale.set(1.25, 0.9, 0.75); torso.position.y = 1.35; g.add(torso);
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.35, 7), bM); neck.position.set(0.75, 2.15, 0); neck.rotation.z = -0.22; g.add(neck);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 7), bM); head.position.set(0.92, 2.82, 0); g.add(head);
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.42, 6), aM); beak.rotation.z = -Math.PI / 2 - 0.15; beak.position.set(1.32, 2.78, 0); g.add(beak);
+        for (let i = 0; i < 3; i++) {
+          const lb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 5), isGold ? aM : bM);
+          lb.scale.set(0.9, 1.4, 0.45); lb.position.set(0.76 + i * 0.16, 3.16, 0); g.add(lb);
+        }
+        [[3.05, -1.8, 0, 0.22], [2.75, -1.65, 0.22, 0.15], [2.75, -1.65, -0.22, 0.15]].forEach(([h, r, z, rad]) => {
+          const tail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+            new THREE.Vector3(-0.7, 1.48, z * 0.4), new THREE.Vector3(-1.35, h * 0.85, z * 0.8),
+            new THREE.Vector3(r, h, z), new THREE.Vector3(r - 0.3, h - 0.6, z)
+          ]), 8, rad, 5, false), bM);
+          tail.scale.set(1, 1, 0.56); g.add(tail);
+        });
+        for (const sz of [-0.22, 0.22]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.9, 6), bM); leg.position.set(0.05, 0.45, sz); g.add(leg);
+        }
+        g.scale.setScalar(scale); return g;
+      }
+
+      function makeCarriage() {
+        const g = new THREE.Group();
+        const mM = new THREE.MeshStandardMaterial({ color: 0x6B1426, roughness: 0.36 });
+        const gM = new THREE.MeshStandardMaterial({ color: 0xD4AF37, emissive: 0xA87616, emissiveIntensity: 0.65, metalness: 0.78 });
+        const tub = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.72, 1.5), mM); tub.position.y = 0.58; g.add(tub);
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 1.58), gM); trim.position.y = 0.95; g.add(trim);
+        for (const sx of [-0.5, 0.5]) for (const sz of [-0.6, 0.6]) {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 6), gM); p.position.set(sx, 1.45, sz); g.add(p);
+          const w = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.05, 6, 10), gM); w.rotation.y = Math.PI / 2; w.position.set(sx * 1.16, 0.28, sz * 0.85); g.add(w);
+        }
+        const rf = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.65, 8), gM); rf.position.y = 2.22; g.add(rf);
+        return g;
+      }
+
+      /* =====================================================================
+         4. MAIN 3D THEME PARK APPLICATION
+         ===================================================================== */
+      class TandangMythosPark {
+        constructor() {
+          this.vp = $('viewport'); this.pinsEl = $('pins-layer');
+          this.mode = 'scroll'; this.povRide = 'bakunawa'; this.pinsOn = true;
+          this.eco = false; this.orbit = false; this.loreClosed = false;
+          this.guideOpen = false; this.tab = 'map'; this.selMap = 'arch'; this.nearMap = 'arch';
+          this.tProg = 0; this.sProg = 0; this.stopIdx = 0; this.fly = null;
+
+          // Zero-GC scratch objects
+          this._d = new THREE.Object3D(); this._m4 = new THREE.Matrix4();
+          this._v0 = new THREE.Vector3(); this._v1 = new THREE.Vector3(); this._v2 = new THREE.Vector3();
+          this._v3 = new THREE.Vector3(); this._v4 = new THREE.Vector3(); this._vp = new THREE.Vector3();
+          this._upRef = new THREE.Vector3(0, 1, 0);
+          this._mouse = { x: 0, y: 0 };
+
+          this.clock = new THREE.Clock(); this.uTimes = []; this.mist = [];
+          this.sprays = []; this.optGlows = []; this.guests = []; this.pins = []; this.eyes = [];
+          this.fpsN = 0; this.fpsT = performance.now();
+
+          this.init();
+        }
+
+        init() {
+          try {
+            if (typeof THREE === 'undefined') throw new Error('Three.js r128 script failed to load.');
+            this.setupScene();
+            this.buildEnvironment();
+            this.buildArchitecture();
+            this.buildRides();
+            this.buildLightsFoliageGuests();
+            this.setupUI();
+            this.renderer.render(this.scene, this.camera);
+            this.animate();
+          } catch (err) {
+            console.error(err);
+            if ($('err-msg')) $('err-msg').textContent = `WebGL Error: ${err.message}`;
+            if ($('err-box')) { $('err-box').classList.remove('hidden'); $('err-box').classList.add('flex'); }
+          } finally {
+            dismissLoader();
+          }
+        }
+
+        setupScene() {
+          this.scene = new THREE.Scene();
+          this.scene.fog = new THREE.FogExp2(0x09132B, 0.0042);
+
+          const w = window.innerWidth, h = window.innerHeight;
+          this.camera = new THREE.PerspectiveCamera(46, w / h, 0.4, 460);
+          this.camera.position.set(...TOUR_STOPS[0].pos);
+
+          this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+          this.renderer.setSize(w, h);
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          this.renderer.toneMappingExposure = 1.15;
+          this.renderer.outputEncoding = THREE.sRGBEncoding;
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+          this.vp.appendChild(this.renderer.domElement);
+
+          // Zero-lag Additive Glow Sprite Materials
+          const mkGlow = (c0, c1, col, op = 0.78) => new THREE.SpriteMaterial({
+            map: TEX.glow(c0, c1), color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false
+          });
+          this.gGold = mkGlow('rgba(255,242,190,0.96)', 'rgba(255,176,62,0.42)', 0xFFD275);
+          this.gFire = mkGlow('rgba(255,214,130,0.96)', 'rgba(255,92,24,0.46)', 0xFF7B2B, 0.85);
+          this.gCyan = mkGlow('rgba(205,253,255,0.95)', 'rgba(45,243,255,0.42)', 0x2DF3FF, 0.74);
+          this.gPurp = mkGlow('rgba(240,195,255,0.94)', 'rgba(176,72,255,0.42)', 0xC66BFF);
+          this.gEmer = mkGlow('rgba(195,255,220,0.94)', 'rgba(42,235,130,0.42)', 0x3DF09A);
+          this.gWht  = mkGlow('rgba(255,255,255,0.92)', 'rgba(185,248,255,0.34)', 0xF0FEFF, 0.65);
+
+          this.controls = typeof THREE.OrbitControls === 'function'
+            ? new THREE.OrbitControls(this.camera, this.renderer.domElement)
+            : { target: new THREE.Vector3(), enabled: false, autoRotate: false, update() {}, addEventListener() {} };
+          this.controls.enableDamping = true; this.controls.dampingFactor = 0.065;
+          this.controls.target.set(...TOUR_STOPS[0].tgt);
+          this.controls.maxPolarAngle = Math.PI / 2 - 0.03; this.controls.minPolarAngle = 0.12;
+          this.controls.minDistance = 8; this.controls.maxDistance = 148;
+          this.controls.autoRotateSpeed = 0.65; this.controls.enabled = false;
+          this.controls.addEventListener('start', () => { this.fly = null; });
+
+          // Twilight Lighting Rig
+          this.scene.add(new THREE.HemisphereLight(0x4C6BB0, 0x153A26, 0.94));
+          this.duskKey = new THREE.DirectionalLight(0x7B99DC, 0.76);
+          this.duskKey.position.set(-46, 70, 56); this.duskKey.castShadow = true;
+          this.duskKey.shadow.mapSize.set(1024, 1024);
+          Object.assign(this.duskKey.shadow.camera, { near: 10, far: 215, left: -68, right: 68, top: 68, bottom: -68 });
+          this.duskKey.shadow.bias = -0.0006; this.scene.add(this.duskKey);
+          const rim = new THREE.DirectionalLight(0xFF9662, 0.6); rim.position.set(36, 26, -110); this.scene.add(rim);
+          const hubL = new THREE.PointLight(0xFFD275, 3.6, 56, 1.35); hubL.position.set(0, 12, 2); this.scene.add(hubL);
+        }
+
+        glow(parent, x, y, z, s, mat = this.gGold, opt = false) {
+          const sp = new THREE.Sprite(mat); sp.position.set(x, y, z); sp.scale.set(s, s, 1); parent.add(sp);
+          if (opt) this.optGlows.push(sp); return sp;
+        }
+
+        groundY(x, z) {
+          const d = Math.hypot(x / 64, (z - 2) / 56);
+          let y = 0;
+          if (d > 0.92) {
+            const b = THREE.MathUtils.smoothstep(d, 0.92, 1.85);
+            y = Math.max(0, b * ((d - 0.92) * 23 + Math.sin(x * 0.042) * Math.cos(z * 0.039) * 14 + Math.cos((x + z) * 0.025) * 10 + 6));
+            if (z > 48 && Math.abs(x) < 38) y *= 0.15;
+          }
+          const ld = Math.hypot((x + 36) / 14.5, (z - 18) / 9.5);
+          if (ld < 1.15) y -= (1.15 - ld) * 1.15;
+          const hd = Math.hypot((x + 34) / 19, (z + 32) / 14);
+          if (hd < 1.15) y += Math.pow(1.15 - hd, 1.5) * 6.0;
+          const cd = Math.hypot((x - 38) / 16, (z + 16) / 13);
+          if (cd < 1.15) y += Math.pow(1.15 - cd, 1.45) * 8.2;
+          return y;
+        }
+
+        buildEnvironment() {
+          // Twilight Sky Dome + Drifting Valley Mist
+          const skyMat = createSkyShader(); this.uTimes.push(skyMat.uniforms.uTime);
+          this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(310, 32, 20), skyMat));
+          const mTex = TEX.mist();
+          [[-68, 9, -28, 54], [-56, 6, 18, 42], [-22, 11, -60, 60], [22, 11, -60, 60], [62, 10, -24, 52], [62, 7.5, 16, 44]].forEach(([x, y, z, s], i) => {
+            const p = new THREE.Mesh(new THREE.PlaneGeometry(s, s * 0.5), new THREE.MeshBasicMaterial({ map: mTex, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide }));
+            p.position.set(x, y, z); p.rotation.y = i * 0.55 - 0.7; this.scene.add(p);
+            this.mist.push({ m: p, bx: x, sp: 0.15 + (i % 3) * 0.05, ph: i * 1.4 });
+          });
+
+          // Mountain Valley Terrain
+          const geo = new THREE.PlaneGeometry(360, 360, 88, 88); geo.rotateX(-Math.PI / 2);
+          const pos = geo.attributes.position;
+          for (let i = 0; i < pos.count; i++) pos.setY(i, this.groundY(pos.getX(i), pos.getZ(i)));
+          geo.computeVertexNormals();
+          const ter = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: TEX.lawn(), color: 0x1A422B, roughness: 0.92 }));
+          ter.receiveShadow = true; this.scene.add(ter);
+
+          // Reflective Twilight Lake (Lower-Left beside Bakunawa)
+          const lakeM = createWaterShader(false); this.uTimes.push(lakeM.uniforms.uTime);
+          const lake = new THREE.Mesh(new THREE.CircleGeometry(13, 32), lakeM);
+          lake.rotation.x = -Math.PI / 2; lake.scale.set(1.18, 0.76, 1); lake.position.set(-36, -0.06, 18); this.scene.add(lake);
+          const rkM = new THREE.MeshStandardMaterial({ color: 0x1D2B26, roughness: 0.9, flatShading: true });
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2, r = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0 + (i % 3) * 0.4, 0), rkM);
+            r.position.set(-36 + Math.cos(a) * 14.5, 0.25, 18 + Math.sin(a) * 9.5); r.scale.set(1.3, 0.65, 1); this.scene.add(r);
+          }
+
+          // Sunrise Hub-and-Spoke Cobblestone Plaza & Pathways
+          const pM = new THREE.MeshStandardMaterial({ map: TEX.cobble(), color: 0xDFC9A4, roughness: 0.76 });
+          const cM = new THREE.MeshStandardMaterial({ color: 0xF5E3BD, emissive: 0x734E1A, emissiveIntensity: 0.26, roughness: 0.58 });
+          const path = (x1, z1, x2, z2, w = 3.8) => {
+            const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz), g = new THREE.Group();
+            const d = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, len), pM); d.receiveShadow = true; g.add(d);
+            for (const s of [-1, 1]) { const cb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, len), cM); cb.position.set(s * (w * 0.5 + 0.1), 0.03, 0); g.add(cb); }
+            g.position.set((x1 + x2) * 0.5, 0.05, (z1 + z2) * 0.5); g.rotation.y = Math.atan2(dx, dz); this.scene.add(g);
+          };
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 14.8, 0.16, 36), pM); hub.position.y = 0.06; hub.receiveShadow = true; this.scene.add(hub);
+          const curb = new THREE.Mesh(new THREE.RingGeometry(14.4, 15.0, 36), cM); curb.rotation.x = -Math.PI / 2; curb.position.y = 0.16; this.scene.add(curb);
+          const court = new THREE.Mesh(new THREE.CylinderGeometry(9.4, 9.8, 0.14, 24), pM); court.position.set(0, 0.05, 44); court.receiveShadow = true; this.scene.add(court);
+          const cPl = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 9.5, 0.14, 26), pM); cPl.position.set(26, 0.05, 14); cPl.receiveShadow = true; this.scene.add(cPl);
+          [[0, 14, 0, 62, 7.0], [0, -11, 0, -23, 5.4], [7.5, -10, 16, -32, 3.6], [12.5, -5.5, 29, -11, 3.6],
+           [12, 4.5, 24.5, 13, 4.2], [9.5, 10.5, 27, 33, 3.5], [-9.5, 10.5, -27, 33, 3.5], [-12.5, -3, -24, -4, 3.6],
+           [-9.5, -10.5, -22, -23, 3.5], [-28, 34, -22, 42, 3.2], [-14, 1.5, -34, 2, 2.8], [26, 15, 36, 22, 2.8],
+           [6, 37, 26, 33, 2.6], [-6, 37, -26, 33, 2.6]].forEach(p => path(...p));
+        }
+
+        buildArchitecture() {
+          const stM = new THREE.MeshStandardMaterial({ color: 0xF5ECD6, roughness: 0.42 });
+          const gdM = new THREE.MeshStandardMaterial({ color: 0xD4AF37, emissive: 0xA8731A, emissiveIntensity: 0.78, metalness: 0.72, roughness: 0.26 });
+          const obM = new THREE.MeshStandardMaterial({ color: 0xFFF9E2, emissive: 0xFFD275, emissiveIntensity: 1.9 });
+          const rfM = new THREE.MeshStandardMaterial({ color: 0x4C141E, roughness: 0.62 });
+          const wdM = new THREE.MeshStandardMaterial({ color: 0x6E4226, roughness: 0.76 });
+          const wnM = new THREE.MeshStandardMaterial({ color: 0xFFEBA8, emissive: 0xFFB03B, emissiveIntensity: 1.7 });
+
+          // 1. Tarangkahan ng San Pedro (Bottom Center)
+          const arch = new THREE.Group(); arch.position.set(0, 0, 44);
+          for (const s of [-1, 1]) {
+            const px = s * 5.2;
+            const b1 = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.7, 3.1), stM); b1.position.set(px, 0.35, 0); b1.castShadow = true; arch.add(b1);
+            const sh = new THREE.Mesh(new THREE.BoxGeometry(1.75, 9.4, 1.75), stM); sh.position.set(px, 5.4, 0); sh.castShadow = true; arch.add(sh);
+            const ks = new THREE.Mesh(new THREE.BoxGeometry(0.32, 6.2, 1.86), gdM); ks.position.set(px, 5.5, 0); arch.add(ks);
+            const kr = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.08, 7, 14), gdM); kr.position.set(px, 8.8, 0.94); arch.add(kr);
+            const ob = new THREE.Mesh(new THREE.SphereGeometry(0.88, 12, 10), obM); ob.position.set(px, 11.2, 0); arch.add(ob);
+            this.glow(arch, px, 11.2, 0, 5.5);
+
+            const ped = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.3, 3.0), stM); ped.position.set(s * 7.5, 1.15, 0.55); ped.castShadow = true; arch.add(ped);
+            const rim = new THREE.Mesh(new THREE.BoxGeometry(3.65, 0.2, 3.15), obM); rim.position.set(s * 7.5, 2.38, 0.55); arch.add(rim);
+            const r = makeRooster(1.36, false); r.position.set(s * 7.5, 2.48, 0.55); r.rotation.y = s === -1 ? 0.14 : Math.PI - 0.14; arch.add(r);
+          }
+          const sp = new THREE.Shape();
+          sp.moveTo(-5, 6.4); sp.quadraticCurveTo(0, 8.3, 5, 6.4); sp.lineTo(5, 9.0); sp.quadraticCurveTo(0, 10.9, -5, 9.0); sp.closePath();
+          const bGeo = new THREE.ExtrudeGeometry(sp, { depth: 1.36, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.1, bevelSegments: 2 });
+          bGeo.translate(0, 0, -0.68);
+          const br = new THREE.Mesh(bGeo, stM); br.castShadow = true; arch.add(br);
+          const aTex = TEX.arch(), aMat = new THREE.MeshStandardMaterial({ map: aTex, emissiveMap: aTex, emissive: 0xFFE29E, emissiveIntensity: 0.82 });
+          for (const z of [0.8, -0.8]) {
+            const pl = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.1), aMat); pl.position.set(0, 8.45, z); if (z < 0) pl.rotation.y = Math.PI; arch.add(pl);
+          }
+
+          // Radiant 8-pointed golden-orange sunburst emblem in arch opening
+          const sb = new THREE.Group(); sb.position.set(0, 5.45, 0);
+          const co = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.3, 14), new THREE.MeshStandardMaterial({ color: 0xFF4F12, emissive: 0xFF3E08, emissiveIntensity: 1.9 }));
+          co.rotation.x = Math.PI / 2; sb.add(co);
+          const ryM = new THREE.MeshStandardMaterial({ color: 0xFFD275, emissive: 0xFF931A, emissiveIntensity: 2.0 });
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2, ray = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.32, 4), ryM);
+            ray.position.set(Math.cos(a) * 1.25, Math.sin(a) * 1.25, 0); ray.rotation.z = a - Math.PI / 2; sb.add(ray);
+          }
+          this.glow(sb, 0, 0, 0.25, 5.8, this.gFire); arch.add(sb); this.sunburst = sb;
+          const al = new THREE.PointLight(0xFFC25C, 3.5, 32, 1.4); al.position.set(0, 7.2, 2.8); arch.add(al);
+          this.scene.add(arch);
+
+          // 2. Dap-ay Feast Hall (Center Hub) + Instanced Umbrella Dining Tables
+          const hall = new THREE.Group(); hall.position.set(0, 0, -2);
+          const wlM = new THREE.MeshStandardMaterial({ color: 0xEBD4AB, roughness: 0.55 });
+          const hb = new THREE.Mesh(new THREE.BoxGeometry(13.6, 3.8, 6.4), wlM); hb.position.y = 2.1; hb.castShadow = true; hall.add(hb);
+          for (let i = -2; i <= 2; i++) for (const z of [3.23, -3.23]) {
+            const wn = new THREE.Mesh(new THREE.PlaneGeometry(i === 0 ? 1.9 : 1.35, i === 0 ? 2.4 : 1.7), wnM);
+            wn.position.set(i * 2.55, i === 0 ? 1.6 : 2.0, z); if (z < 0) wn.rotation.y = Math.PI; hall.add(wn);
+          }
+          const hrf = new THREE.Mesh(new THREE.ConeGeometry(11.4, 3.4, 4), rfM); hrf.rotation.y = Math.PI / 4; hrf.scale.set(1.15, 1, 0.65); hrf.position.y = 5.95; hrf.castShadow = true; hall.add(hrf);
+          const dpT = TEX.sign('DAP-AY FEAST HALL');
+          const dpS = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 0.96), new THREE.MeshStandardMaterial({ map: dpT, emissiveMap: dpT, emissive: 0xFFDF8C, emissiveIntensity: 0.78 }));
+          dpS.position.set(0, 4.15, 3.45); hall.add(dpS);
+          this.glow(hall, 0, 2.8, 4.2, 8.6);
+          const hl = new THREE.PointLight(0xFFB347, 3.4, 28, 1.45); hl.position.set(0, 3.8, 5.6); hall.add(hl);
+          this.scene.add(hall);
+
+          const tbls = [[-6.5, 4.0], [-3.2, 4.3], [3.2, 4.3], [6.5, 4.0], [-7.2, 7.2], [-3.8, 7.6], [3.8, 7.6], [7.2, 7.2], [-4.5, 10.2], [0, 10.5], [4.5, 10.2]];
+          const canI = new THREE.InstancedMesh(new THREE.ConeGeometry(1.48, 0.56, 8), new THREE.MeshStandardMaterial({ color: 0x1B4332, roughness: 0.72 }), tbls.length);
+          const polI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 2.35, 6), gdM, tbls.length);
+          const topI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.84, 0.84, 0.1, 8), wdM, tbls.length);
+          tbls.forEach(([x, z], i) => {
+            this._d.rotation.set(0, 0, 0); this._d.scale.set(1, 1, 1);
+            this._d.position.set(x, 2.52, z); this._d.updateMatrix(); canI.setMatrixAt(i, this._d.matrix);
+            this._d.position.set(x, 1.32, z); this._d.updateMatrix(); polI.setMatrixAt(i, this._d.matrix);
+            this._d.position.set(x, 0.90, z); this._d.updateMatrix(); topI.setMatrixAt(i, this._d.matrix);
+          });
+          [canI, polI, topI].forEach(m => { m.instanceMatrix.needsUpdate = true; this.scene.add(m); });
+
+          // 3. Sunrise Hub Pavilion (Top Center behind Feast Hall)
+          const sh = new THREE.Group(); sh.position.set(0, 0, -24);
+          const sGd = new THREE.MeshStandardMaterial({ color: 0xF5C85C, emissive: 0xD98D1E, emissiveIntensity: 1.05, metalness: 0.65 });
+          const sRy = new THREE.MeshStandardMaterial({ color: 0xFFF2BD, emissive: 0xFFC544, emissiveIntensity: 1.65 });
+          const sB = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.4, 3.6, 16, 1, false, -Math.PI * 0.65, Math.PI * 1.3), sGd); sB.position.y = 1.8; sh.add(sB);
+          const sDoor = new THREE.Mesh(new THREE.CircleGeometry(1.9, 14, 0, Math.PI), wnM); sDoor.position.set(0, 0.1, 5.6); sh.add(sDoor);
+          const sD = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 0.65, 16), sRy); sD.rotation.x = Math.PI / 2; sD.position.set(0, 4.8, 0.15); sh.add(sD);
+          for (let i = 0; i < 9; i++) {
+            const a = THREE.MathUtils.lerp(-Math.PI * 0.43, Math.PI * 0.43, i / 8), maj = i % 2 === 0, len = maj ? 6.2 : 4.5;
+            const r = new THREE.Mesh(new THREE.ConeGeometry(maj ? 0.68 : 0.48, len, 4), sRy);
+            r.position.set(Math.sin(a) * (2.7 + len * 0.45), 4.7 + Math.cos(a) * (2.7 + len * 0.45), 0.12); r.rotation.z = -a; sh.add(r);
+          }
+          this.glow(sh, 0, 6.2, 1.3, 17);
+          const sl = new THREE.PointLight(0xFFC452, 4.0, 36, 1.4); sl.position.set(0, 6.2, 4.2); sh.add(sl);
+          this.scene.add(sh);
+
+          // 4. Tindahan ng Agimat, Klinika ng Babaylan, 3 Restrooms & South Exit Gate
+          const mkShop = (x, z, ry, label, badge, w = 6.2, d = 4.4, awning = false) => {
+            const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ry;
+            const b = new THREE.Mesh(new THREE.BoxGeometry(w, 3.4, d), badge === 'wc' ? stM : wdM); b.position.y = 1.7; b.castShadow = true; g.add(b);
+            const wn = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.72, 1.8), wnM); wn.position.set(0, 1.65, d * 0.5 + 0.03); g.add(wn);
+            const r = new THREE.Mesh(new THREE.ConeGeometry(w * 0.85, 2.2, 4), rfM); r.rotation.y = Math.PI / 4; r.scale.set(1.15, 1, 0.9); r.position.y = 4.45; g.add(r);
+            if (awning) {
+              const aw = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.15, 1.5), new THREE.MeshStandardMaterial({ map: TEX.stripes() }));
+              aw.position.set(0, 2.85, d * 0.5 + 0.6); aw.rotation.x = 0.34; g.add(aw);
+            }
+            const t = TEX.sign(label, badge === 'wc' ? '#1B4332' : '#6B1426', '#FFD275', badge);
+            const s = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.78, 0.84), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xFFE29E, emissiveIntensity: 0.78 }));
+            s.position.set(0, 3.55, d * 0.5 + 0.08); g.add(s);
+            this.glow(g, 0, 2.2, d * 0.5 + 1.0, badge === 'wc' ? 3.2 : 5.8, this.gGold, badge === 'wc');
+            this.scene.add(g);
+          };
+          mkShop(-28, 34, 0.52, 'TINDAHAN NG AGIMAT', null, 6.6, 4.6, true);
+          mkShop(28, 34, -0.58, 'KLINIKA & INFO HUB', 'cross', 5.8, 4.4, false);
+          [[13, 5, -0.9], [-34, 2, 0.78], [36, 22, -0.78]].forEach(([x, z, ry]) => mkShop(x, z, ry, 'RESTROOMS', 'wc', 3.6, 2.8, false));
+
+          const ex = new THREE.Group(); ex.position.set(-22, 0, 42); ex.rotation.y = 0.42;
+          for (const sx of [-2.1, 2.1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.66, 3.8, 0.66), stM); p.position.set(sx, 1.9, 0); ex.add(p); }
+          const eb = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.78, 0.72), rfM); eb.position.y = 3.9; ex.add(eb);
+          const exT = TEX.sign('SOUTH EXIT GATE', '#2D0711', '#FFD275');
+          const exS = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 0.72), new THREE.MeshStandardMaterial({ map: exT, emissiveMap: exT, emissive: 0xFFD980, emissiveIntensity: 0.8 }));
+          exS.position.set(0, 3.9, 0.39); ex.add(exS); this.scene.add(ex);
+        }
+
+        buildRides() {
+          /* --- RIDE 2: TILAOK LABAN SA BAKUNAWA (Left Wing above Lake) --- */
+          const bg = new THREE.Group(), ox = -4.0, oz = 0.0;
+          const bPts = [
+            [-37.8, 4.4, 1.8], [-42.8, 11.2, 0.4], [-40.4, 16.0, -1.2], [-36.2, 10.2, -1.8], [-32.2, 3.8, -1.9],
+            [-27.0, 6.8, -1.0], [-26.6, 12.2, -0.1], [-31.2, 15.2, 0.7], [-35.8, 12.2, 1.4], [-35.2, 6.8, 2.1],
+            [-30.0, 3.8, 2.7], [-24.0, 10.0, 0.6], [-19.8, 16.4, -3.6], [-19.2, 10.2, -9.2], [-23.2, 4.6, -13.6],
+            [-29.8, 4.0, -15.4], [-36.6, 4.8, -13.8], [-41.6, 6.0, -8.4], [-40.5, 4.5, -2.6]
+          ].map(([x, y, z]) => new THREE.Vector3(x + ox, y, z + oz));
+          const bCurve = new THREE.CatmullRomCurve3(bPts, true, 'catmullrom', 0.45);
+          const bN = 320, bF = buildCoasterFrames(bCurve, bN);
+          const lPts = [], rPts = [], sPts = [];
+          for (let i = 0; i < bN; i++) {
+            lPts.push(bF.pts[i].clone().addScaledVector(bF.rights[i], -0.45));
+            rPts.push(bF.pts[i].clone().addScaledVector(bF.rights[i], 0.45));
+            sPts.push(bF.pts[i].clone().addScaledVector(bF.ups[i], -0.4));
+          }
+          const railM = new THREE.MeshStandardMaterial({ color: 0xFF9C3B, emissive: 0xFF5A12, emissiveIntensity: 1.75, metalness: 0.55 });
+          const spM = new THREE.MeshStandardMaterial({ color: 0x9E2614, emissive: 0x7A1E08, emissiveIntensity: 0.7, metalness: 0.65 });
+          bg.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lPts, true), 190, 0.11, 5, true), railM));
+          bg.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts, true), 190, 0.11, 5, true), railM));
+          bg.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sPts, true), 160, 0.19, 5, true), spM));
+
+          const supIdx = [];
+          for (let i = 0; i < bN; i += 14) {
+            const p = bF.pts[i];
+            if (bF.ups[i].y < 0.25 || (p.z < -13 + oz && p.x > -36 + ox && p.x < -23 + ox)) continue;
+            supIdx.push(i);
+          }
+          const supI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.25, 1, 6), new THREE.MeshStandardMaterial({ color: 0x6E2018, metalness: 0.65 }), supIdx.length);
+          supIdx.forEach((idx, k) => {
+            const p = bF.pts[idx], gy = this.groundY(p.x, p.z), h = Math.max(0.5, p.y - 0.35 - gy);
+            this._d.position.set(p.x, gy + h * 0.5, p.z); this._d.rotation.set(0, 0, 0); this._d.scale.set(1, h, 1); this._d.updateMatrix();
+            supI.setMatrixAt(k, this._d.matrix);
+          });
+          supI.instanceMatrix.needsUpdate = true; bg.add(supI);
+          [[-40.4 + ox, 16, -1.2 + oz], [-31.2 + ox, 15.2, 0.7 + oz], [-19.8 + ox, 16.4, -3.6 + oz]].forEach(([x, y, z]) => this.glow(bg, x, y, z, 11, this.gFire, true));
+          const bl = new THREE.PointLight(0xFF6B24, 3.6, 42, 1.4); bl.position.set(-34, 10, -4); bg.add(bl);
+
+          // Bakunawa Mountain Cavern with Pulsing Red Eyes
+          const dkR = new THREE.MeshStandardMaterial({ color: 0x161B22, roughness: 0.92, flatShading: true });
+          const eyeM = new THREE.MeshStandardMaterial({ color: 0xFF3D14, emissive: 0xFF2200, emissiveIntensity: 2.5 });
+          [[-29.8, 4.9, -15.8, 7.6, 6.2, 4.4], [-25.2, 4.3, -14.2, 4.2, 5.0, 3.6], [-34.6, 4.6, -14.3, 4.5, 5.2, 3.6]].forEach(([x, y, z, sx, sy, sz], i) => {
+            const r = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), dkR); r.position.set(x + ox, y, z + oz); r.scale.set(sx, sy, sz); r.rotation.y = i; bg.add(r);
+          });
+          const mth = new THREE.Group(); mth.position.set(-23.2 + ox, 4.7, -13.6 + oz); mth.rotation.y = 0.85;
+          mth.add(new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.72, 7, 12, Math.PI * 1.15), dkR));
+          for (const s of [-1, 1]) {
+            const e = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 7), eyeM);
+            e.scale.set(1.35, 0.65, 0.8); e.position.set(s * 1.4, 2.5, 0.64); e.rotation.z = -s * 0.28;
+            mth.add(e); this.eyes.push(e); this.glow(mth, s * 1.4, 2.5, 0.88, 2.8, this.gFire);
+          }
+          bg.add(mth);
+
+          const bCars = [], sMar = new THREE.MeshStandardMaterial({ color: 0x6B1426, metalness: 0.38 });
+          const cG = new THREE.MeshStandardMaterial({ color: 0xF0C752, emissive: 0xC98818, emissiveIntensity: 0.95, metalness: 0.75 });
+          for (let c = 0; c < 5; c++) {
+            const car = new THREE.Group();
+            const bd = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.55, 1.5), sMar); bd.position.y = 0.46; car.add(bd);
+            if (c === 0) {
+              const pr = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.92, 6), cG); pr.rotation.x = Math.PI / 2; pr.position.set(0, 0.48, 1.12); car.add(pr);
+              this.glow(car, 0, 0.52, 1.5, 3.6);
+            }
+            bg.add(car); bCars.push(car);
+          }
+          this.scene.add(bg);
+          this.bakunawa = { f: bF, cars: bCars, p: 0.14, kmh: 62 };
+
+          /* --- RIDE 1: LIPAD NG SARIMANOK (Top-Left Wing) --- */
+          const sg = new THREE.Group();
+          const sCurve = new THREE.CatmullRomCurve3([
+            [-40, 14.5, -24], [-43, 17, -32], [-33, 19.5, -39], [-19, 18.8, -39],
+            [-6, 16.5, -34], [-5, 14.5, -27], [-15, 14.0, -23], [-28, 15.2, -22]
+          ].map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'catmullrom', 0.5);
+          sg.add(new THREE.Mesh(new THREE.TubeGeometry(sCurve, 130, 0.30, 7, true), new THREE.MeshStandardMaterial({ color: 0xF0DC9A, emissive: 0xB89336, emissiveIntensity: 0.72, metalness: 0.65 })));
+          const colI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.28, 1, 6), new THREE.MeshStandardMaterial({ color: 0xE2EAF2, metalness: 0.5 }), 12);
+          for (let i = 0; i < 12; i++) {
+            const p = sCurve.getPointAt(i / 12), gy = this.groundY(p.x, p.z), h = Math.max(2, p.y - gy);
+            this._d.position.set(p.x, gy + h * 0.5, p.z); this._d.rotation.set(0, 0, 0); this._d.scale.set(1, h, 1); this._d.updateMatrix();
+            colI.setMatrixAt(i, this._d.matrix);
+          }
+          colI.instanceMatrix.needsUpdate = true; sg.add(colI);
+
+          const sCarriages = [], sCy = new THREE.MeshStandardMaterial({ color: 0x88FAFF, emissive: 0x2DF3FF, emissiveIntensity: 1.8 });
+          for (let i = 0; i < 4; i++) {
+            const mt = new THREE.Group(), sw = new THREE.Group(); sw.position.y = -0.18; mt.add(sw);
+            const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.5, 6), new THREE.MeshStandardMaterial({ color: 0xDCE5EE })); arm.position.y = -0.75; sw.add(arm);
+            const hu = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.45, 8), sMar); hu.rotation.x = Math.PI / 2; hu.position.y = -1.68; sw.add(hu);
+            const no = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.9, 6), cG); no.rotation.x = Math.PI / 2; no.position.set(0, -1.65, 1.1); sw.add(no);
+            for (const s of [-1, 1]) {
+              const wg = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.7), cG); wg.position.set(s * 0.9, -1.52, -0.05); wg.rotation.z = s * 0.24; sw.add(wg);
+              const wc = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.06, 0.26), sCy); wc.position.set(s * 1.0, -1.45, -0.32); wc.rotation.z = s * 0.26; sw.add(wc);
+            }
+            this.glow(sw, 0, -1.72, 0, 3.2, this.gCyan); sg.add(mt); sCarriages.push({ mt, sw, off: i * 0.25 });
+          }
+          this.scene.add(sg);
+          this.sarimanok = { curve: sCurve, list: sCarriages, p: 0.08 };
+
+          /* --- RIDE 3: TORE NG GINTONG SUSI (Top-Right Wing) --- */
+          const tw = new THREE.Group(); tw.position.set(16, 0, -34);
+          const tSt = new THREE.MeshStandardMaterial({ color: 0x3D141E, roughness: 0.65 });
+          const bGd = new THREE.MeshStandardMaterial({ color: 0xFFF2BC, emissive: 0xFFD275, emissiveIntensity: 1.65, metalness: 0.6 });
+          const fT = TEX.filigree();
+          const shM = new THREE.MeshStandardMaterial({ map: fT, emissiveMap: fT, emissive: 0xFFCC66, emissiveIntensity: 0.95, metalness: 0.45 });
+          const tb = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.2, 2.2, 8), tSt); tb.position.y = 1.1; tb.castShadow = true; tw.add(tb);
+          const shaft = new THREE.Mesh(new THREE.BoxGeometry(3.2, 32.5, 3.2), shM); shaft.position.y = 18.4; shaft.castShadow = true; tw.add(shaft);
+          for (const sx of [-1.66, 1.66]) for (const sz of [-1.66, 1.66]) {
+            const rb = new THREE.Mesh(new THREE.BoxGeometry(0.26, 33, 0.26), bGd); rb.position.set(sx, 18.4, sz); tw.add(rb);
+          }
+          [[19.5, 4.3], [35.0, 4.8]].forEach(([y, w]) => {
+            const c = new THREE.Mesh(new THREE.BoxGeometry(w, 1.1, w), tSt); c.position.y = y; tw.add(c);
+            const t = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.32, w + 0.4), bGd); t.position.y = y + 0.58; tw.add(t);
+          });
+          // Massive Glowing Horizontal 3D Golden Key Pinnacle
+          const key = new THREE.Group(); key.position.set(0.3, 38.4, 0);
+          const bow = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.3, 8, 18), bGd); bow.position.x = -4.1; key.add(bow);
+          const ksh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 8.2, 8), bGd); ksh.rotation.z = Math.PI / 2; ksh.position.x = 1.1; key.add(ksh);
+          const kt1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.2, 0.5), bGd); kt1.position.set(4.5, -1.15, 0); key.add(kt1);
+          const kt2 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.6, 0.5), bGd); kt2.position.set(3.55, -0.85, 0); key.add(kt2);
+          const tBeacons = [this.glow(key, -4.1, 0, 0.6, 11), this.glow(key, 0.4, 0, 0.6, 9), this.glow(key, 4.3, -0.4, 0.6, 8.5)];
+          tw.add(key);
+          const tl = new THREE.PointLight(0xFFD275, 4.2, 40, 1.3); tl.position.set(0, 37.5, 3.5); tw.add(tl);
+
+          const gond = new THREE.Group(); gond.position.y = 4.4;
+          const gr = new THREE.Mesh(new THREE.TorusGeometry(2.85, 0.4, 8, 20), sMar); gr.rotation.x = Math.PI / 2; gond.add(gr);
+          const gt = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.14, 6, 20), bGd); gt.rotation.x = Math.PI / 2; gond.add(gt);
+          this.glow(gond, 0, 0, 0, 8.8); tw.add(gond); this.scene.add(tw);
+          this.tower = { gond, beacons: tBeacons, h: 4.4, v: 0, lbl: 'ASCENDING' };
+
+          /* --- RIDE 4: AGOS NG DIWATA AT SAMPAGUITA (Upper-Right Wing) --- */
+          const dg = new THREE.Group();
+          const msM = new THREE.MeshStandardMaterial({ color: 0x183024, roughness: 0.9, flatShading: true });
+          [[34, 6.0, -23, 8.6, 7.2, 5.0], [41, 5.2, -19.5, 6.6, 6.4, 4.8], [27, 4.2, -19.5, 5.4, 5.0, 4.4], [47, 4.6, -12, 6.2, 6.0, 5.6], [47, 3.6, -4.5, 5.4, 5.2, 5.0]]
+            .forEach(([x, y, z, sx, sy, sz], i) => {
+              const r = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), msM); r.position.set(x, y, z); r.scale.set(sx, sy, sz); r.rotation.y = i; dg.add(r);
+            });
+          const rvM = createWaterShader(true); this.uTimes.push(rvM.uniforms.uTime);
+          const rCurve = new THREE.CatmullRomCurve3([
+            [33.5, 2.35, -16], [27, 2.05, -14], [26.5, 1.75, -9], [31.5, 1.45, -6.5],
+            [35.5, 1.1, -2.5], [40.5, 0.85, -1.0], [43, 1.05, -6.2], [41, 1.5, -12], [37.5, 2.0, -15]
+          ].map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'catmullrom', 0.5);
+          dg.add(new THREE.Mesh(buildRibbon(rCurve, 90, u => 4.7 + Math.sin(u * Math.PI * 6) * 0.8), rvM));
+          const lp = new THREE.Mesh(new THREE.CircleGeometry(6.4, 24), rvM); lp.rotation.x = -Math.PI / 2; lp.position.set(39.5, 0.22, 3.5); dg.add(lp);
+
+          // 3 Cascading Waterfalls + Mist Spray Particles
+          const wfM = createWaterfallShader(); this.uTimes.push(wfM.uniforms.uTime);
+          [[34.2, 6.2, -19.4, 3.8, 7.6, 0.12], [45.2, 4.2, -8.2, 3.0, 6.0, -1.15], [42.0, 1.9, 1.2, 3.2, 3.4, -0.45]].forEach(([x, y, z, w, h, ry], idx) => {
+            const wf = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wfM); wf.position.set(x, y, z); wf.rotation.set(0.14, ry, 0); dg.add(wf);
+            const sp = this.glow(dg, x, y - h * 0.45, z + 0.6, 4.4, this.gCyan);
+            this.sprays.push({ sp, by: y - h * 0.45, ph: idx * 2.1 });
+          });
+
+          // 3 Glowing Purple, Emerald & Gold Diwata Caves
+          [[39.8, 4.8, -16.8, -0.42, 0xC66BFF, this.gPurp], [44.8, 3.2, -11.8, -1.18, 0x3DF09A, this.gEmer], [44.2, 2.3, -4.4, -1.32, 0xFFD275, this.gGold]].forEach(([x, y, z, ry, col, gm]) => {
+            const cv = new THREE.Group(); cv.position.set(x, y, z); cv.rotation.y = ry;
+            cv.add(new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.68, 7, 12, Math.PI), msM));
+            const inn = new THREE.Mesh(new THREE.CircleGeometry(1.7, 12, 0, Math.PI), new THREE.MeshBasicMaterial({ color: col })); inn.position.z = -0.3; cv.add(inn);
+            this.glow(cv, 0, 1.0, 0.55, 7.6, gm); dg.add(cv);
+          });
+
+          // 12 Giant Luminous 5-Petal White Sampaguita Flowers
+          const ptM = new THREE.MeshStandardMaterial({ color: 0xFFFFFF, emissive: 0xD8FBFF, emissiveIntensity: 1.55 });
+          const cnM = new THREE.MeshStandardMaterial({ color: 0xFFDF73, emissive: 0xFFAE2B, emissiveIntensity: 1.85 });
+          const pGeo = new THREE.SphereGeometry(0.68, 7, 5); pGeo.scale(0.62, 0.16, 1.48);
+          [[37, 11.0, -21, 2.2], [32.8, 9.4, -19.8, 1.7], [40.8, 8.5, -18.2, 1.6], [29, 3.1, -15, 1.45],
+           [25.5, 2.7, -12.5, 1.25], [26.8, 2.3, -7.8, 1.5], [30.8, 2.4, -10.8, 1.7], [34.2, 2.1, -8.2, 1.55],
+           [37.5, 4.6, -14.5, 1.35], [41.5, 1.1, 3.2, 1.4], [36.2, 1.2, 4.6, 1.2], [29.4, 2.9, -18.2, 1.3]].forEach(([x, y, z, s], idx) => {
+            const f = new THREE.Group(); f.position.set(x, y, z); f.rotation.set(0.16, idx * 0.9, 0);
+            for (let i = 0; i < 5; i++) {
+              const pw = new THREE.Group(); pw.rotation.y = (i / 5) * Math.PI * 2;
+              const p = new THREE.Mesh(pGeo, ptM); p.position.set(0, 0.08, 0.85); p.rotation.x = -0.18; pw.add(p); f.add(pw);
+            }
+            const c = new THREE.Mesh(new THREE.SphereGeometry(0.32, 7, 5), cnM); c.position.y = 0.12; f.add(c);
+            this.glow(f, 0, 0.35, 0, 4.0, this.gWht, true); f.scale.setScalar(s); dg.add(f);
+          });
+          const dl = new THREE.PointLight(0x2DF3FF, 4.4, 38, 1.35); dl.position.set(34, 7.5, -12); dg.add(dl);
+
+          // 4 Rotating Circular Rafts
+          const rafts = [], rtM = new THREE.MeshStandardMaterial({ color: 0x1F6E8C }), dkM = new THREE.MeshStandardMaterial({ color: 0x8C552B });
+          for (let i = 0; i < 4; i++) {
+            const rf = new THREE.Group();
+            const tbR = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.32, 7, 14), rtM); tbR.rotation.x = Math.PI / 2; rf.add(tbR);
+            rf.add(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.22, 12), dkM));
+            this.glow(rf, 0, 0.15, 0, 3.4, this.gCyan); dg.add(rf); rafts.push({ m: rf, off: i * 0.25, ph: i * 1.6 });
+          }
+          this.scene.add(dg);
+          this.diwata = { curve: rCurve, list: rafts, p: 0.1 };
+
+          /* --- RIDE 5: KARWAHE NG KAMBAL NA TANDANG (Lower-Right Wing) --- */
+          const cg = new THREE.Group(); cg.position.set(26, 0, 14);
+          const bM = new THREE.MeshBasicMaterial({ color: 0xFFF4C8 });
+          const st1 = new THREE.Mesh(new THREE.CylinderGeometry(7.3, 7.6, 0.4, 28), new THREE.MeshStandardMaterial({ color: 0xF0E2C4 })); st1.position.y = 0.2; cg.add(st1);
+          const st2 = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.0, 0.36, 28), sMar); st2.position.y = 0.56; cg.add(st2);
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 5.4, 14), cG); col.position.y = 3.4; cg.add(col);
+          const fas = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 0.92, 24, 1, true), sMar); fas.position.y = 6.2; cg.add(fas);
+          const fTop = new THREE.Mesh(new THREE.TorusGeometry(6.85, 0.15, 6, 28), bGd); fTop.rotation.x = Math.PI / 2; fTop.position.y = 6.64; cg.add(fTop);
+          const can = new THREE.Mesh(new THREE.ConeGeometry(7.2, 3.7, 28), new THREE.MeshStandardMaterial({ map: TEX.stripes(), roughness: 0.48 })); can.position.y = 8.48; can.castShadow = true; cg.add(can);
+          const spi = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.7, 8), bGd); spi.position.y = 11.15; cg.add(spi);
+          this.glow(cg, 0, 11.0, 0, 5.0); this.glow(cg, 0, 3.8, 0, 11.0);
+          const cl = new THREE.PointLight(0xFFBE58, 4.6, 26, 1.35); cl.position.set(0, 4.6, 0); cg.add(cl);
+          // Double-lit Rim Bulbs & Draped Fairy Swags
+          for (let i = 0; i < 24; i++) {
+            const a = (i / 24) * Math.PI * 2;
+            const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.13, 5, 5), bM); b1.position.set(Math.cos(a) * 6.95, 6.45, Math.sin(a) * 6.95); cg.add(b1);
+            const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 5, 5), bM); b2.position.set(Math.cos(a) * 6.92, 5.65 - Math.abs(Math.sin(a * 4)) * 0.45, Math.sin(a) * 6.92); cg.add(b2);
+          }
+
+          const tt = new THREE.Group(); tt.position.y = 0.74;
+          tt.add(new THREE.Mesh(new THREE.CylinderGeometry(6.35, 6.35, 0.14, 24), new THREE.MeshStandardMaterial({ color: 0x8E1D35 })));
+          const riders = [];
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2, rx = Math.cos(a) * 4.6, rz = Math.sin(a) * 4.6;
+            const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5.1, 6), bGd); p.position.set(rx, 2.55, rz); tt.add(p);
+            const obj = i % 2 === 0 ? makeRooster(0.76, true) : makeCarriage();
+            obj.rotation.y = i % 2 === 0 ? -a + Math.PI / 2 : -a; obj.position.set(rx, 0.72, rz); tt.add(obj);
+            riders.push({ m: obj, by: 0.72, ph: i * (Math.PI / 2) });
+          }
+          cg.add(tt); this.scene.add(cg);
+          this.carousel = { tt, riders };
+        }
+
+        buildLightsFoliageGuests() {
+          // Instanced Warm Lamp Posts & Draped Catenary Fairy String Lights
+          const lamps = [];
+          for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; lamps.push(new THREE.Vector3(Math.cos(a) * 14.9, 0, Math.sin(a) * 14.9)); }
+          for (let z = 18; z <= 38; z += 5) lamps.push(new THREE.Vector3(-4.4, 0, z), new THREE.Vector3(4.4, 0, z));
+          [[-18, 18], [18, 18], [-20, -4], [14, -20], [21, -8], [19, 10]].forEach(([x, z]) => lamps.push(new THREE.Vector3(x, 0, z)));
+
+          const poleI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.14, 3.6, 6), new THREE.MeshStandardMaterial({ color: 0x261B1A, metalness: 0.6 }), lamps.length);
+          const bulbI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 6, 5), new THREE.MeshBasicMaterial({ color: 0xFFF3CA }), lamps.length);
+          lamps.forEach((p, i) => {
+            this._d.rotation.set(0, 0, 0); this._d.scale.set(1, 1, 1);
+            this._d.position.set(p.x, 1.8, p.z); this._d.updateMatrix(); poleI.setMatrixAt(i, this._d.matrix);
+            this._d.position.set(p.x, 3.72, p.z); this._d.updateMatrix(); bulbI.setMatrixAt(i, this._d.matrix);
+            if (i < 22) this.glow(this.scene, p.x, 3.72, p.z, 2.7, this.gGold, true);
+          });
+          poleI.instanceMatrix.needsUpdate = true; bulbI.instanceMatrix.needsUpdate = true; this.scene.add(poleI, bulbI);
+
+          const pairs = [];
+          for (let i = 0; i < 16; i++) pairs.push([lamps[i], lamps[(i + 1) % 16]]);
+          [[-4.4, 23, 4.4, 23], [-4.4, 28, 4.4, 28], [-4.4, 33, 4.4, 33], [14.5, 5, 20, 12], [-14.5, 4, -22, 12], [11, -10.5, 15, -22]]
+            .forEach(([x1, z1, x2, z2]) => pairs.push([new THREE.Vector3(x1, 0, z1), new THREE.Vector3(x2, 0, z2)]));
+          const per = 8, fI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 5, 5), new THREE.MeshBasicMaterial({ color: 0xFFE38E }), pairs.length * per);
+          const verts = []; let fi = 0;
+          pairs.forEach(([a, b]) => {
+            const s = new THREE.Vector3(a.x, 3.65, a.z), e = new THREE.Vector3(b.x, 3.65, b.z), m = s.clone().lerp(e, 0.5); m.y -= 0.7;
+            const c = new THREE.QuadraticBezierCurve3(s, m, e), pts = c.getPoints(per + 1);
+            for (let k = 0; k < pts.length - 1; k++) verts.push(pts[k].x, pts[k].y, pts[k].z, pts[k + 1].x, pts[k + 1].y, pts[k + 1].z);
+            for (let k = 1; k <= per; k++) {
+              this._d.position.copy(c.getPoint(k / (per + 1))); this._d.scale.set(1, 1, 1); this._d.rotation.set(0, 0, 0);
+              this._d.updateMatrix(); fI.setMatrixAt(fi++, this._d.matrix);
+            }
+          });
+          fI.instanceMatrix.needsUpdate = true; this.scene.add(fI);
+          const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+          this.scene.add(new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x94703A, transparent: true, opacity: 0.38 })));
+
+          // Instanced Tropical Perimeter Trees (~240)
+          const clear = (x, z) => (
+            Math.hypot(x, z) >= 18 && !(Math.abs(x) < 10.5 && z > 13 && z < 64) && !(Math.abs(x) < 10.5 && z < -11 && z > -30) &&
+            Math.hypot(x + 36, z - 18) >= 15 && Math.hypot(x + 28, z - 34) >= 8.5 && Math.hypot(x - 28, z - 34) >= 8.5 &&
+            Math.hypot(x + 22, z - 42) >= 5.5 && !(x > -48 && x < -20 && z > -20 && z < 7) && Math.hypot(x - 16, z + 34) >= 9.5 &&
+            !(x > 22 && x < 52 && z > -26 && z < 8) && Math.hypot(x - 26, z - 14) >= 11.2
+          );
+          const trees = [];
+          for (let i = 0; i < 1100 && trees.length < 240; i++) {
+            const a = (i * 2.39996) % (Math.PI * 2), d = 22 + Math.pow((i % 97) / 97, 0.72) * 102;
+            const x = Math.cos(a) * d * 1.15, z = Math.sin(a) * d * 0.96;
+            if ((z > 52 && Math.abs(x) < 26) || !clear(x, z)) continue;
+            trees.push({ x, y: this.groundY(x, z), z, s: 0.95 + (i % 7) * 0.18 });
+          }
+          const trI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 0.42, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x342219, roughness: 0.9 }), trees.length);
+          const caI = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.35, 1), new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.86, flatShading: true }), trees.length);
+          const col = new THREE.Color();
+          trees.forEach((t, i) => {
+            this._d.rotation.set(0, i * 0.7, 0);
+            this._d.position.set(t.x, t.y + 1.4 * t.s, t.z); this._d.scale.set(t.s * 0.85, t.s, t.s * 0.85); this._d.updateMatrix(); trI.setMatrixAt(i, this._d.matrix);
+            this._d.position.set(t.x, t.y + 3.6 * t.s, t.z); this._d.scale.set(t.s * 1.18, t.s * 0.92, t.s * 1.18); this._d.updateMatrix(); caI.setMatrixAt(i, this._d.matrix);
+            const v = 0.78 + (i % 5) * 0.09; col.setRGB(0.08 * v, 0.27 * v, 0.15 * v); caI.setColorAt(i, col);
+          });
+          trI.instanceMatrix.needsUpdate = true; caI.instanceMatrix.needsUpdate = true; caI.instanceColor.needsUpdate = true;
+          this.scene.add(trI, caI);
+
+          // ~100 Instanced Strolling Park Guests (r128-Safe Cylinder + Sphere)
+          const N = 100; this.maxG = N;
+          this.gBody = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.76, 6), new THREE.MeshStandardMaterial({ color: 0xFFFFFF, emissive: 0x452A18, emissiveIntensity: 0.3 }), N);
+          this.gHead = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 6, 5), new THREE.MeshStandardMaterial({ color: 0xE8C39E, emissive: 0x6E4420, emissiveIntensity: 0.3 }), N);
+          const paths = [
+            (t, o) => o.set(Math.sin(t * 16) * 2.0, 0, THREE.MathUtils.lerp(56, 14, t)),
+            (t, o) => o.set(Math.cos(t * Math.PI * 2) * 11.6, 0, Math.sin(t * Math.PI * 2) * 11.6),
+            (t, o) => o.set(Math.cos(t * Math.PI * 2) * 6.4, 0, 5.8 + Math.sin(t * Math.PI * 2) * 3.6),
+            (t, o) => o.set(THREE.MathUtils.lerp(-10, -26, t), 0, THREE.MathUtils.lerp(11, 32, t)),
+            (t, o) => o.set(THREE.MathUtils.lerp(10, 26, t), 0, THREE.MathUtils.lerp(11, 32, t)),
+            (t, o) => o.set(THREE.MathUtils.lerp(12, 23, t), 0, THREE.MathUtils.lerp(5, 13, t)),
+            (t, o) => o.set(THREE.MathUtils.lerp(-12, -23, t), 0, THREE.MathUtils.lerp(-3, -4, t))
+          ];
+          const clrs = [0x9E2B44, 0x2B5E75, 0xD4AF37, 0x3A6B4C, 0x7A4478, 0xC95A38, 0xE6D3B3];
+          for (let i = 0; i < N; i++) {
+            this.guests.push({ fn: paths[i % paths.length], t: Math.random(), sp: (0.024 + Math.random() * 0.022) * (i % 2 ? 1 : -1), ox: (Math.random() - 0.5) * 1.3, oz: (Math.random() - 0.5) * 1.3, ph: i });
+            col.setHex(clrs[i % clrs.length]); this.gBody.setColorAt(i, col);
+          }
+          this.gBody.instanceColor.needsUpdate = true; this.scene.add(this.gBody, this.gHead);
+        }
+
+        /* ===================================================================
+           5. INTERACTIVE UI, SPLINE TOUR, 3D PINS, POV & 4-TAB PARK GUIDE
+           =================================================================== */
+        setupUI() {
+          this.posSpline = new THREE.CatmullRomCurve3(TOUR_STOPS.map(s => new THREE.Vector3(...s.pos)), false, 'centripetal', 0.5);
+          this.tgtSpline = new THREE.CatmullRomCurve3(TOUR_STOPS.map(s => new THREE.Vector3(...s.tgt)), false, 'centripetal', 0.5);
+
+          // 9-Stop Progress Rail
+          const rs = $('rail-stops');
+          TOUR_STOPS.forEach((s, i) => {
+            const b = document.createElement('button'); b.type = 'button'; b.dataset.i = i; b.title = s.title;
+            b.className = 'rail-btn group flex items-center gap-2 py-0.5';
+            b.innerHTML = `<span class="rail-lbl hidden sm:inline-block px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-maroon-deep/90 text-gold-pale border border-gold/35 whitespace-nowrap">${i + 1}. ${s.short}</span><span class="pip w-2.5 h-2.5 rounded-full border border-gold/60 bg-twilight/90 transition-all"></span>`;
+            b.addEventListener('click', () => { this.tProg = i / (TOUR_STOPS.length - 1); });
+            rs.appendChild(b);
+          });
+
+          // Ride POV Selector Bar (All 5 Rides)
+          const pb = $('pov-bar');
+          ATTRACTIONS.forEach(a => {
+            const b = document.createElement('button'); b.type = 'button'; b.dataset.povBtn = a.id;
+            b.className = 'pov-sel px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1.5 text-amber-100/80 hover:text-gold-bright';
+            b.innerHTML = `<span class="w-2 h-2 rounded-full shrink-0" style="background:${a.color}"></span><span>${a.short}</span>`;
+            b.addEventListener('click', () => this.enterPOV(a.id));
+            pb.appendChild(b);
+          });
+
+          // Projected 3D Landmark Pins
+          ALL_NODES.filter(n => n.pin).forEach(n => {
+            const d = document.createElement('div'); d.className = 'pin-3d';
+            d.innerHTML = `<button type="button" class="pin-pill"><span class="w-2 h-2 rounded-full shrink-0" style="background:${n.color};box-shadow:0 0 8px ${n.color};"></span><span>${n.name}</span></button><div class="pin-stem"></div>`;
+            d.querySelector('button').addEventListener('click', e => { e.stopPropagation(); this.flyTo(n); });
+            this.pinsEl.appendChild(d);
+            this.pins.push({ w: new THREE.Vector3(...n.pin), el: d });
+          });
+
+          // HUD Controls
+          on('btn-scroll', 'click', () => this.setMode('scroll'));
+          on('btn-explore', 'click', () => this.setMode('explore'));
+          on('btn-pov', 'click', () => this.enterPOV(this.povRide));
+          on('btn-exit-pov', 'click', () => this.setMode('explore'));
+          on('btn-card-pov', 'click', e => { const k = e.currentTarget.dataset.pov; if (k) this.enterPOV(k); });
+          on('btn-toggle-lore', 'click', () => {
+            this.loreClosed = !this.loreClosed;
+            $('lore-body').classList.toggle('hidden', this.loreClosed);
+            $('lore-chev').style.transform = this.loreClosed ? 'rotate(180deg)' : 'rotate(0deg)';
+          });
+          on('btn-prev', 'click', () => { this.tProg = Math.max(0, this.stopIdx - 1) / (TOUR_STOPS.length - 1); });
+          on('btn-next', 'click', () => { this.tProg = Math.min(TOUR_STOPS.length - 1, this.stopIdx + 1) / (TOUR_STOPS.length - 1); });
+
+          on('btn-pins', 'click', () => {
+            this.pinsOn = !this.pinsOn;
+            $('btn-pins').textContent = `Pins: ${this.pinsOn ? 'On' : 'Off'}`;
+            this.pinsEl.classList.toggle('hidden', !this.pinsOn || this.mode === 'pov');
+          });
+          on('btn-orbit', 'click', () => this.setOrbit(!this.orbit));
+          on('btn-quality', 'click', () => {
+            this.eco = !this.eco;
+            $('btn-quality').textContent = `Quality: ${this.eco ? 'Eco' : 'High'}`;
+            this.renderer.setPixelRatio(this.eco ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+            this.renderer.shadowMap.enabled = !this.eco;
+            this.duskKey.castShadow = !this.eco;
+            const gc = this.eco ? Math.floor(this.maxG * 0.5) : this.maxG;
+            this.gBody.count = gc; this.gHead.count = gc;
+            this.optGlows.forEach(s => { s.visible = !this.eco; });
+          });
+
+          // Park Guide Modal Events
+          on('btn-guide', 'click', () => this.openGuide('map'));
+          on('btn-close-guide', 'click', () => this.closeGuide());
+          on('guide-modal', 'click', e => { if (e.target === $('guide-modal')) this.closeGuide(); });
+          document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => this.renderTab(b.dataset.tab)));
+
+          // Wheel, Touch Swipe, Mouse Parallax & Keyboard
+          window.addEventListener('wheel', e => {
+            if (this.mode !== 'scroll' || this.guideOpen) return;
+            e.preventDefault();
+            this.tProg = THREE.MathUtils.clamp(this.tProg + Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.00058, 0, 1);
+          }, { passive: false });
+
+          let ly = null;
+          this.vp.addEventListener('touchstart', e => { if (this.mode === 'scroll' && !this.guideOpen && e.touches.length === 1) ly = e.touches[0].clientY; }, { passive: true });
+          this.vp.addEventListener('touchmove', e => {
+            if (this.mode === 'scroll' && !this.guideOpen && e.touches.length === 1 && ly !== null) {
+              const dy = ly - e.touches[0].clientY; ly = e.touches[0].clientY;
+              this.tProg = THREE.MathUtils.clamp(this.tProg + dy * 0.0011, 0, 1);
+            }
+          }, { passive: true });
+          this.vp.addEventListener('touchend', () => { ly = null; }, { passive: true });
+
+          window.addEventListener('mousemove', e => {
+            this._mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            this._mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+          });
+          window.addEventListener('keydown', e => {
+            if (e.key === 'm' || e.key === 'M') { e.preventDefault(); this.guideOpen ? this.closeGuide() : this.openGuide('map'); return; }
+            if (e.key === 'Escape') { if (this.guideOpen) this.closeGuide(); else if (this.mode === 'pov') this.setMode('explore'); return; }
+            if (this.guideOpen || this.mode !== 'scroll') return;
+            if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); this.tProg = THREE.MathUtils.clamp(this.tProg + 0.045, 0, 1); }
+            if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); this.tProg = THREE.MathUtils.clamp(this.tProg - 0.045, 0, 1); }
+          });
+          window.addEventListener('resize', () => {
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+          });
+
+          this.showStop(0, true);
+        }
+
+        setCard({ badge, tag, title, tl, en, pov, nav }) {
+          $('lore-card').classList.remove('hidden');
+          $('card-badge').textContent = badge; $('card-tag').textContent = tag;
+          $('card-title').textContent = title; $('card-tl').textContent = tl; $('card-en').textContent = en;
+          $('card-nav').classList.toggle('hidden', !nav);
+          const pb = $('btn-card-pov'); pb.classList.toggle('hidden', !pov); if (pov) pb.dataset.pov = pov;
+        }
+
+        showStop(i, force = false) {
+          if (!force && i === this.stopIdx) return;
+          this.stopIdx = i; const s = TOUR_STOPS[i];
+          this.setCard({ badge: `0${i + 1} / 0${TOUR_STOPS.length}`, tag: s.tag, title: s.title, tl: s.tl, en: s.en, pov: s.pov, nav: true });
+          document.querySelectorAll('.rail-btn').forEach(b => {
+            const act = Number(b.dataset.i) === i; b.classList.toggle('active', act);
+            b.querySelector('.pip').className = act
+              ? 'pip w-3.5 h-3.5 rounded-full border-2 border-gold-pale bg-gold-bright shadow-[0_0_10px_#FFD275] transition-all'
+              : 'pip w-2.5 h-2.5 rounded-full border border-gold/55 bg-twilight/90 transition-all';
+          });
+        }
+
+        setOrbit(onOff) {
+          this.orbit = !!onOff;
+          if (this.orbit && this.mode !== 'explore') this.setMode('explore');
+          this.controls.autoRotate = this.orbit;
+          $('btn-orbit').textContent = `Auto-Orbit: ${this.orbit ? 'On' : 'Off'}`;
+          $('btn-orbit').classList.toggle('text-gold-bright', this.orbit);
+        }
+
+        setMode(m) {
+          const prev = this.mode; this.mode = m;
+          if (prev === 'pov' && m !== 'pov') { this.camera.up.set(0, 1, 0); this.camera.fov = 46; this.camera.updateProjectionMatrix(); }
+          if (m !== 'explore' && this.orbit) { this.orbit = false; this.controls.autoRotate = false; $('btn-orbit').textContent = 'Auto-Orbit: Off'; }
+
+          const aC = 'px-3 py-1.5 rounded-full text-[11px] font-semibold transition bg-gradient-to-r from-maroon-light to-maroon text-gold-bright border border-gold/60 shadow';
+          const iC = 'px-3 py-1.5 rounded-full text-[11px] font-semibold transition text-amber-100/80 hover:text-gold-bright';
+          $('btn-scroll').className = m === 'scroll' ? aC : iC;
+          $('btn-explore').className = m === 'explore' ? aC : iC;
+          $('btn-pov').className = m === 'pov' ? aC : iC;
+
+          $('btn-exit-pov').classList.toggle('hidden', m !== 'pov');
+          $('pov-dock').classList.toggle('hidden', m !== 'pov');
+          $('scroll-rail').classList.toggle('hidden', m !== 'scroll');
+          $('lore-card').classList.toggle('hidden', m === 'pov');
+          this.pinsEl.classList.toggle('hidden', !this.pinsOn || m === 'pov');
+
+          this.controls.enabled = m === 'explore';
+          if (m === 'scroll') this.showStop(this.stopIdx, true);
+          else if (m === 'explore') {
+            if (prev === 'pov') { this.camera.position.set(0, 44, 86); this.controls.target.set(0, 6, -4); }
+            else { this.tgtSpline.getPointAt(this.sProg, this._v0); this.controls.target.copy(this._v0); }
+            this.controls.update();
+          } else if (m === 'pov') { this.camera.fov = 66; this.camera.updateProjectionMatrix(); }
+        }
+
+        flyTo(node) {
+          if (!node) return;
+          if (this.guideOpen) this.closeGuide();
+          if (this.mode !== 'explore') this.setMode('explore');
+          this.setOrbit(false);
+          this.fly = { pos: new THREE.Vector3(...node.viewPos), tgt: new THREE.Vector3(...node.viewTgt), t: 0 };
+          this.setCard({ badge: '3D FOCUS', tag: node.kind, title: node.name, tl: node.descTL, en: node.descEN, pov: node.pov, nav: false });
+        }
+
+        enterPOV(id) {
+          const r = ATTRACTIONS.find(a => a.id === id) || ATTRACTIONS[1];
+          this.povRide = r.id;
+          if (this.guideOpen) this.closeGuide();
+          this.setMode('pov');
+          $('pov-name').textContent = r.name;
+          document.querySelectorAll('.pov-sel').forEach(b => {
+            const act = b.dataset.povBtn === r.id;
+            b.className = act
+              ? 'pov-sel px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition flex items-center gap-1.5 bg-gradient-to-r from-maroon-light to-maroon text-gold-bright border border-gold/65 shadow'
+              : 'pov-sel px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1.5 text-amber-100/80 hover:text-gold-bright';
+          });
+        }
+
+        /* --- 4-TAB DYNAMIC PARK GUIDE & INTERACTIVE SVG MINI-MAP --- */
+        openGuide(tab = 'map') {
+          this.guideOpen = true; this.updateNearest(); this.selMap = this.nearMap;
+          $('guide-modal').classList.remove('hidden'); $('guide-modal').classList.add('flex');
+          this.renderTab(tab);
+        }
+        closeGuide() { this.guideOpen = false; $('guide-modal').classList.add('hidden'); $('guide-modal').classList.remove('flex'); }
+
+        updateNearest() {
+          const ref = this.mode === 'explore' ? this.controls.target : this.camera.position;
+          let best = ALL_NODES[0], bd = Infinity;
+          for (const n of ALL_NODES) {
+            const d2 = (ref.x - n.world[0]) ** 2 + (ref.y - n.world[1]) ** 2 + (ref.z - n.world[2]) ** 2;
+            if (d2 < bd) { bd = d2; best = n; }
+          }
+          this.nearMap = best.id;
+          if (this.guideOpen && this.tab === 'map') {
+            if ($('near-lbl')) $('near-lbl').textContent = best.name;
+            const ring = $('svg-pulse'); if (ring) ring.setAttribute('transform', `translate(${best.sx},${best.sy})`);
+          }
+        }
+
+        renderTab(tab) {
+          this.tab = tab;
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            const a = b.dataset.tab === tab;
+            b.className = a
+              ? 'tab-btn px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border bg-gradient-to-r from-maroon-light to-maroon text-gold-bright border-gold/70 shadow transition'
+              : 'tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border bg-white/5 text-amber-100/80 border-gold/20 hover:text-gold-bright transition';
+          });
+          const body = $('guide-body');
+          if (tab === 'map') this.drawMapTab(body);
+          else if (tab === 'concept') this.drawConceptTab(body);
+          else if (tab === 'rides') this.drawRidesTab(body);
+          else this.drawFacilitiesTab(body);
+        }
+
+        drawMapTab(el) {
+          const near = ALL_NODES.find(n => n.id === this.nearMap) || ALL_NODES[0];
+          const sel = ALL_NODES.find(n => n.id === this.selMap) || ALL_NODES[0];
+          const nodesSvg = ALL_NODES.map(n => {
+            const isSel = n.id === sel.id, isR = !!n.pov;
+            return `<g class="svg-node" data-nid="${n.id}" transform="translate(${n.sx},${n.sy})">
+              <circle r="${isR ? 13 : 10}" fill="#240A10" stroke="${n.color}" stroke-width="${isSel ? 3.2 : 2}"/>
+              <circle r="${isR ? 5.2 : 4}" fill="${n.color}"/>
+              <rect x="-45" y="${isR ? 15 : 13}" width="90" height="15" rx="7.5" fill="rgba(16,8,14,0.9)" stroke="${isSel ? '#FFD275' : 'rgba(212,175,55,0.45)'}"/>
+              <text y="${isR ? 25.5 : 23.5}" text-anchor="middle" fill="#FFF4D4" font-size="8.4" font-weight="700">${n.short}</text>
+            </g>`;
+          }).join('');
+
+          el.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div class="lg:col-span-7 rounded-2xl bg-[#0D2118]/90 border border-gold/35 p-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px]">
+                <span class="flex items-center gap-2 text-gold-pale font-semibold"><span class="w-2.5 h-2.5 rounded-full bg-cyanbio animate-ping"></span>Nearest: <strong id="near-lbl" class="text-gold-bright">${near.name}</strong></span>
+                <span class="text-[10px] text-amber-100/65">Click any node to preview &amp; fly</span>
+              </div>
+              <svg viewBox="0 0 600 540" class="w-full h-auto rounded-xl border border-gold/25 bg-[#091812]">
+                <rect x="20" y="18" width="560" height="504" rx="44" fill="#133424" stroke="#D4AF37" stroke-opacity="0.32" stroke-width="2"/>
+                <ellipse cx="105" cy="272" rx="52" ry="28" fill="#1E3C72" stroke="#7EA7E8" stroke-opacity="0.45"/>
+                <path d="M418,205 C424,170 498,166 520,204 C538,234 514,278 468,274 C432,270 415,240 418,205Z" fill="#1698B8" opacity="0.86" stroke="#99FCFF"/>
+                <g stroke="#D4AF37" stroke-opacity="0.72" stroke-linecap="round" fill="none">
+                  <line x1="300" y1="274" x2="300" y2="484" stroke-width="15"/><line x1="300" y1="274" x2="300" y2="112" stroke-width="12"/>
+                  <line x1="300" y1="274" x2="174" y2="126" stroke-width="9"/><line x1="300" y1="274" x2="110" y2="222" stroke-width="9"/>
+                  <line x1="300" y1="274" x2="416" y2="118" stroke-width="9"/><line x1="300" y1="274" x2="472" y2="218" stroke-width="9"/>
+                  <line x1="300" y1="274" x2="462" y2="334" stroke-width="10"/><line x1="300" y1="274" x2="136" y2="422" stroke-width="9"/>
+                  <line x1="300" y1="274" x2="446" y2="442" stroke-width="9"/><line x1="136" y1="422" x2="194" y2="484" stroke-width="8"/>
+                  <line x1="300" y1="274" x2="88" y2="304" stroke-width="7"/><line x1="446" y1="442" x2="516" y2="398" stroke-width="7"/>
+                  <circle cx="300" cy="274" r="74" stroke-width="11" fill="#2B141A" fill-opacity="0.58"/>
+                </g>
+                <g id="svg-pulse" transform="translate(${near.sx},${near.sy})" pointer-events="none"><circle r="15" fill="none" stroke="#2DF3FF" stroke-width="2.6" class="svg-pulse"/></g>
+                ${nodesSvg}
+              </svg>
+            </div>
+            <div class="lg:col-span-5 space-y-3">
+              <div class="rounded-2xl bg-maroon-deep/75 border border-gold/40 p-4 space-y-2.5">
+                <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-forest/80 text-gold-pale border border-gold/35">${sel.kind}</span>
+                <h3 class="font-myth text-base sm:text-lg font-bold gold-text">${sel.name}</h3>
+                <p class="text-xs text-amber-50/90 leading-relaxed">${sel.descTL}</p>
+                <p class="text-[11px] text-amber-100/70 italic leading-relaxed">${sel.descEN}</p>
+                <div class="pt-2 flex flex-wrap gap-2">
+                  <button id="m-fly" type="button" class="flex-1 px-3.5 py-2 rounded-xl bg-gradient-to-r from-gold-bright to-gold text-maroon-deep font-bold text-xs hover:brightness-110 transition">Fly to in 3D</button>
+                  ${sel.pov ? '<button id="m-pov" type="button" class="flex-1 px-3.5 py-2 rounded-xl bg-gradient-to-r from-maroon-light to-maroon border border-gold/65 text-gold-bright font-bold text-xs hover:brightness-110 transition">Ride POV</button>' : ''}
+                </div>
+              </div>
+              <div class="rounded-2xl bg-forest/35 border border-gold/25 p-3.5 text-[11px] text-amber-100/85 space-y-1.5">
+                <p class="font-bold text-gold-bright uppercase tracking-wider text-[10px]">Sunrise Hub-and-Spoke Legend</p>
+                <p>5 Mythical Rides + 6 Facilities (including 3 Restrooms: Central Plaza, Left Wing, &amp; Right Wing). Cyan pulse tracks your live 3D camera.</p>
+              </div>
+            </div>
+          </div>`;
+          el.querySelectorAll('[data-nid]').forEach(n => n.addEventListener('click', () => { this.selMap = n.getAttribute('data-nid'); this.drawMapTab(el); }));
+          on('m-fly', 'click', () => this.flyTo(sel));
+          on('m-pov', 'click', () => this.enterPOV(sel.pov));
+        }
+
+        drawConceptTab(el) {
+          el.innerHTML = `<div class="space-y-4">
+            <div class="rounded-2xl bg-gradient-to-r from-maroon/80 via-maroon-deep/90 to-forest/70 border border-gold/45 p-5">
+              <p class="text-[10px] uppercase tracking-[0.2em] text-gold-bright font-bold mb-1">Deliverable 1 · Theme Park Concept Proposal</p>
+              <h3 class="font-myth text-xl sm:text-2xl font-bold gold-text">${CONCEPT.name}</h3>
+              <p class="text-sm sm:text-base text-gold-pale font-semibold mt-2">${CONCEPT.tagTL}</p>
+              <p class="text-xs text-amber-100/75 italic mt-1">${CONCEPT.tagEN}</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="rounded-2xl bg-white/[0.04] border border-gold/25 p-4 space-y-3">
+                <h4 class="font-myth text-sm font-bold text-gold-bright">Tema ng Parke (Filipino Mythology)</h4>
+                <p class="text-xs text-amber-50/90 leading-relaxed">${CONCEPT.theme}</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-gold/15">
+                  ${CONCEPT.markets.map(([g, d]) => `<div class="rounded-xl bg-maroon-deep/65 border border-gold/20 p-2.5"><p class="text-xs font-bold text-gold-bright">${g}</p><p class="text-[11px] text-amber-100/75 mt-0.5">${d}</p></div>`).join('')}
+                </div>
+              </div>
+              <div class="rounded-2xl bg-white/[0.04] border border-gold/25 p-4 space-y-3">
+                <h4 class="font-myth text-sm font-bold text-gold-bright">Logo Concept &amp; Brand Palette</h4>
+                <p class="text-xs text-amber-50/90 leading-relaxed">${CONCEPT.logo}</p>
+                <div class="grid grid-cols-3 gap-2 pt-1">
+                  ${CONCEPT.palette.map(p => `<div class="rounded-xl bg-black/30 border border-gold/25 p-2 text-center"><div class="w-full h-10 rounded-lg border border-white/20 mb-1.5" style="background:${p.hex}"></div><p class="text-[11px] font-bold text-gold-pale">${p.name}</p><p class="text-[9px] font-mono text-gold">${p.hex}</p><p class="text-[9px] text-amber-100/65">${p.role}</p></div>`).join('')}
+                </div>
+              </div>
+            </div>
+            <div class="rounded-2xl bg-forest/35 border border-gold/35 p-4 space-y-2">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h4 class="font-myth text-sm sm:text-base font-bold gold-text">Koneksyon sa Lungsod ng San Pedro</h4>
+                <button id="c-arch" type="button" class="px-3 py-1 rounded-xl bg-maroon-light border border-gold/55 text-gold-bright text-[11px] font-semibold">Locate Welcome Arch</button>
+              </div>
+              <p class="text-xs sm:text-sm text-amber-50/90 leading-relaxed">${CONCEPT.connection}</p>
+            </div>
+          </div>`;
+          on('c-arch', 'click', () => this.flyTo(ALL_NODES.find(n => n.id === 'arch')));
+        }
+
+        drawRidesTab(el) {
+          el.innerHTML = `<div class="space-y-4">
+            <div class="rounded-2xl bg-white/[0.04] border border-gold/30 overflow-x-auto">
+              <table class="w-full text-left text-xs min-w-[560px]">
+                <thead class="bg-maroon/75 text-gold-bright uppercase text-[10px] tracking-wider">
+                  <tr><th class="p-3">#</th><th class="p-3">Ride Name</th><th class="p-3">Ride Type</th><th class="p-3">Thrill Level</th><th class="p-3">Target Riders</th></tr>
+                </thead>
+                <tbody class="divide-y divide-gold/15">
+                  ${ATTRACTIONS.map(a => `<tr class="hover:bg-white/[0.03]"><td class="p-3 font-bold text-gold">${a.num}</td><td class="p-3 font-bold text-gold-pale">${a.name}</td><td class="p-3 text-amber-100/85">${a.type}</td><td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-maroon-deep border border-gold/40 text-gold-bright">${a.thrill}</span></td><td class="p-3 text-amber-100/80">${a.riders}</td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${ATTRACTIONS.map(a => `<div class="rounded-2xl bg-maroon-deep/65 border border-gold/30 p-4 flex flex-col justify-between gap-3">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-bold text-gold-bright uppercase tracking-wider">Ride ${a.num} · ${a.loc}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-forest text-gold-pale border border-gold/30">${a.thrill}</span>
+                  </div>
+                  <h4 class="font-myth text-base font-bold gold-text">${a.name}</h4>
+                  <p class="text-[11px] font-semibold text-amber-200/90">${a.type} · ${a.riders}</p>
+                  <p class="text-xs text-amber-50/90 leading-relaxed">${a.descTL}</p>
+                  <p class="text-[11px] text-amber-100/70 italic">${a.descEN}</p>
+                </div>
+                <div class="flex gap-2 pt-1">
+                  <button data-rfly="${a.id}" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-gold-bright to-gold text-maroon-deep font-bold text-xs">Fly to Ride</button>
+                  <button data-rpov="${a.id}" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-maroon-light border border-gold/60 text-gold-bright font-bold text-xs">Ride POV</button>
+                </div>
+              </div>`).join('')}
+            </div>
+          </div>`;
+          el.querySelectorAll('[data-rfly]').forEach(b => b.addEventListener('click', () => this.flyTo(ALL_NODES.find(n => n.id === b.dataset.rfly))));
+          el.querySelectorAll('[data-rpov]').forEach(b => b.addEventListener('click', () => this.enterPOV(b.dataset.rpov)));
+        }
+
+        drawFacilitiesTab(el) {
+          el.innerHTML = `<div class="space-y-4">
+            <div class="rounded-2xl bg-forest/40 border border-gold/35 p-4 space-y-1.5">
+              <p class="text-[10px] uppercase tracking-[0.2em] text-gold-bright font-bold">Deliverable 2 · Layout Strategy</p>
+              <h3 class="font-myth text-base sm:text-lg font-bold gold-text">Sunrise Hub-and-Spoke Layout</h3>
+              <p class="text-xs sm:text-sm text-amber-50/90 leading-relaxed">${CONCEPT.layoutNote}</p>
+            </div>
+            <div class="rounded-2xl bg-white/[0.04] border border-gold/30 overflow-x-auto">
+              <table class="w-full text-left text-xs min-w-[600px]">
+                <thead class="bg-maroon/75 text-gold-bright uppercase text-[10px] tracking-wider">
+                  <tr><th class="p-3">Required Facility</th><th class="p-3">Name in Park</th><th class="p-3">Location &amp; Operational Purpose</th><th class="p-3 text-right">3D Action</th></tr>
+                </thead>
+                <tbody class="divide-y divide-gold/15">
+                  ${FACILITIES.map(f => `<tr class="hover:bg-white/[0.03]">
+                    <td class="p-3 font-semibold text-amber-100/85">${f.req}</td>
+                    <td class="p-3 font-bold text-gold-pale">${f.name}</td>
+                    <td class="p-3 text-amber-50/85"><strong class="text-gold-bright">${f.loc}:</strong> ${f.purpose}</td>
+                    <td class="p-3 text-right"><button data-ffly="${f.id}" type="button" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-gold-bright to-gold text-maroon-deep font-bold text-[11px] whitespace-nowrap">Locate in 3D</button></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+          el.querySelectorAll('[data-ffly]').forEach(b => b.addEventListener('click', () => this.flyTo(ALL_NODES.find(n => n.id === b.dataset.ffly))));
+        }
+
+        /* ===================================================================
+           6. 60 FPS ANIMATION LOOP (RIDES, POV TELEMETRY, PINS & CAMERA)
+           =================================================================== */
+        updatePOV(t) {
+          const tel = $('pov-tel');
+          if (this.povRide === 'bakunawa') {
+            const b = this.bakunawa; sampleFrame(b.f, b.p, this._v0, this._v1, this._v2, this._v3);
+            this.camera.position.copy(this._v0).addScaledVector(this._v2, 1.18).addScaledVector(this._v1, 0.35);
+            this._v4.copy(this._v0).addScaledVector(this._v1, 9.5).addScaledVector(this._v2, 0.75);
+            this.camera.up.copy(this._v2); this.camera.lookAt(this._v4);
+            tel.textContent = `ALT ${this._v0.y.toFixed(1)}m · ${Math.round(b.kmh)} km/h · ${this._v2.y < 0 ? 'INVERTED!' : 'TRACK'}`;
+          } else if (this.povRide === 'sarimanok') {
+            const s0 = this.sarimanok.list[0]; s0.sw.updateWorldMatrix(true, false);
+            this._v0.set(0, -1.8, 0.85).applyMatrix4(s0.sw.matrixWorld);
+            this._v1.set(0, -2.2, 15).applyMatrix4(s0.sw.matrixWorld);
+            this._v2.set(0, 1, 0).transformDirection(s0.sw.matrixWorld);
+            this.camera.position.copy(this._v0); this.camera.up.copy(this._v2); this.camera.lookAt(this._v1);
+            tel.textContent = `ALT ${this._v0.y.toFixed(1)}m · 46 km/h · BANK ${(s0.sw.rotation.z * 57.3).toFixed(0)}°`;
+          } else if (this.povRide === 'gintongsusi') {
+            const tw = this.tower; tw.gond.updateWorldMatrix(true, false);
+            this._v0.set(0, 0.25, 3.55).applyMatrix4(tw.gond.matrixWorld);
+            this._v1.set(0, -4.5, 26).applyMatrix4(tw.gond.matrixWorld);
+            this.camera.position.copy(this._v0); this.camera.up.set(0, 1, 0); this.camera.lookAt(this._v1);
+            tel.textContent = `ALT ${tw.h.toFixed(1)}m · ${Math.round(tw.v)} km/h · ${tw.lbl}`;
+          } else if (this.povRide === 'diwata') {
+            const d = this.diwata, u = (d.p + d.list[0].off) % 1;
+            d.curve.getPointAt(u, this._v0); d.curve.getTangentAt(u, this._v1).normalize();
+            this.camera.position.set(this._v0.x, this._v0.y + 1.15 + Math.sin(t * 3.4) * 0.12, this._v0.z);
+            this._v4.copy(this.camera.position).addScaledVector(this._v1, 10);
+            this.camera.up.set(0, 1, 0); this.camera.lookAt(this._v4);
+            tel.textContent = `ALT ${this._v0.y.toFixed(1)}m · 18 km/h · DIWATA RAPIDS`;
+          } else if (this.povRide === 'carousel') {
+            const r0 = this.carousel.riders[0]; r0.m.updateWorldMatrix(true, false);
+            this._v0.set(0.55, 2.35, 0).applyMatrix4(r0.m.matrixWorld);
+            this._v1.set(12, 2.1, 0).applyMatrix4(r0.m.matrixWorld);
+            this.camera.position.copy(this._v0); this.camera.up.set(0, 1, 0); this.camera.lookAt(this._v1);
+            tel.textContent = 'ALT 2.4m · 12 km/h · GRAND CAROUSEL';
+          }
+        }
+
+        animate() {
+          requestAnimationFrame(() => this.animate());
+          const dt = Math.min(this.clock.getDelta(), 0.05), t = this.clock.getElapsedTime();
+
+          for (const u of this.uTimes) u.value = t;
+          if (this.sunburst) this.sunburst.rotation.z = Math.sin(t * 0.72) * 0.09;
+          const ep = 1.9 + Math.sin(t * 3.4) * 0.8; for (const e of this.eyes) e.material.emissiveIntensity = ep;
+          if (!this.eco) for (const m of this.mist) m.m.position.x = m.bx + Math.sin(t * m.sp + m.ph) * 4.2;
+          for (const ws of this.sprays) { const c = (t * 0.8 + ws.ph) % 1, s = 3.2 + Math.sin(c * Math.PI) * 2.0; ws.sp.position.y = ws.by + c * 1.8; ws.sp.scale.set(s, s, 1); }
+
+          // Ride 2: Tilaok Laban sa Bakunawa
+          const b = this.bakunawa;
+          sampleFrame(b.f, b.p, this._v0, this._v1, this._v2, this._v3);
+          const bSpd = THREE.MathUtils.clamp(0.088 + (12.5 - this._v0.y) * 0.0042, 0.055, 0.13);
+          b.kmh = bSpd * 680; b.p = (b.p + bSpd * dt) % 1;
+          for (let c = 0; c < b.cars.length; c++) {
+            sampleFrame(b.f, ((b.p - c * 0.015) % 1 + 1) % 1, this._v0, this._v1, this._v2, this._v3);
+            this._m4.makeBasis(this._v3, this._v2, this._v1);
+            b.cars[c].position.copy(this._v0); b.cars[c].quaternion.setFromRotationMatrix(this._m4);
+          }
+
+          // Ride 1: Lipad ng Sarimanok
+          const s = this.sarimanok; s.p = (s.p + 0.042 * dt) % 1;
+          for (let i = 0; i < s.list.length; i++) {
+            const it = s.list[i], u = (s.p + it.off) % 1;
+            s.curve.getPointAt(u, this._v0); s.curve.getTangentAt(u, this._v1).normalize(); s.curve.getTangentAt((u + 0.015) % 1, this._v4).normalize();
+            const rt = this._v3.crossVectors(this._upRef, this._v1).normalize();
+            const up = this._v2.crossVectors(this._v1, rt).normalize();
+            this._m4.makeBasis(rt, up, this._v1); it.mt.position.copy(this._v0); it.mt.quaternion.setFromRotationMatrix(this._m4);
+            const bk = THREE.MathUtils.clamp(-this._v4.dot(rt) * 3.8, -0.44, 0.44) + Math.sin(t * 2.2 + i * 1.5) * 0.05;
+            it.sw.rotation.z = THREE.MathUtils.lerp(it.sw.rotation.z, bk, Math.min(1, dt * 5));
+          }
+
+          // Ride 3: Tore ng Gintong Susi
+          const tw = this.tower, cyc = t % 17.5, yL = 4.4, yM = 9.5, yH = 32.8;
+          let gy = yL, ps = 1.0, spd = 0;
+          if (cyc < 7.2) { gy = THREE.MathUtils.lerp(yL, yH, cyc / 7.2); spd = 14; tw.lbl = 'ASCENDING'; }
+          else if (cyc < 9.2) { gy = yH + Math.sin(t * 18) * 0.05; ps = 1.2 + 0.3 * Math.sin(t * 18); spd = 0; tw.lbl = 'SUMMIT HOLD!'; }
+          else if (cyc < 10.7) { const k = (cyc - 9.2) / 1.5; gy = yH - (yH - yM) * k * k; spd = 88 * k; tw.lbl = 'FREE-FALL DROP!'; }
+          else if (cyc < 12.6) { const k = (cyc - 10.7) / 1.9; gy = THREE.MathUtils.lerp(yM, yL, 1 - Math.pow(1 - k, 3)); spd = 28 * (1 - k); tw.lbl = 'MAGNETIC BRAKE'; }
+          else { gy = yL; spd = 0; tw.lbl = 'BOARDING'; }
+          tw.h = gy; tw.v = spd; tw.gond.position.y = gy; tw.gond.rotation.y = t * 0.14;
+          tw.beacons.forEach((sp, i) => { const sc = (11 - i * 1.2) * ps; sp.scale.set(sc, sc, 1); });
+
+          // Ride 4: Agos ng Diwata at Sampaguita
+          const d = this.diwata; d.p = (d.p + 0.032 * dt) % 1;
+          for (const it of d.list) {
+            d.curve.getPointAt((d.p + it.off) % 1, this._v0);
+            it.m.position.set(this._v0.x, this._v0.y + 0.24 + Math.sin(t * 3.4 + it.ph) * 0.11, this._v0.z);
+            it.m.rotation.y = t * 0.72 + it.ph; it.m.rotation.z = Math.sin(t * 2.5 + it.ph) * 0.08;
+          }
+
+          // Ride 5: Karwahe ng Kambal na Tandang
+          this.carousel.tt.rotation.y = t * 0.42;
+          for (const r of this.carousel.riders) r.m.position.y = r.by + Math.sin(t * 2.4 + r.ph) * 0.46;
+
+          // Instanced Strolling Park Guests
+          for (let i = 0; i < this.gBody.count; i++) {
+            const g = this.guests[i]; g.t = (g.t + g.sp * dt + 1) % 1; g.fn(g.t, this._v0);
+            const bob = Math.abs(Math.sin(t * 6.4 + g.ph)) * 0.07;
+            this._d.scale.set(1, 1, 1); this._d.rotation.set(0, 0, 0);
+            this._d.position.set(this._v0.x + g.ox, 0.56 + bob, this._v0.z + g.oz); this._d.updateMatrix(); this.gBody.setMatrixAt(i, this._d.matrix);
+            this._d.position.set(this._v0.x + g.ox, 1.1 + bob, this._v0.z + g.oz); this._d.updateMatrix(); this.gHead.setMatrixAt(i, this._d.matrix);
+          }
+          this.gBody.instanceMatrix.needsUpdate = true; this.gHead.instanceMatrix.needsUpdate = true;
+
+          // Camera Modes
+          if (this.mode === 'scroll') {
+            this.sProg = THREE.MathUtils.lerp(this.sProg, this.tProg, Math.min(1, dt * 6));
+            this.posSpline.getPointAt(this.sProg, this._v0); this.tgtSpline.getPointAt(this.sProg, this._v1);
+            this.camera.position.set(this._v0.x + this._mouse.x * 1.1, this._v0.y + this._mouse.y * 0.6, this._v0.z);
+            this.camera.lookAt(this._v1);
+            $('rail-fill').style.height = `${this.sProg * 100}%`;
+            this.showStop(Math.min(TOUR_STOPS.length - 1, Math.max(0, Math.round(this.sProg * (TOUR_STOPS.length - 1)))));
+          } else if (this.mode === 'explore') {
+            if (this.fly) {
+              this.fly.t += dt * 2.4; const k = Math.min(1, dt * 5.2);
+              this.camera.position.lerp(this.fly.pos, k); this.controls.target.lerp(this.fly.tgt, k);
+              if (this.fly.t >= 1.2) this.fly = null;
+            }
+            this.controls.update();
+            if (this.controls.target.y < 1.2) this.controls.target.y = 1.2;
+          } else this.updatePOV(t);
+
+          // Project 3D Landmark Pins
+          if (this.pinsOn && this.mode !== 'pov') {
+            const w = window.innerWidth, h = window.innerHeight;
+            for (const p of this.pins) {
+              this._vp.copy(p.w).project(this.camera);
+              const vis = this._vp.z >= -1 && this._vp.z <= 1 && Math.abs(this._vp.x) <= 1.08 && Math.abs(this._vp.y) <= 1.08;
+              p.el.style.opacity = vis ? '1' : '0';
+              p.el.style.pointerEvents = vis ? 'auto' : 'none';
+              if (vis) p.el.style.transform = `translate3d(${((this._vp.x * 0.5 + 0.5) * w).toFixed(1)}px,${((-this._vp.y * 0.5 + 0.5) * h).toFixed(1)}px,0)`;
+            }
+          }
+
+          this.renderer.render(this.scene, this.camera);
+
+          // Live FPS & Proximity Beacon Tracker
+          this.fpsN++; const now = performance.now();
+          if (now - this.fpsT >= 500) {
+            const fps = Math.min(120, Math.round((this.fpsN * 1000) / (now - this.fpsT)));
+            $('fps-badge').textContent = `${fps} FPS`;
+            if (this.guideOpen && this.tab === 'map') this.updateNearest();
+            this.fpsN = 0; this.fpsT = now;
+          }
+        }
+      }
+
+      window.onload = function () { window.tandangPark = new TandangMythosPark(); };
+    })();
+  </script>
+</body>
+</html>
