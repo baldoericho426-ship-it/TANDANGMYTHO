@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en" style="background:#0E1122;color:#FAF3E3;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Tandang Mythos: San Pedro Edition — Interactive 3D Theme Park</title>
+    <meta
+      name="description"
+      content="Interactive 3D Filipino mythology theme park set in San Pedro, Laguna with 5 animated rides, Ride POV, Takilya ticket plaza, Dap-ay Feast Hall, and interactive Sunrise Hub-and-Spoke map."
+    />
+    <meta property="og:title" content="Tandang Mythos: San Pedro Edition" />
+    <meta
+      property="og:description"
+      content="Interactive 3D Filipino mythology theme park set in San Pedro, Laguna with 5 animated rides, Ride POV, Takilya ticket plaza, and Dap-ay Feast Hall."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0e1122;
+        color: #faf3e3;
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      }
+      #boot-shell {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+        background: linear-gradient(180deg, #1a0d18 0%, #131325 50%, #0e1524 100%);
+      }
+      .boot-card {
+        width: 100%;
+        max-width: 28rem;
+        padding: 0 8px;
+      }
+      .boot-crest {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 20px;
+        border-radius: 12px;
+        border: 1px solid rgba(212, 175, 55, 0.45);
+        background: #2e1320;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 10px 28px rgba(4, 5, 14, 0.55);
+      }
+      .boot-title {
+        margin: 0;
+        font-family: "Cinzel", Georgia, serif;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.18em;
+        color: #faf3e3;
+      }
+      .boot-sub {
+        margin: 6px 0 0;
+        font-size: 12px;
+        color: #c6b7a9;
+      }
+      .boot-divider {
+        margin-top: 28px;
+        padding-top: 24px;
+        border-top: 1px solid rgba(212, 175, 55, 0.2);
+      }
+      .boot-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        text-align: left;
+      }
+      .boot-stage {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 500;
+        color: #faf3e3;
+      }
+      .boot-detail {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: #c6b7a9;
+        line-height: 1.45;
+      }
+      .boot-pct {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        font-weight: 600;
+        color: #f2d28b;
+        font-variant-numeric: tabular-nums;
+      }
+      .boot-rail {
+        margin-top: 14px;
+        height: 6px;
+        width: 100%;
+        border-radius: 9999px;
+        background: #241322;
+        border: 1px solid rgba(212, 175, 55, 0.2);
+        overflow: hidden;
+      }
+      .boot-fill {
+        height: 100%;
+        width: 100%;
+        transform-origin: left center;
+        transform: scaleX(0.06);
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #8a1e35 0%, #d4af37 60%, #f2d28b 100%);
+      }
+      .boot-actions {
+        margin-top: 20px;
+        display: none;
+        gap: 10px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .boot-btn {
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid rgba(212, 175, 55, 0.45);
+        background: #d4af37;
+        color: #240a10;
+      }
+      .boot-btn-secondary {
+        background: rgba(46, 19, 32, 0.85);
+        color: #faf3e3;
+      }
+    </style>
+  </head>
+  <body class="bg-[#0E1122] text-[#FAF3E3] antialiased overflow-hidden select-none">
+    <div id="root">
+      <div id="boot-shell" role="status" aria-live="polite">
+        <div class="boot-card">
+          <div class="boot-crest" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#D4AF37" stroke-width="1.8">
+              <circle cx="8" cy="12" r="3.4" />
+              <path d="M11.4 12H20.5M17.8 12v3M15 12v2.1" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h1 class="boot-title">TANDANG MYTHOS</h1>
+          <p class="boot-sub">San Pedro Edition · Interactive 3D Theme Park</p>
+          <div class="boot-divider">
+            <div class="boot-row">
+              <div>
+                <p id="boot-stage" class="boot-stage">Loading park interface</p>
+                <p id="boot-detail" class="boot-detail">Preparing San Pedro 3D park modules</p>
+              </div>
+              <span id="boot-pct" class="boot-pct">6%</span>
+            </div>
+            <div class="boot-rail">
+              <div id="boot-fill" class="boot-fill"></div>
+            </div>
+            <div id="boot-actions" class="boot-actions">
+              <button
+                type="button"
+                class="boot-btn"
+                onclick="window.location.href=window.location.pathname+'?startup=lite'"
+              >
+                Retry Lighter Startup
+              </button>
+              <button
+                type="button"
+                class="boot-btn boot-btn-secondary"
+                onclick="window.location.reload()"
+              >
+                Reload Page
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var retryTried = false;
+        var showBootRecovery = function (msg) {
+          if (window.__TANDANG_BOOTED__) return;
+          var stage = document.getElementById('boot-stage');
+          var detail = document.getElementById('boot-detail');
+          var actions = document.getElementById('boot-actions');
+          if (stage) stage.textContent = 'Startup interrupted';
+          if (detail) detail.textContent = msg || 'A browser module failed to load. Retry in Lighter Startup or reload.';
+          if (actions) actions.style.display = 'flex';
+        };
+        window.__TANDANG_SHOW_BOOT_ERROR__ = showBootRecovery;
+
+        var findEntryModuleScript = function () {
+          var scripts = document.querySelectorAll('script[type="module"][src]');
+          return scripts.length ? scripts[scripts.length - 1] : null;
+        };
+
+        var diagnoseAndRetryModule = function (reasonHint) {
+          if (window.__TANDANG_BOOTED__) return;
+          var entry = findEntryModuleScript();
+          if (!entry || !entry.src) {
+            showBootRecovery(reasonHint || 'Application entry script was not found.');
+            return;
+          }
+          var targetUrl = entry.src;
+          if (!retryTried) {
+            retryTried = true;
+            var detail = document.getElementById('boot-detail');
+            if (detail) detail.textContent = 'Retrying module connection with session credentials...';
+            fetch(targetUrl, { credentials: 'include' })
+              .then(function (res) {
+                if (window.__TANDANG_BOOTED__) return;
+                var ct = (res.headers.get('content-type') || '').toLowerCase();
+                if (!res.ok) {
+                  showBootRecovery('Module request failed (HTTP ' + res.status + '). Reload the page to refresh your session.');
+                  return;
+                }
+                if (ct.indexOf('text/html') !== -1) {
+                  showBootRecovery('Session authentication redirect detected while loading app script. Please reload the page.');
+                  return;
+                }
+                // Script is reachable with credentials: retry executing with explicit credentials
+                var retryEl = document.createElement('script');
+                retryEl.type = 'module';
+                retryEl.crossOrigin = 'use-credentials';
+                retryEl.src = targetUrl + (targetUrl.indexOf('?') === -1 ? '?' : '&') + 'retry=' + Date.now();
+                retryEl.onerror = function () {
+                  showBootRecovery('Browser blocked module execution (' + (reasonHint || 'script error') + '). Try reloading or disabling strict tracking blockers.');
+                };
+                document.body.appendChild(retryEl);
+                window.setTimeout(function () {
+                  if (!window.__TANDANG_BOOTED__) {
+                    showBootRecovery(reasonHint || 'App module downloaded but did not initialize. Try Retry Lighter Startup or Reload.');
+                  }
+                }, 6000);
+              })
+              .catch(function (err) {
+                showBootRecovery('Network error loading app module: ' + (err && err.message ? err.message : 'blocked request') + '.');
+              });
+          } else {
+            showBootRecovery(reasonHint || 'Taking longer than expected to load application modules.');
+          }
+        };
+
+        // Capture-phase error listener catches <script> and <link> load failures immediately
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__TANDANG_BOOTED__) return;
+            var target = ev && ev.target;
+            if (target && target.tagName === 'SCRIPT') {
+              diagnoseAndRetryModule('Entry script failed to load (' + (target.src || 'module') + ').');
+              return;
+            }
+            if (ev && ev.message) {
+              showBootRecovery(ev.message);
+            }
+          },
+          true
+        );
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__TANDANG_BOOTED__) return;
+          var reason = ev && ev.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || '');
+          showBootRecovery(msg || 'An unexpected startup error occurred.');
+        });
+
+        window.setTimeout(function () {
+          if (!window.__TANDANG_BOOTED__) {
+            diagnoseAndRetryModule('Taking longer than expected to load application modules.');
+          }
+        }, 7000);
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
