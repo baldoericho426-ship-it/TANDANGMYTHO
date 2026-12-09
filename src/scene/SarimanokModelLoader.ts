@@ -107,6 +107,13 @@ export interface SarimanokV2VehicleInstance {
   hangingFish: THREE.Object3D | null;
 }
 
+export interface GintongSusiBlenderAssets {
+  tower: THREE.Object3D | null;
+  outerGondola: THREE.Object3D | null;
+  innerCarriage: THREE.Object3D | null;
+  catchCar: THREE.Object3D | null;
+}
+
 let cachedPromise: Promise<SarimanokGliderModelAsset | null> | null = null;
 let cachedSarimanokFullPromise: Promise<SarimanokFullAssets> | null = null;
 let cachedFeastHallPromise: Promise<FeastHallBlenderAssets> | null = null;
@@ -115,13 +122,14 @@ let cachedSunriseHubPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedParkPathwaysPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedParkVillagePromise: Promise<ParkVillageBlenderAssets> | null = null;
 let cachedDiwataAssetsPromise: Promise<DiwataBlenderAssets> | null = null;
+let cachedGintongSusiPromise: Promise<GintongSusiBlenderAssets> | null = null;
 let cachedArchRoosterPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedCarouselModelsPromise: Promise<CarouselRoosterModelAssets> | null = null;
 let cachedBakunawaTunnelPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedBakunawaCoasterPromise: Promise<BakunawaCoasterAssets> | null = null;
 let cachedSariMascotPromise: Promise<SariMascotModelAsset | null> | null = null;
 
-const MODEL_ASSET_VERSION = 'v50';
+const MODEL_ASSET_VERSION = 'v51';
 
 function resolveModelUrl(filename: string): string {
   const base =
@@ -169,6 +177,45 @@ export function loadArchRoosterModel(maxAniso = 4): Promise<THREE.Object3D | nul
     cachedArchRoosterPromise = loadSingleNamedModel('arch_rooster.glb', 'Arch_Rooster', maxAniso);
   }
   return cachedArchRoosterPromise;
+}
+
+/**
+ * Loads the Blender 5.3 Tore ng Gintong Susi (Golden Key Gyro-Drop Tower) asset suite:
+ * - `gintong_susi_tower.glb` (45m octagonal seismic base, Royal Burgundy operator booth, bolted steel mast, copper brake fins & Baroque 24K Golden Key crown spire)
+ * - `gintong_susi_gondola.glb` (12-seat panoramic outer gondola, inner guide carriage & catch-car)
+ */
+export function loadGintongSusiAssets(maxAniso = 4): Promise<GintongSusiBlenderAssets> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve({ tower: null, outerGondola: null, innerCarriage: null, catchCar: null });
+  }
+  if (!cachedGintongSusiPromise) {
+    const loadScene = (filename: string) =>
+      new Promise<THREE.Object3D | null>((resolve) => {
+        const loader = new GLTFLoader();
+        loader.load(
+          resolveModelUrl(filename),
+          (gltf) => {
+            configureLoadedTextures(gltf.scene, maxAniso);
+            resolve(gltf.scene);
+          },
+          undefined,
+          (err) => {
+            console.warn(`[SarimanokModelLoader] Failed to load ${filename}; using fallback.`, err);
+            resolve(null);
+          }
+        );
+      });
+    cachedGintongSusiPromise = Promise.all([
+      loadSingleNamedModel('gintong_susi_tower.glb', 'GintongSusi_Tower_Root', maxAniso),
+      loadScene('gintong_susi_gondola.glb'),
+    ]).then(([tower, gondRoot]) => ({
+      tower,
+      outerGondola: gondRoot?.getObjectByName('GintongSusi_OuterGondola') ?? null,
+      innerCarriage: gondRoot?.getObjectByName('GintongSusi_InnerCarriage') ?? null,
+      catchCar: gondRoot?.getObjectByName('GintongSusi_CatchCar') ?? null,
+    }));
+  }
+  return cachedGintongSusiPromise;
 }
 
 /**

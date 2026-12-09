@@ -72,10 +72,12 @@ import {
   loadSunriseHubModel,
   loadWelcomeArchModel,
   loadDiwataRapidsAssets,
+  loadGintongSusiAssets,
   type BakunawaCoasterAssets,
   type CarouselRoosterModelAssets,
   type DiwataBlenderAssets,
   type FeastHallBlenderAssets,
+  type GintongSusiBlenderAssets,
   type ParkVillageBlenderAssets,
   type SarimanokFullAssets,
   type SarimanokGliderModelAsset,
@@ -412,6 +414,7 @@ export class TandangMythosEngine {
   private parkPathwaysAsset: THREE.Object3D | null = null;
   private parkVillageAssets: ParkVillageBlenderAssets | null = null;
   private diwataAssets: DiwataBlenderAssets | null = null;
+  private gintongSusiAssets: GintongSusiBlenderAssets | null = null;
   private diwataStopperArm: THREE.Object3D | null = null;
   private diwataGateL: THREE.Object3D | null = null;
   private diwataGateR: THREE.Object3D | null = null;
@@ -612,6 +615,7 @@ export class TandangMythosEngine {
       const parkPathwaysPromise = loadParkPathwaysModel(maxAniso);
       const parkVillagePromise = loadParkVillageAssets(maxAniso);
       const diwataRapidsPromise = loadDiwataRapidsAssets(maxAniso);
+      const gintongSusiPromise = loadGintongSusiAssets(maxAniso);
       const archRoosterPromise = loadArchRoosterModel(maxAniso);
       const carouselModelsPromise = loadCarouselRoosterModels(maxAniso);
       const bakunawaTunnelPromise = loadBakunawaTunnelModel(maxAniso);
@@ -675,12 +679,14 @@ export class TandangMythosEngine {
         this.carouselRoosterAssets,
         this.bakunawaTunnelAsset,
         this.bakunawaCoasterAssets,
+        this.gintongSusiAssets,
       ] = await Promise.all([
         sarimanokAssetPromise,
         sarimanokFullPromise,
         carouselModelsPromise,
         bakunawaTunnelPromise,
         bakunawaCoasterPromise,
+        gintongSusiPromise,
       ]);
       if (this.disposed || this.contextLost) return;
       this.buildRides();
@@ -2465,9 +2471,9 @@ export class TandangMythosEngine {
       this.scene.add(g);
     };
 
-    // Rotated to face their cobblestone forecourts & dedicated restroom spurs cleanly
-    mkShop(-28, 33, 1.07, 'TINDAHAN NG AGIMAT', null, 6.6, 4.6);
-    mkShop(28, 33, -1.07, 'KLINIKA & INFO HUB', 'cross', 5.8, 4.4);
+    // Seated snugly onto their smooth-union piedra china stone aprons facing their circular forecourts cleanly
+    mkShop(-27.4, 33.4, 1.07, 'TINDAHAN NG AGIMAT', null, 6.6, 4.6);
+    mkShop(27.4, 33.4, -1.07, 'KLINIKA & INFO HUB', 'cross', 5.8, 4.4);
     (
       [
         [17.2, 3.4, -1.77], // Central Plaza WC facing west-southwest onto Central Plaza spur
@@ -2749,11 +2755,11 @@ export class TandangMythosEngine {
     this.glow(bakEntryArch, 0, 4.68, 0.25, 4.0, this.gFire, true);
     this.scene.add(bakEntryArch);
 
-    // 5B. Lipad ng Sarimanok Illuminated Maranao Welcoming Arch (NW Spoke u=0.55, BEFORE queue!)
+    // 5B. Lipad ng Sarimanok Illuminated Maranao Welcoming Arch (updated NW Spoke u=0.45, BEFORE queue!)
     const sarSt = new THREE.Group();
-    const sarAx = -19.37;
-    const sarAz = -18.74;
-    const sarRy = Math.atan2(17.4, 14.8);
+    const sarAx = -19.34;
+    const sarAz = -15.64;
+    const sarRy = Math.atan2(21.2, 11.2);
     sarSt.position.set(sarAx, 0, sarAz);
     sarSt.rotation.y = sarRy;
     const sarCos = Math.cos(sarRy);
@@ -5209,6 +5215,7 @@ export class TandangMythosEngine {
       gGold: this.gGold,
       gCyan: this.gCyan,
       gWht: this.gWht,
+      blenderAssets: this.gintongSusiAssets,
     });
     this.tower = {
       gond: towerBuilt.gond,

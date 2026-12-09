@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { createTextures } from './texturesAndShaders';
+import type { GintongSusiBlenderAssets } from './SarimanokModelLoader';
 
 export interface GintongSusiBuildDeps {
   scene: THREE.Scene;
@@ -21,6 +22,7 @@ export interface GintongSusiBuildDeps {
   gGold: THREE.SpriteMaterial;
   gCyan: THREE.SpriteMaterial;
   gWht: THREE.SpriteMaterial;
+  blenderAssets?: GintongSusiBlenderAssets | null;
 }
 
 export interface GintongSusiBuildResult {
@@ -197,6 +199,132 @@ export function buildGintongSusiTower(deps: GintongSusiBuildDeps): GintongSusiBu
   });
 
   const twDetail = new THREE.Group();
+
+  // =========================================================================
+  // BLENDER 5.3 SCULPTED TORE NG GINTONG SUSI FAST-PATH (Preserves 100% live physics!)
+  // =========================================================================
+  const bAssets = deps.blenderAssets;
+  if (bAssets?.tower && bAssets?.outerGondola && bAssets?.innerCarriage && bAssets?.catchCar) {
+    const towerClone = bAssets.tower.clone(true);
+    towerClone.position.set(0, 0, 0);
+    towerClone.rotation.set(0, 0, 0);
+    towerClone.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (m.metalness > 0.6) m.envMapIntensity = 1.45;
+            if (m.name.includes('WarmLed') || m.name.includes('CapizGlow')) {
+              m.emissiveIntensity = Math.max(m.emissiveIntensity, 1.85);
+            }
+            m.needsUpdate = true;
+          }
+        }
+      }
+    });
+    tw.add(towerClone);
+
+    // Warm 360° architectural shaft & summit wash lights + glow halos
+    const lowerShaftLight = new THREE.PointLight(0xffcf6e, 24.0, 34, 0.6);
+    lowerShaftLight.position.set(0, 12.0, 4.2);
+    tw.add(lowerShaftLight);
+    const upperShaftLight = new THREE.PointLight(0xffcf6e, 24.0, 34, 0.6);
+    upperShaftLight.position.set(0, 24.5, 4.2);
+    tw.add(upperShaftLight);
+    const rearShaftLight = new THREE.PointLight(0xffcf6e, 20.0, 34, 0.6);
+    rearShaftLight.position.set(0, 18.0, -4.2);
+    tw.add(rearShaftLight);
+    const summitLight = new THREE.PointLight(0xffd275, 26.0, 48, 0.55);
+    summitLight.position.set(0, 41.2, 3.2);
+    tw.add(summitLight);
+    for (const gy of [7.5, 13.5, 19.5, 25.5, 31.5]) {
+      glow(tw, 0, gy, 0, 9.6, gGold);
+    }
+
+    // 4 Dynamic Rotating Overhead Cable Sheave Pulleys (aligned cleanly inside Blender brackets at r = 2.26m)
+    const sheaves: THREE.Mesh[] = [];
+    const sheaveGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.16, 16);
+    sheaveGeo.rotateX(Math.PI / 2);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const shHousing = new THREE.Group();
+      shHousing.rotation.y = a;
+      const wheel = new THREE.Mesh(sheaveGeo, galvSteel);
+      wheel.position.set(2.26, GINTONG_SUSI_SHEAVE_Y, 0);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.22, 10), brushedBrass);
+      hub.rotation.x = Math.PI / 2;
+      wheel.add(hub);
+      shHousing.add(wheel);
+      sheaves.push(wheel);
+      tw.add(shHousing);
+    }
+
+    // Pulsed Golden Key Crown Beacons (aligned with -0.32 rad Baroque Golden Key orientation)
+    const beaconGrp = new THREE.Group();
+    beaconGrp.rotation.y = -0.32;
+    const beacons: THREE.Sprite[] = [
+      glow(beaconGrp, 0, 42.34, 0.36, 10.5, gGold),
+      glow(beaconGrp, 1.1, 38.85, 0.34, 7.8, gGold),
+      glow(beaconGrp, 0, 40.35, 0.34, 6.6, gGold),
+    ];
+    tw.add(beaconGrp);
+
+    // Animated Split 3-Part Gyro-Drop Assemblies (Outer 12-Seat Gondola, Inner Carriage, Catch Car)
+    const innerCarriage = new THREE.Group();
+    innerCarriage.name = 'GintongSusiInnerCarriage';
+    innerCarriage.position.y = 4.4;
+    const innerClone = bAssets.innerCarriage.clone(true);
+    innerClone.position.set(0, 0, 0);
+    innerCarriage.add(innerClone);
+    tw.add(innerCarriage);
+
+    const gond = new THREE.Group();
+    gond.name = 'GintongSusiGondola';
+    gond.position.y = 4.4;
+    const gondClone = bAssets.outerGondola.clone(true);
+    gondClone.position.set(0, 0, 0);
+    gond.add(gondClone);
+    glow(gond, 0, -0.25, 0, 7.6, gGold);
+    tw.add(gond);
+
+    const catchCar = new THREE.Group();
+    catchCar.name = 'GintongSusiCatchCar';
+    catchCar.position.y = 4.4 + GINTONG_SUSI_CATCH_OFFSET;
+    const ccClone = bAssets.catchCar.clone(true);
+    ccClone.position.set(0, 0, 0);
+    catchCar.add(ccClone);
+    glow(catchCar, 0, 0.15, 0, 3.8, gCyan, true);
+    tw.add(catchCar);
+
+    // 4 Dynamically Scaled Wire-Rope Steel Hoist Cables (r = 1.88m)
+    const cables: THREE.Mesh[] = [];
+    const unitCableGeo = new THREE.CylinderGeometry(0.042, 0.042, 1.0, 6);
+    const initBotY = catchCar.position.y + 0.32;
+    const initLen = Math.max(0.2, GINTONG_SUSI_SHEAVE_Y - initBotY);
+    for (let qi = 0; qi < 4; qi++) {
+      const qa = (qi / 4) * Math.PI * 2;
+      const cable = new THREE.Mesh(unitCableGeo, cableSteelMat);
+      cable.position.set(Math.cos(qa) * 1.88, (GINTONG_SUSI_SHEAVE_Y + initBotY) * 0.5, -Math.sin(qa) * 1.88);
+      cable.scale.set(1, initLen, 1);
+      tw.add(cable);
+      cables.push(cable);
+    }
+
+    scene.add(tw);
+    return {
+      root: tw,
+      gond,
+      innerCarriage,
+      catchCar,
+      cables,
+      sheaves,
+      beacons,
+      sheaveY: GINTONG_SUSI_SHEAVE_Y,
+      catchCarOffset: GINTONG_SUSI_CATCH_OFFSET,
+    };
+  }
 
   /* =========================================================================
      1. GROUNDED STONE-AND-STEEL LOADING PAVILION BASE (y = -0.25..4.10m)

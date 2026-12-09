@@ -63,8 +63,8 @@ export interface ParkMonumentSpec {
 export const PARK_MONUMENT_SPECS: readonly ParkMonumentSpec[] = [
   {
     id: 'SanPedroSampaguitaMonument',
-    x: -23.5,
-    z: -11.5,
+    x: -24.8,
+    z: -10.2,
     outerRadius: 2.8,
     collisionRadius: 2.72,
   },

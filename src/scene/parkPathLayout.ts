@@ -30,7 +30,8 @@ export const PARK_SPOKES: readonly ParkSpokeSpec[] = [
   [9.5, 10.5, 22.4, 34.8, 3.5], // Southeast Spoke
   [-9.5, 10.5, -22.4, 34.8, 3.5], // Southwest Spoke
   [-13.6, -3.2, -35.3, -3.16, 3.6], // West Spoke -> Bakunawa (expanded West)
-  [-9.8, -10.6, -27.2, -25.4, 3.5], // Northwest Spoke -> Sarimanok (expanded NW)
+  [-9.8, -10.6, -31.0, -21.8, 3.5], // Northwest Spoke -> Sarimanok SE Entry Stairs (aligned to straight 0° station!)
+  [-31.0, -21.8, -39.0, -21.8, 3.2], // Sarimanok Station Front Boarding Promenade (links SE Entry & SW Exit stairs!)
   [-23.2, 35.6, -20.4, 50.6, 3.2], // South Exit Walkway
   [13.9, 2.76, 16.0, 3.18, 2.2], // Central Plaza Restroom Spur
   [-18.2, -3.19, -18.2, 0.8, 2.4], // Left Wing Restroom Spur
@@ -225,7 +226,7 @@ export function computeParkStreetLampLayout(
   addSpokeLampSpans(12.6, -6.4, 26.2, -15.9, [0.22, 0.56, 0.88], 2.45, true, 1); // Diwata Rapids Queue
   addSpokeLampSpans(12.0, 5.2, 34.6, 14.0, [0.22, 0.48, 0.72, 0.9], 2.75, true, 1); // Grand Carousel Queue
   addSpokeLampSpans(-13.6, -3.2, -35.3, -3.16, [0.14, 0.42, 0.68, 0.9], 2.45, true, 1); // Bakunawa West Queue
-  addSpokeLampSpans(-9.8, -10.6, -27.2, -25.4, [0.16, 0.42, 0.68, 0.9], 2.4, true, 1); // Sarimanok NW Queue
+  addSpokeLampSpans(-9.8, -10.6, -31.0, -21.8, [0.16, 0.42, 0.68, 0.88], 2.4, true, 1); // Sarimanok NW Queue
 
   // Symmetric Scenic Connector Spokes (identical u-stations on SE & SW mirror spokes)
   addSpokeLampSpans(9.5, 10.5, 22.4, 34.8, [0.44, 0.65, 0.84], 2.4, false, 1); // Southeast Spoke
