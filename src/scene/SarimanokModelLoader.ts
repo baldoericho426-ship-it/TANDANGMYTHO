@@ -121,7 +121,7 @@ let cachedBakunawaTunnelPromise: Promise<THREE.Object3D | null> | null = null;
 let cachedBakunawaCoasterPromise: Promise<BakunawaCoasterAssets> | null = null;
 let cachedSariMascotPromise: Promise<SariMascotModelAsset | null> | null = null;
 
-const MODEL_ASSET_VERSION = 'v46';
+const MODEL_ASSET_VERSION = 'v47';
 
 function resolveModelUrl(filename: string): string {
   const base =
@@ -568,10 +568,31 @@ export function instantiateCarouselMountFromModel(asset: THREE.Object3D): THREE.
   clone.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       // Carousel mounts ride directly underneath the opaque Grand Carousel dome where directional
-      // sunlight cannot reach them; skipping shadow-map passes saves ~162k triangles per shadow update
-      // with zero visible change.
+      // sunlight cannot reach them; skipping shadow-map passes saves GPU cost with zero visual loss.
       obj.castShadow = false;
       obj.receiveShadow = true;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          // Showcase carousel lighting calibration: gleaming 24K gold hardware, lustrous lacquered plumage,
+          // and plush Royal Burgundy velvet under the pavilion canopy!
+          if (mat.name.includes('CapizGlow')) {
+            mat.emissive.setHex(0xffd07a);
+            mat.emissiveIntensity = 1.95;
+            mat.envMapIntensity = 1.1;
+          } else if (mat.metalness > 0.55) {
+            mat.envMapIntensity = 1.65;
+            mat.roughness = Math.min(mat.roughness, 0.24);
+          } else if (mat.name.includes('RoyalVelvet')) {
+            mat.envMapIntensity = 0.85;
+            mat.roughness = 0.78;
+          } else {
+            mat.envMapIntensity = 1.28;
+            mat.roughness = Math.min(mat.roughness, 0.30);
+          }
+          mat.needsUpdate = true;
+        }
+      }
     }
     obj.updateMatrix();
     obj.matrixAutoUpdate = false;
@@ -589,7 +610,9 @@ function configureLoadedTextures(root: THREE.Object3D, maxAniso: number): void {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       if (mat instanceof THREE.MeshStandardMaterial) {
-        mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 0.9, 0.92);
+        mat.envMapIntensity = mat.name.includes('CarraraMarble')
+          ? 1.32
+          : Math.min(mat.envMapIntensity ?? 0.9, 0.92);
         for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
           if (tex) {
             tex.anisotropy = Math.min(8, Math.max(1, maxAniso));

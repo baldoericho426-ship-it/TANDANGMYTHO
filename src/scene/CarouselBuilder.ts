@@ -1413,9 +1413,19 @@ export function buildGrandCarouselPavilion(opts: CarouselBuildOptions): Carousel
   opts.addGlow?.(cg, 0, 9.7, 0, 7.6);
   opts.addGlow?.(cg, 0, 3.6, 0, 11.2);
 
-  const pavLight = new THREE.PointLight(0xffc366, 24.0, 28, 0.55);
+  const pavLight = new THREE.PointLight(0xffcf7a, 28.0, 30, 0.52);
   pavLight.position.set(0, 4.65, 0);
   cg.add(pavLight);
+
+  // Twin warm under-canopy rim showcase lights bathing all 8 outer mounts in rich golden gallery light
+  for (const [lx, lz] of [
+    [4.4, 2.2],
+    [-4.4, -2.2],
+  ] as const) {
+    const rimLight = new THREE.PointLight(0xffe4b0, 11.5, 16, 0.75);
+    rimLight.position.set(lx, 3.55, lz);
+    cg.add(rimLight);
+  }
 
   return {
     group: cg,
