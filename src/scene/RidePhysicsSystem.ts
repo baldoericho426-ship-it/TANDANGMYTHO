@@ -1992,7 +1992,7 @@ export class RidePhysicsSystem {
       this._curv.subVectors(this._t1, this._t0).divideScalar(Math.max(0.01, ds));
       const bendLatForce = -st.speed * st.speed * this._curv.dot(this._r0) * 0.55;
       const eddyPush = Math.sin(t * 2.3 + i * 1.9 + st.u * 18) * (0.65 + wfNear * 1.8);
-      const maxLat = Math.max(0.45, halfW - raftRadius);
+      const maxLat = Math.max(0.28, halfW - raftRadius - 0.18);
 
       if (isRaftCalm) {
         // Hold docked & queued rafts calmly inside the safe channel margin (never triggering bank wall bounce!)
@@ -2511,6 +2511,7 @@ export class RidePhysicsSystem {
       const d = this.refs.diwata;
       const st0 = this.dStates[0];
       d.curve.getTangentAt(st0.u, this._t0).normalize();
+      d.curve.getPointAt(wrap01(st0.u + 0.042), this._p1);
       this._r0.crossVectors(this._upRef, this._t0).normalize();
 
       // Expressive wave pitch/roll jostle + solid bank-bounce / raft-bump impulse!
@@ -2527,13 +2528,16 @@ export class RidePhysicsSystem {
 
       camera.position.set(
         st0.worldPos.x + this._r0.x * jx,
-        st0.worldPos.y + 0.95 + this.povHeave + jy,
+        st0.worldPos.y + 1.12 + this.povHeave + jy,
         st0.worldPos.z + this._r0.z * jx
       );
+      // Anticipate river bends smoothly so 1st-person POV looks naturally down the open water channel instead of into cliff walls!
       this._look
         .copy(camera.position)
-        .addScaledVector(this._t0, 11)
-        .addScaledVector(this._upRef, this.povPitch * 5.0);
+        .addScaledVector(this._t0, 10.0)
+        .addScaledVector(this._upRef, this.povPitch * 4.5);
+      this._p1.y += 1.05;
+      this._look.lerp(this._p1, 0.52);
 
       this._q1.setFromAxisAngle(this._t0, this.povLeanRoll);
       camera.up.copy(this._upRef).applyQuaternion(this._q1).normalize();

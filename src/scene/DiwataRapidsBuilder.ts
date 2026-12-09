@@ -311,7 +311,8 @@ export function getDiwataRapidsBoulders(): readonly DiwataBoulderCollider[] {
       const t = curve.getTangentAt(u).normalize();
       const r = new THREE.Vector3().crossVectors(up, t).normalize();
       const hw = diwataChannelWidth(u) * 0.5;
-      const offset = side * (hw + rad * 0.45 + 0.18);
+      // Place bankside boulders cleanly outside the navigable water wall so rafts bounce off outer rock faces without riders clipping through!
+      const offset = side * (hw + rad * 0.94 + 0.28);
       list.push({
         x: p.x + r.x * offset,
         y: p.y + rad * 0.18,
